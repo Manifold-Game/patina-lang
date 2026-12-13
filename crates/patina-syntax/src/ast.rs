@@ -76,6 +76,50 @@ fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
     node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
 }
 
+/// Whether a declaration holds text the parser couldn't read: what it skipped to
+/// the end of the line (`let open_for = 8 min`, `let pocket money = 5`). The
+/// declaration is reported there; what it declares has no type the checker can
+/// trust, so the checker gives it none and its uses say nothing more.
+fn broken(node: &SyntaxNode) -> bool {
+    node.nodes().any(|n| n.kind == K::Error)
+}
+
+/// The names a broken declaration ([`broken`]) may have meant: its name joined to
+/// the words the parser skipped straight after it, before its `=` (`pocket_money`
+/// and `pocketmoney` of `let pocket money = 5`, or of `let pocket-money = 5`).
+/// Empty when no word follows the name.
+fn meant_names(node: &SyntaxNode) -> Vec<String> {
+    let Some(name) = name_token(node) else {
+        return Vec::new();
+    };
+    let Some(skipped) = node.nodes().find(|n| n.kind == K::Error) else {
+        return Vec::new();
+    };
+    // The skipped text must follow the name directly: a value's leftovers
+    // (`8 min`) name nothing.
+    let follows = node
+        .tokens()
+        .chain(node.nodes().flat_map(|n| n.tokens()))
+        .filter(|t| !t.kind.is_trivia() && t.range.start > name.range.start)
+        .min_by_key(|t| t.range.start)
+        .is_some_and(|t| t.range.start >= skipped.range.start);
+    if !follows {
+        return Vec::new();
+    }
+    let mut words = vec![name.text.as_str()];
+    for t in skipped.tokens().filter(|t| !t.kind.is_trivia()) {
+        match t.kind {
+            K::Ident => words.push(t.text.as_str()),
+            K::Punct if matches!(t.text.as_str(), "-" | ".") => {}
+            _ => break,
+        }
+    }
+    if words.len() < 2 {
+        return Vec::new();
+    }
+    vec![words.join("_"), words.concat()]
+}
+
 /// Whether an item's or member's words before its keyword hold `pub`, a
 /// `deprecated("…")` among them read past [X6]. A host's modifiers are nodes of
 /// their own ([`Modifier`]), so never among these tokens.
@@ -998,6 +1042,14 @@ impl<'a> VarMember<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
+    /// Whether the parser couldn't read all of it ([`broken`]).
+    pub fn broken(self) -> bool {
+        broken(self.0)
+    }
+    /// The names it may have meant, when its name was cut short ([`meant_names`]).
+    pub fn meant_names(self) -> Vec<String> {
+        meant_names(self.0)
+    }
     /// `pub var load = 0`: other mods read it [C3, X4].
     pub fn is_pub(self) -> bool {
         has_pub(self.0)
@@ -1042,6 +1094,14 @@ impl<'a> UpgradeMember<'a> {
 impl<'a> SettingMember<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
+    }
+    /// Whether the parser couldn't read all of it ([`broken`]).
+    pub fn broken(self) -> bool {
+        broken(self.0)
+    }
+    /// The names it may have meant, when its name was cut short ([`meant_names`]).
+    pub fn meant_names(self) -> Vec<String> {
+        meant_names(self.0)
     }
     /// `pub let speed = 2m/s`: other mods read it [X4].
     pub fn is_pub(self) -> bool {
@@ -1311,6 +1371,14 @@ impl<'a> Block<'a> {
 impl<'a> LetStmt<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
+    }
+    /// Whether the parser couldn't read all of it ([`broken`]).
+    pub fn broken(self) -> bool {
+        broken(self.0)
+    }
+    /// The names it may have meant, when its name was cut short ([`meant_names`]).
+    pub fn meant_names(self) -> Vec<String> {
+        meant_names(self.0)
     }
     /// `let` or `var`.
     pub fn keyword(self) -> &'a str {

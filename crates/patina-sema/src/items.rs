@@ -734,6 +734,10 @@ pub struct UnitSig {
     /// The constants written at the top of the file (`let`), for a [`Holder::Free`]
     /// [D4]. Each is its value, which code reads in place. Empty for anything else.
     pub consts: Vec<SettingSig>,
+    /// The names a member declaration the parser couldn't read may have meant
+    /// (`pocket_money` of `let pocket money = 5`): the syntax error is said there,
+    /// so a use of one of these names is no second error.
+    pub misnamed: Vec<String>,
 }
 
 /// What a glue mod's `extend` names [X3; crossmod-1 G].
@@ -2338,6 +2342,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             for_type: comp.for_type.clone(),
             glue_for: None,
             consts: Vec::new(),
+            misnamed: Vec::new(),
         };
         // The host's rules for its kind's head: a definition the declaration joins,
         // the kind's own data, a written trait that is the kind's word.
@@ -2432,13 +2437,21 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 // A member whose declaration is a mistake (reported) stays declared,
                 // of no type, so that each use of it is not one more error.
                 Member::Var(v) => {
-                    let broken = match var_sig(
-                        v,
-                        &members,
-                        cx,
-                        sig.local_side.is_some(),
-                        &mut out.diagnostics,
-                    ) {
+                    // One the parser couldn't read is said there: of no type, and
+                    // the names it may have meant are no new error either.
+                    let read = if v.broken() {
+                        sig.misnamed.extend(v.meant_names());
+                        None
+                    } else {
+                        var_sig(
+                            v,
+                            &members,
+                            cx,
+                            sig.local_side.is_some(),
+                            &mut out.diagnostics,
+                        )
+                    };
+                    let broken = match read {
                         Some(var) => {
                             sig.vars.push(var);
                             false
@@ -2473,26 +2486,35 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         step,
                     );
                 }
-                Member::Setting(s) => match setting_sig(s, cx, &mut out.diagnostics) {
-                    Some(set) => sig.settings.push(set),
-                    None => sig.settings.extend(s.name().map(|n| SettingSig {
-                        name: n.text.clone(),
-                        name_range: n.range,
-                        ty: Ty::Error,
-                        init: Const::Int(0),
-                        init_range: n.range,
-                        init_text: String::new(),
-                        plain_number: false,
-                        tooltip: None,
-                        with: Vec::new(),
-                        named: None,
-                        carries: false,
-                        range: None,
-                        public: s.is_pub(),
-                        placed: false,
-                        was: s.was().iter().map(|t| t.text.clone()).collect(),
-                    })),
-                },
+                Member::Setting(s) => {
+                    // As a var's, above.
+                    let read = if s.broken() {
+                        sig.misnamed.extend(s.meant_names());
+                        None
+                    } else {
+                        setting_sig(s, cx, &mut out.diagnostics)
+                    };
+                    match read {
+                        Some(set) => sig.settings.push(set),
+                        None => sig.settings.extend(s.name().map(|n| SettingSig {
+                            name: n.text.clone(),
+                            name_range: n.range,
+                            ty: Ty::Error,
+                            init: Const::Int(0),
+                            init_range: n.range,
+                            init_text: String::new(),
+                            plain_number: false,
+                            tooltip: None,
+                            with: Vec::new(),
+                            named: None,
+                            carries: false,
+                            range: None,
+                            public: s.is_pub(),
+                            placed: false,
+                            was: s.was().iter().map(|t| t.text.clone()).collect(),
+                        })),
+                    }
+                }
                 Member::Needs(n) => {
                     if let Some(t) = n.ty()
                         && !mod_known(cx.prelude, t, &mut out.diagnostics)
@@ -3105,6 +3127,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             for_type: None,
             glue_for: None,
             consts: Vec::new(),
+            misnamed: Vec::new(),
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -3305,6 +3328,7 @@ fn top_level(
         for_type: None,
         glue_for: None,
         consts: Vec::new(),
+        misnamed: Vec::new(),
     };
     let reserved = |name: &SyntaxToken, diags: &mut Vec<Diagnostic>| {
         if FREE_NAMES.contains(&name.text.as_str()) {
@@ -4799,6 +4823,7 @@ pub fn unoffered_trait_holders(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<
             for_type: None,
             glue_for: None,
             consts: Vec::new(),
+            misnamed: Vec::new(),
         };
         offered_defaults(prelude, std::slice::from_mut(&mut sig));
         // The trait's other functions, which every offerer has and a default calls.

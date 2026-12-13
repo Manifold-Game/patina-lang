@@ -12,6 +12,7 @@ pub mod defaults;
 pub mod diag;
 pub mod dialect;
 pub mod effects;
+pub mod endless;
 pub mod grade;
 pub mod instances;
 pub mod interface;

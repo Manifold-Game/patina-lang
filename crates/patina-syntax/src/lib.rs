@@ -16,8 +16,8 @@ pub mod tree;
 pub mod words;
 
 pub use grammar::{
-    NOT_PATINA, Parse, SyntaxError as TreeSyntaxError, TOO_DEEP, is_reserved, parse_expr,
-    parse_expr_at, parse_file,
+    NOT_PATINA, Parse, SyntaxError as TreeSyntaxError, SyntaxFix, TOO_DEEP, is_reserved,
+    parse_expr, parse_expr_at, parse_file,
 };
 pub use text::{LineCol, LineIndex, TextRange};
 pub use tree::{

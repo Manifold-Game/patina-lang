@@ -67,10 +67,68 @@ fn package_value(text: &str, key: &str) -> Option<String> {
     None
 }
 
+/// What `patina run` shows for its entry `entry` (`Bakery.report`) in place of its
+/// `= <int>` line, when the body gives back something other than an int: nothing for
+/// one that gives nothing (a handler), else a line that says what it gave and how
+/// to see it. None for one that gives an int, whose `= <int>` line stands.
+fn answer_note(units: &[patina_sema::UnitSig], entry: &str) -> Option<Option<String>> {
+    use patina_sema::Ty;
+    let f = units
+        .iter()
+        .flat_map(|u| u.fns.iter())
+        .find(|f| f.qualified == entry && f.of_handler.is_none());
+    let Some(f) = f else {
+        // A handler gives nothing back.
+        return Some(None);
+    };
+    let what = match f.ret {
+        Ty::Int => return None,
+        Ty::Unit => return Some(None),
+        Ty::Str => "a string",
+        Ty::Text => "a text",
+        Ty::Bool => "a bool",
+        Ty::Float => "a float",
+        _ => "a value",
+    };
+    let call = format!("{}()", f.name);
+    let see = if matches!(f.ret, Ty::Bool) {
+        format!("print what it says, as in `print(if {call} {{ \"yes\" }} else {{ \"no\" }})`")
+    } else {
+        format!("print it from the script: `print(\"{{{call}}}\")`")
+    };
+    Some(Some(format!(
+        "{entry} gave back {what}, and `patina run` shows only an int a function gives back: to see it, {see}"
+    )))
+}
+
+/// A path as the toy's messages show it: with `/` between its parts on every
+/// system, so a folder the reader typed and a file the toy added to it read alike.
+fn shown(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+/// Why a file or folder couldn't be read or written, in plain words: the path, then
+/// "no such folder or file" for one that isn't there, without the system's own
+/// error number.
+fn failed(path: &Path, e: &std::io::Error) -> String {
+    let why = match e.kind() {
+        std::io::ErrorKind::NotFound => "no such folder or file".to_string(),
+        std::io::ErrorKind::PermissionDenied => "not allowed to read or write it".to_string(),
+        _ => {
+            let text = e.to_string();
+            match text.rfind(" (os error ") {
+                Some(at) => text[..at].to_string(),
+                None => text,
+            }
+        }
+    };
+    format!("{}: {why}", shown(path))
+}
+
 /// Every `.pta` under `dir`, by its path from `root`, in order.
 fn scripts(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<(), String> {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .map_err(|e| failed(dir, &e))?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .collect();
     entries.sort();
@@ -78,7 +136,7 @@ fn scripts(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<(
         if p.is_dir() {
             scripts(root, &p, out)?;
         } else if p.extension().is_some_and(|x| x == "pta") {
-            let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let text = std::fs::read_to_string(&p).map_err(|e| failed(&p, &e))?;
             let rel = p.strip_prefix(root).unwrap_or(&p);
             let rel: Vec<String> = rel
                 .iter()
@@ -93,17 +151,16 @@ fn scripts(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<(
 impl Project {
     fn read(dir: &Path) -> Result<Project, String> {
         let manifest = dir.join("patina.toml");
-        let text = std::fs::read_to_string(&manifest)
-            .map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let text = std::fs::read_to_string(&manifest).map_err(|e| failed(&manifest, &e))?;
         let name = package_value(&text, "name")
-            .ok_or_else(|| format!("{}: `[package]` names no `name`", manifest.display()))?;
+            .ok_or_else(|| format!("{}: `[package]` names no `name`", shown(&manifest)))?;
         let mut found = Vec::new();
         let at = dir.join("scripts");
         if at.is_dir() {
             scripts(dir, &at, &mut found)?;
         }
         if found.is_empty() {
-            return Err(format!("{}: no scripts under `scripts/`", dir.display()));
+            return Err(format!("{}: no scripts under `scripts/`", shown(dir)));
         }
         Ok(Project {
             dir: dir.to_path_buf(),
@@ -158,11 +215,10 @@ impl Project {
                 };
                 if cmd == "build" {
                     let target = self.dir.join("target");
-                    std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                    std::fs::create_dir_all(&target).map_err(|e| failed(&target, &e))?;
                     for (spec, b) in specs.iter().zip(&built) {
                         let out = target.join(format!("{}.wasm", spec.id));
-                        std::fs::write(&out, &b.linked.component)
-                            .map_err(|e| format!("{}: {e}", out.display()))?;
+                        std::fs::write(&out, &b.linked.component).map_err(|e| failed(&out, &e))?;
                     }
                 }
                 let n = specs.len();
@@ -198,8 +254,9 @@ impl Project {
     fn keep(&self, store: &BTreeMap<String, i64>) -> Result<(), String> {
         let text: String = store.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
         let path = self.store_path();
-        std::fs::create_dir_all(self.dir.join("target")).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+        let target = self.dir.join("target");
+        std::fs::create_dir_all(&target).map_err(|e| failed(&target, &e))?;
+        std::fs::write(&path, text).map_err(|e| failed(&path, &e))
     }
 }
 
@@ -224,7 +281,7 @@ impl ToyHost {
             }
         }
         let file = file.ok_or("`interface check` needs an interface file")?;
-        let data = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let data = std::fs::read(&file).map_err(|e| failed(&file, &e))?;
         let module = module.unwrap_or_else(|| {
             file.file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
@@ -298,13 +355,13 @@ impl ToyHost {
                     .dir
                     .join("target")
                     .join(format!("{}.wasm", project.name));
-                std::fs::create_dir_all(project.dir.join("target")).map_err(|e| e.to_string())?;
-                std::fs::write(&out, &built.linked.component)
-                    .map_err(|e| format!("{}: {e}", out.display()))?;
+                let target = project.dir.join("target");
+                std::fs::create_dir_all(&target).map_err(|e| failed(&target, &e))?;
+                std::fs::write(&out, &built.linked.component).map_err(|e| failed(&out, &e))?;
                 println!(
                     "{}: built {} ({} bytes)",
                     project.name,
-                    out.display(),
+                    shown(&out),
                     built.linked.component.len()
                 );
                 Ok(0)
@@ -326,8 +383,20 @@ impl ToyHost {
                     .map(|g| g.calls.clone())
                     .unwrap_or_default();
                 let mut tier = run::wasm::Wasm::new(&built.linked.core, table, store)?;
-                let t = run::drive(&mut tier, &schedule, &plan)?;
+                let mut t = run::drive(&mut tier, &schedule, &plan)?;
+                // The toy's run gives back an `int`: what any other body gives is
+                // said in words, not as the 0 the run gave for it.
+                let note = plan
+                    .call
+                    .as_deref()
+                    .and_then(|entry| answer_note(&built.units, entry));
+                if note.is_some() {
+                    t.answer = None;
+                }
                 print!("{}", t.render());
+                if let Some(Some(note)) = note.filter(|_| t.fault.is_none()) {
+                    println!("{note}");
+                }
                 project.keep(&t.store)?;
                 Ok(if t.fault.is_some() { 1 } else { 0 })
             }

@@ -130,9 +130,11 @@ actor Hello {
 
 ```text
 scripts/hello.pta:3:9 P0208 there is no function `prnt`
+  help: did you mean `print`?
+  fix: change it to `print`
 ```
 
-That line is an **error**: a note that something in a script is wrong. Read it in parts:
+That is an **error**: a note that something in a script is wrong. Read it in parts:
 
 - **Where:** `scripts/hello.pta:3:9` is the file, then line 3, then column 9, which
   means the ninth character along that line. Count along line 3 and you land on the
@@ -141,11 +143,15 @@ That line is an **error**: a note that something in a script is wrong. Read it i
   [error catalogue](../reference/errors/README.md) explains each one, with an example.
 - **The message:** "there is no function `prnt`". Patina knows `print`, but not `prnt`.
   (You'll meet the word "function" properly in lesson 8.)
+- **The help:** the `help:` line is Patina's guess at what you meant. `prnt` is one
+  letter away from `print`, so it asks "did you mean `print`?".
+- **The fix:** the `fix:` line says exactly what change would make it right. Some
+  editors can make that change for you with one click.
 
 A script never runs while it has an error. `patina run` prints the same error and runs
 nothing. Put `print` back, and everything works again.
 
-Some errors come with more help. Make the actor's name start with a small letter,
+Help can also explain a rule. Make the actor's name start with a small letter,
 `actor hello`, and check:
 
 ```patina file=scripts/hello.pta fails=P0401
@@ -163,14 +169,14 @@ scripts/hello.pta:1:7 P0401 actor names are Capitalized: `hello`
 ```
 
 The `help:` line explains the rule: an actor's name starts with a capital letter. (You'll
-meet values, fields and functions in the lessons ahead.) The `fix:` line says exactly
-what change would make it right: rename it `Hello`.
+meet values, fields and functions in the lessons ahead.) The `fix:` line says what to
+change: rename it `Hello`.
 
 Errors aren't a sign you are doing badly. They are `patina` catching a mistake before it
 can cause trouble in a game. Here are three more you'll likely meet:
 
 - Leave off the closing quote, `print("Hello, world)`, and you get
-  `` P0101 this text never ends: add the closing `"` ``.
+  `` P0101 this string never ends: add the closing `"` ``.
 - Leave off the last `}`, and you get `` P0101 expected `}`, found the end of the file ``.
   It points at the very end of the file, because that's where Patina noticed. Every `{`
   needs its own `}`.
@@ -178,11 +184,9 @@ can cause trouble in a game. Here are three more you'll likely meet:
   in the `scripts` folder, or it was saved as `hello.pta.txt`. Some editors, such as
   Windows Notepad, add `.txt` on their own. Rename it to end in `.pta`.
 - If `patina` says it can't find `patina.toml`, as in
-  `` patina: learn/hello\patina.toml: The system cannot find the path specified. ``,
-  either the terminal isn't in your home folder, or the folder or file has a different
-  name. Run `cd ~` and try again, and check that the file is called `patina.toml`,
-  inside `learn/hello`. (On macOS and Linux the message ends `No such file or
-  directory`.)
+  `` patina: learn/hello/patina.toml: no such folder or file ``, either the terminal
+  isn't in your home folder, or the folder or file has a different name. Run `cd ~` and
+  try again, and check that the file is called `patina.toml`, inside `learn/hello`.
 
 ## The game's clock: on tick
 

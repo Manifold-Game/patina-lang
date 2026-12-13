@@ -506,6 +506,11 @@ toy host's `decisions` test checks every one.
   owner's delegation, 2026-11-14]. A `while` that never waits is a warning (P0890) where
   a wait could stand, broad on purpose, the help pointing to `for`; fuel metering stops
   any loop that slips through [the owner's decision, 2026-12-05]. <!-- proof: error P0821; error P0890 -->
+- A `while` that waits, but whose condition reads only locals, plain vars, settings and
+  literals that no code of the mod can change, is a warning (P0825): it repeats forever.
+  It is said only when the checker is sure, so anything that may change from outside (the
+  host, another unit, the world, a call) keeps it quiet, and `while true` repeats on
+  purpose [the owner's request, 2026-12-13]. <!-- proof: error P0825 -->
 
 ## Functions and constants at the top of a file
 

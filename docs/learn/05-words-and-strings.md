@@ -143,9 +143,11 @@ actor Greeter {
 ```text
 scripts/greeter.pta:5:27 P0311 `+` doesn't work on a string and a string
   scripts/greeter.pta:5:25: the operator
+  help: `+` adds numbers; to put words and values together, write one string with a slot: `"Hello, {name}"`
+  fix: write one string with a slot
 ```
 
-`+` is for adding numbers. To put words together, write one string with slots:
+The help line shows the way to do it: one string with a slot,
 `print("Hello, {name}")`. One way of doing it means every line of words in a script
 reads the same way.
 
@@ -175,12 +177,13 @@ actor Greeter {
 ```
 
 ```text
-scripts/greeter.pta:3:26 P0101 expected `,` or `)`, found `hi`
+scripts/greeter.pta:3:25 P0101 this `"` ends the string, so `hi` is outside it
+  help: to put a `"` inside a string, write `\"`: `"She says \"hi\""`
+  fix: escape the quotes inside the string
 ```
 
-The string ended at the second `"`, so to Patina `hi` is a stray word sitting where the
-end of `print(...)` should be. When an error points right after a quote mark, look for a
-missing backslash.
+The string ended at the second `"`, so to Patina `hi` is a stray word outside it. The
+help line shows the string with a backslash before each quote inside it.
 
 Here is the whole greeter, with a new visitor and some special characters:
 
@@ -261,16 +264,13 @@ actor Greeter {
 ```
 
 ```text
-scripts/greeter.pta:5:15 P0301 what `print` writes must be a text, but this is an int
+scripts/greeter.pta:5:15 P0301 what `print` writes must be a string, but this is an int
+  help: put it in a string's slot: `print("{visitors}")`
+  fix: put it in a slot
 ```
 
-Put the number in a slot: `print("{visitors}")`, or better,
+Put the number in a slot, as the help says: `print("{visitors}")`, or better,
 `print("{visitors} visitors today")`.
-
-That message says "text", not "string". Patina has a second kind of words, **text**,
-made for words shown to the people playing a game. The book explains how the two
-differ. On the practice game you are using, words in quotes work as either, and in this
-track everything you write is a string.
 
 ## What you learned
 

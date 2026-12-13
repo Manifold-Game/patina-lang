@@ -72,7 +72,7 @@ when you have exactly 3 keys. Change it back to `>=` afterwards.
 
 A common slip is writing `=` where you meant `==`:
 
-```patina file=scripts/door.pta fails=P0301
+```patina file=scripts/door.pta fails=P0101
 actor Door {
     var keys = 0
 
@@ -86,13 +86,13 @@ actor Door {
 ```
 
 ```text
-scripts/door.pta:6:12 P0301 the condition must be a bool, but this is an int
-scripts/door.pta:6:17 P0101 expected `{` after the condition, found `=`
+scripts/door.pta:6:17 P0101 `=` puts a value in a var: to compare two values, write `==`
+  help: did you mean `keys == 3`?
+  fix: compare with `==`
 ```
 
 Remember from lesson 3 that `=` means "put this value in the box". It never asks a
-question. So Patina reads `keys` on its own as the condition, finds a number where it
-wanted a bool, and then trips over the `=`. Both errors go away when you write `==`.
+question; `==` does.
 
 ## Otherwise: else
 

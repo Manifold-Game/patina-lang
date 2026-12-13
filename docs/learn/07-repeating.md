@@ -306,26 +306,29 @@ actor Rocket {
 
 ```text
 scripts/rocket.pta:5:9 P0821 This loop never waits, so it would run forever in one tick.
-  help: Use `wait until fuel <= 0`. It pauses until then, and the rest of the world carries on meanwhile.
+  help: if the loop should change `fuel`, change it inside the loop, as in `fuel -= 1`; if it waits for something else to change it, use `wait until fuel <= 0`, which pauses until then while the rest of the world carries on
 ```
 
 Nothing in the loop ever makes `fuel > 0` false, so it would repeat forever and the game
 would never reach its next tick. This time it is an error, not a warning, so nothing
-runs.
+runs. The help line offers two fixes. This rocket needs the first: the line you forgot,
+`fuel -= 1`. (The second, `wait until`, is for a loop that waits for something else to
+change `fuel`.)
 
-The help line guesses that you meant to wait for the fuel to run out some other way, with
-`wait until`. That isn't what this rocket needs. Help lines are good guesses, not
-orders: here the real fix is the line you forgot, `fuel -= 1`.
+Put a `wait 1s` in that loop, still without the `fuel -= 1`, and the loop waits between
+turns, so the game goes on. It still never ends, and Patina warns you:
 
-Patina can only catch this when the loop never waits. Put a `wait 1s` in that loop
-without the `fuel -= 1`, and the script runs, but it burns for ever: with `--ticks 30` it
-prints `Burning fuel: 3 left` four times, once at the start and once a second after
-that. When a run keeps saying the same thing, check that the loop changes what its
-condition asks about.
+```text
+scripts/rocket.pta:5:9 P0825 nothing changes `fuel`, so this loop never ends
+  help: change `fuel` inside the loop, as in `fuel -= 1`, so that the loop can end; to repeat for as long as the game runs, write `while true`
+```
+
+It is a warning, so the script runs: with `--ticks 30` it prints `Burning fuel: 3 left`
+four times, once at the start and once a second after that.
 
 **Writing a range in words.** Patina wants `1..3`, not `1 to 3`:
 
-```patina file=scripts/rocket.pta fails=P0906
+```patina file=scripts/rocket.pta fails=P0101
 actor Rocket {
     on start {
         for n in 1 to 3 {
@@ -336,14 +339,10 @@ actor Rocket {
 ```
 
 ```text
-scripts/rocket.pta:3:18 P0906 `for` loops over a list: one from a query, or one written out (`for n in [3, 2, 1]`)
-scripts/rocket.pta:3:20 P0101 expected `{` after the list, found `to`
+scripts/rocket.pta:3:20 P0101 Patina counts with `..`, not `to`: write `1..3`
+  help: `1..3` counts from 1 up to 3, 3 included; to stop before 3, write `1 until 3`
+  fix: write `1..3`
 ```
-
-Read the first error's start: Patina was looking for something to loop over and didn't
-find it. The rest of the message talks about lists, which come in lesson 9, and queries,
-which this track doesn't need. All it needs here is a range: write `for n in 1..3`, and
-both errors go away.
 
 ## What you learned
 

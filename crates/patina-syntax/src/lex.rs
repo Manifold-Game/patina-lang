@@ -23,7 +23,7 @@ const PUNCT: &[&str] = &[
 ];
 
 /// Units glued to numbers, longest first so `min` wins over `m` [D10, A8].
-const UNITS: &[&str] = &[
+pub(crate) const UNITS: &[&str] = &[
     "turn", "min", "deg", "rad", "ms", "cm", "s", "t", "m", "h", "d",
 ];
 

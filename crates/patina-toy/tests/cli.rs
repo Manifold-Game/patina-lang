@@ -141,3 +141,38 @@ fn a_project_of_several_mods_runs_them_together() {
     let want = std::fs::read_to_string(program.with_extension("out")).unwrap();
     assert_eq!(out, want.replace("\r\n", "\n"));
 }
+
+#[test]
+fn run_says_in_words_what_a_function_gave_back_that_is_no_int() {
+    let dir = counter("answers");
+    std::fs::write(
+        dir.join("scripts/counter.pta"),
+        "actor Counter {\n    on start {\n        print(\"hi\")\n    }\n    fn name() -> string {\n        return \"Ada\"\n    }\n    fn count() -> int {\n        return 3\n    }\n}\n",
+    )
+    .unwrap();
+    let d = dir.to_str().unwrap();
+    let (code, out, err) = toy(&["run", d, "Counter.name", "--ticks", "0"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains("= 0"), "{out}");
+    assert!(
+        out.contains(
+            "Counter.name gave back a string, and `patina run` shows only an int a function gives back: to see it, print it from the script: `print(\"{name()}\")`"
+        ),
+        "{out}"
+    );
+    let (_, out, _) = toy(&["run", d, "Counter.count", "--ticks", "0"]);
+    assert!(out.contains("= 3\n"), "{out}");
+    // A handler gives nothing back, and no `=` line says it did.
+    let (_, out, _) = toy(&["run", d, "Counter.start", "--ticks", "0"]);
+    assert!(!out.contains("= "), "{out}");
+}
+
+#[test]
+fn a_missing_folder_is_said_plainly_with_one_kind_of_slash() {
+    let (code, _, err) = toy(&["check", "no/such/folder"]);
+    assert_ne!(code, 0);
+    assert_eq!(
+        err.trim_end(),
+        "patina: no/such/folder/patina.toml: no such folder or file"
+    );
+}

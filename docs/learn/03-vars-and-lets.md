@@ -252,18 +252,16 @@ Labels for vars and lets start with a small letter. When a name is more than one
 join the words with `_`, as in `pocket_money`. Names can't have spaces in them.
 
 **Try it:** in your bank, change `let pocket_money = 5` to `let pocket money = 5`, with a
-space, and check. You get three errors:
+space, and check:
 
 ```text
-scripts/bank.pta:2:16 P0101 expected the end of the line, found `money`
-scripts/bank.pta:13:18 P0203 there is nothing called `pocket_money` here
-scripts/bank.pta:14:23 P0203 there is nothing called `pocket_money` here
+scripts/bank.pta:2:16 P0101 a name can't have a space in it
+  help: join the words with `_`: `pocket_money`
+  fix: write `pocket_money`
 ```
 
-Only the first is the real mistake: Patina read `pocket` as the name and didn't expect
-another word after it. The other two follow from it, because now nothing is called
-`pocket_money`. When you see several errors, fix the first one and check again; the
-others often go away with it. Put the `_` back before you go on.
+Column 16 is `money`: Patina read `pocket` as the name and didn't expect another word
+after it. The help line shows the name joined up. Put the `_` back before you go on.
 
 Starting a name with a capital letter breaks the other rule:
 

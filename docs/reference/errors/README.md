@@ -244,6 +244,7 @@ own failure) says why instead, under **No toy example**.
 | [P0821](p08.md#p0821-a-loop-never-waits-and-never-ends) | error | A loop never waits and never ends | `patina-sema/check.rs` |
 | [P0822](p08.md#p0822-a-closure-waits) | error | A closure waits | `patina-sema/check.rs` |
 | [P0823](p08.md#p0823-the-hosts-prelude-says-a-call-needs-a-permission-when-a-parameter-it-lacks-is-given) | error | The host's prelude says a call needs a permission when a parameter it lacks is given | `patina-sema/prelude.rs` |
+| [P0825](p08.md#p0825-a-loop-that-waits-never-changes-what-its-condition-reads) | warning | A loop that waits never changes what its condition reads | `patina-sema/endless.rs` |
 | [P0830](p08.md#p0830-only-some-handlers-can-be-predicted) | error | Only some handlers can be predicted | `patina-sema/diag.rs` |
 | [P0844](p08.md#p0844-a-predicted-handlers-unit-has-nothing-the-local-machine-has) | error | A predicted handler's unit has nothing the local machine has | `patina-sema/items.rs` |
 | [P0851](p08.md#p0851-a-host-traits-struct-is-too-large-for-the-host) | error | A host trait's struct is too large for the host | `patina-sema/items.rs` |

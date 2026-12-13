@@ -1214,8 +1214,7 @@ impl Db {
         };
         for (path, text, parse) in parses {
             for e in &parse.errors {
-                diagnostics
-                    .push(Diagnostic::error(e.code, e.range, e.message.clone()).in_file(path));
+                diagnostics.push(Diagnostic::syntax(e).in_file(path));
             }
             // A mark is an interface's: the checker works out what one says.
             for d in interface_marks::in_scripts(&parse.tree) {
@@ -2171,6 +2170,18 @@ impl Db {
         diagnostics.extend(patina_sema::purity::check_structs(
             &purity, &units, &prelude, &texts,
         ));
+        // A `while` that waits, whose condition nothing can change (P0825).
+        {
+            let ins: Vec<patina_sema::endless::BodyIn<'_>> = bodies
+                .iter()
+                .map(|(ci, _, body, file)| patina_sema::endless::BodyIn {
+                    unit: *ci,
+                    body,
+                    file,
+                })
+                .collect();
+            diagnostics.extend(patina_sema::endless::check(&units, &ins));
+        }
         // A call onto another carrier that starts a task or emits, on a host that
         // runs it inside the caller's run (P0984).
         diagnostics.extend(patina_sema::purity::check_carrier_calls(

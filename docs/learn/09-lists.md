@@ -206,8 +206,9 @@ scripts/backpack.pta:6:25 P0328 text can't show `items`, which is a [string]
   help: show its items one at a time: `for item in items { … }`
 ```
 
-`items` is a whole list, and a slot can't show one. ("text" is the kind of words shown to
-players, from lesson 5.) The help line says to show the items one at a time.
+`items` is a whole list, and a slot can't show one. ("text" is Patina's kind of words
+shown to players, which the book explains; in this track, a slot's words are a string.)
+The help line says to show the items one at a time.
 
 You've already seen one way: a `for` loop that prints each item. To get everything on
 one line, build the line in a var, item by item. A function is a good home for that
