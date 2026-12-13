@@ -24,10 +24,13 @@ holds one.
   somewhere first. A closure can't hand one over (P0725).
 - **Kept in a map.** A unique struct is kept in flight in a map
   (`var seats: [int: Ticket] = [:]`, whose keys are ints, P0920), taken out with
-`remove`; not in a plain `var`,
-  since nothing would take it out of one. A data-only host keeps one between runs in
-  its ledger (`guest.ledger`); on a host with no ledger a unique value lives within a
-  run, and a var that would keep one is refused (P0985).
+  `remove`; not in a plain `var`, since nothing would take it out of one. Putting a
+  unique value into an entry that already holds one would lose the old one: the run
+  faults at the line ("`seats[n]` already holds a ticket: putting another there would
+  lose it") and is undone. Check with `contains`, or `remove` the old value first. A
+  data-only host keeps one between runs in its ledger (`guest.ledger`); on a host with no
+  ledger a unique value lives within a run, and a var that would keep one is refused
+  (P0985).
 
 ```patina
 sole struct Key {

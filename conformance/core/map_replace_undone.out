@@ -1,0 +1,5 @@
+bump failed
+after the failure: a=1 b=2 c=3
+after the success: b=99 c=4 d=4
+then: b=99 c=104 d=4
+= 104

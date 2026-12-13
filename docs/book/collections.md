@@ -362,14 +362,10 @@ No room for the anvil.
 2 items, 2 weights
 ```
 
-The anvil was added to both collections, then the failure took it out of both. So a
-failing function may change things first and check last. Checking first still reads more
-clearly.
-
-> [!NOTE]
-> In this compiler, one change to a map is not undone yet when the function fails. That
-> change is a new value for a key the map already holds, by `m[k] = v` or
-> `m[k, or: 0] += 1`. Adding a key, removing one, and every change to a list are undone.
+The anvil was added to both collections, then the failure took it out of both. Every
+change is undone the same way: an item or key added, one removed, and a new value for a
+key the map already holds, by `m[k] = v` or `m[k, or: 0] += 1`. So a failing function
+may change things first and check last. Checking first still reads more clearly.
 
 A **fault** is a mistake the code didn't foresee, such as writing to a list at a place it
 doesn't have. The whole run is undone, and the host reports the line:

@@ -255,7 +255,12 @@ toy host's `decisions` test checks every one.
   call are one nested run, undone together, however the failure is handled [decided by
   the owner, 2026-11-16; amends A2]. A run stopped by fuel metering is undone back to its
   last `wait`, and a paused call whose stretch fails is cancelled at that wait, so its
-  `defer`s run [accepted 2026-11-10]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/core/fail_drops_task.pta; conformance conformance/net/carrier_fails.pta -->
+  `defer`s run [accepted 2026-11-10]. Every change to a map a var holds is undone with
+  the rest, a value put in place of a key's included: the frames a failed call puts back
+  name the map's rows as they were, since a nested run marks its maps' rows read and a
+  change inside it is made in new rows. A host's call that can fail puts the frames
+  back the same way when the work of its arguments is undone with it [fixed
+  2026-12-13]. <!-- proof: conformance conformance/core/fail_undoes.pta; conformance conformance/core/fail_drops_task.pta; conformance conformance/net/carrier_fails.pta; conformance conformance/core/map_replace_undone.pta; test crates/patina-ir/tests/proofs_kept.rs::a_failed_host_call_undoes_the_work_of_its_arguments -->
 - A function that can fail can't `wait`, so its half-done state is never seen. <!-- proof: error P0807 -->
 - A fault while running, such as a value that must be there and isn't, fails the run
   and is reported with its file, its line and its reason. A data-only host hears it
@@ -391,6 +396,12 @@ toy host's `decisions` test checks every one.
   "would vanish here". `destroy()` spends one; a struct holding a counted unique value
   isn't destroyed (P0727), and a unique struct isn't kept in a plain `var` (P0407),
   since nothing takes it out of one. It is kept in flight and in a map's entry. <!-- proof: conformance conformance/core/sole_kept.pta; error P0721; error P0407 -->
+- Putting a unique value into a map's entry that already holds one faults the run at the
+  line, which is undone: a unique struct of plain values as an amount or an item stack
+  already did (Q8), since the value put in its place would end the old one unseen. The
+  key is known only when the code runs, so the checker can't refuse it; a fault, not a
+  silent replace, keeps the rule that a unique value never vanishes, and the run's undo
+  puts everything back [decided 2026-12-13, when the owner asked for the book's defects to be fixed]. <!-- proof: conformance conformance/core/sole_overwrite.pta -->
 
 ## Lists
 

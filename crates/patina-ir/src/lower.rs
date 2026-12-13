@@ -1629,29 +1629,34 @@ impl Lw<'_> {
         );
         // A value that is one of a kind goes into the entry's cell, and its row
         // shows it (its kind and count) without holding it. Putting one where one
-        // is would lose it: the run fails at the line (Q8).
+        // is would lose it: the run fails at the line (Q8). So does putting a unique
+        // struct of plain values where one is, though no cell keeps it: the checker
+        // alone conserves it, and a value put in its place would end it unseen [A6].
         let parts = unique_parts(ty);
         let own_cells = parts.len() > 1;
-        if let Some((_, leaf, field)) = parts.first().cloned() {
+        if ty.is_unique() {
             let (m, (k_text, range)) = (self.var_name(var), said);
-            let reason = match (leaf, field) {
+            let reason = match parts.first().map(|(_, leaf, field)| (*leaf, field.clone())) {
                 // Coins are a quantity: "already holds coins".
-                (Ty::Conserved(a), None) => format!(
+                Some((Ty::Conserved(a), None)) => format!(
                     "`{m}[{k_text}]` already holds {}: putting more there would lose them.",
                     self.names
                         .conserved
                         .get(usize::from(a))
                         .map_or(String::new(), |n| n.to_lowercase())
                 ),
-                (_, field) => format!(
+                field => format!(
                     "`{m}[{k_text}]` already holds {}: putting another there would lose {}.",
                     self.a_named(ty),
                     field
+                        .and_then(|(_, f)| f)
                         .filter(|_| !own_cells)
                         .map_or("it".to_string(), |f| format!("its {f}"))
                 ),
             };
             self.fault_if(there.clone(), reason, range);
+        }
+        if !parts.is_empty() {
             for (off, _, field) in &parts {
                 let field = field.as_deref().filter(|_| own_cells);
                 let (p, len) = self.entry_cell(var, k.clone(), field);
@@ -6492,14 +6497,13 @@ impl Lw<'_> {
             unreachable!("`expr_host_call` lowers its own kind")
         };
         // A call that can fail and its arguments are one nested run: when it
-        // fails, what they did is undone with it [A2, open question 2 of rung 12].
+        // fails, what they did is undone with it, the run's frames put back as a
+        // failed call of the mod's puts them [A2, open question 2 of rung 12].
         let fails = self.names.fails_of(*binding);
-        let nested = fails.is_some()
+        let nested = (fails.is_some()
             && self.names.pure_of(*binding).is_none()
-            && (self.works(receiver) || args.iter().any(|a| self.works(a)));
-        if nested {
-            self.emit(Inst::RunBegin);
-        }
+            && (self.works(receiver) || args.iter().any(|a| self.works(a))))
+        .then(|| self.open_nested(true));
         let r = self.expr(receiver);
         if let Some(p) = self.names.pure_of(*binding) {
             return self.pure(p, r, args, e);
@@ -6569,19 +6573,16 @@ impl Lw<'_> {
             args: flat_args,
             results: results.clone(),
         });
-        if nested {
+        let out: Vec<Operand> = results.into_iter().map(Operand::Local).collect();
+        if let Some(saved) = nested {
             let ok = self.set(
                 ValTy::I32,
-                Expr::Bin(
-                    BinOp::Eq,
-                    ValTy::I32,
-                    Operand::Local(results[0]),
-                    Operand::I32(-1),
-                ),
+                Expr::Bin(BinOp::Eq, ValTy::I32, out[0].clone(), Operand::I32(-1)),
             );
             self.emit(Inst::RunEnd { ok });
+            self.restore_if_failed(&out, saved);
         }
-        results.into_iter().map(Operand::Local).collect()
+        out
     }
 
     /// A member of the host's the compiled code works out itself [B6]: a place's
@@ -8062,14 +8063,32 @@ impl Lw<'_> {
     fn open_nested(&mut self, frames: bool) -> Local {
         let saved = self.temp(ValTy::I32);
         if frames {
-            self.emit(Inst::Call {
-                callee: Callee::Func(crate::SAVE_FRAMES.into()),
-                args: vec![Operand::Local(CTX)],
-                results: vec![saved],
-            });
+            self.save_frames(saved);
         }
         self.emit(Inst::RunBegin);
         saved
+    }
+
+    /// The run's frames saved into `saved`, for a failed call to put back
+    /// ([`crate::SAVE_FRAMES`]). A frame holds where each of its maps' rows are,
+    /// and a change to a map is made in its rows when no one else reads them
+    /// ([`crate::maps::ROOM`]): so the maps of the unit's vars are marked as read
+    /// first, and a change the call makes is made in new rows, leaving the rows the
+    /// saved frame names as they were. A value put in place of a key's, an entry
+    /// taken out and one added are all undone with the frame [A2, A5].
+    fn save_frames(&mut self, saved: Local) {
+        for i in 0..self.layout.vars {
+            let slot = self.layout.var(i);
+            if matches!(slot.ty, Ty::Map(_)) {
+                let vals = self.load_slot(slot);
+                self.share_map(slot.ty, &vals);
+            }
+        }
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::SAVE_FRAMES.into()),
+            args: vec![Operand::Local(CTX)],
+            results: vec![saved],
+        });
     }
 
     /// The run's frames put back as they were when `saved` was taken, when the
@@ -8117,18 +8136,7 @@ impl Lw<'_> {
         }
         let saved = match opened {
             Some(saved) => saved,
-            None => {
-                let saved = self.temp(ValTy::I32);
-                if frames {
-                    self.emit(Inst::Call {
-                        callee: Callee::Func(crate::SAVE_FRAMES.into()),
-                        args: vec![Operand::Local(CTX)],
-                        results: vec![saved],
-                    });
-                }
-                self.emit(Inst::RunBegin);
-                saved
-            }
+            None => self.open_nested(frames),
         };
         self.emit(Inst::Call {
             callee,
