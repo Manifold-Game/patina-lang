@@ -368,14 +368,14 @@ scripts/bakery.pta:9:9 P0224 `bake` is a function: call it with `bake()`
 ```
 
 **A parameter with no type.** Write `fn bake_many(count)` in the whole bakery, and the
-first line of the error is:
+error is:
 
 ```text
 scripts/bakery.pta:9:18 P0411 `count` needs a type
+  help: write the type of value it takes after a colon, such as `count: int`
 ```
 
-A recipe must say what kind of value it takes: `count: int`. (The help line under it
-shows a parameter from some other recipe; what matters is the colon and the type.)
+A recipe must say what kind of value it takes: `count: int`.
 
 ## What you learned
 

@@ -3935,14 +3935,7 @@ fn field_default(
         },
         Written::Reported => None,
         Written::BareCase(case, range) => {
-            diags.push(
-                Diagnostic::error(
-                    "P0209",
-                    range,
-                    format!("`.{case}` doesn't say which enum it comes from."),
-                )
-                .help("write the enum's name before it: `Phase.waiting`"),
-            );
+            diags.push(crate::items::bare_case(p, &case, range));
             None
         }
         Written::Not => {

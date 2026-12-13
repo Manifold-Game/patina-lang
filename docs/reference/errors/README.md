@@ -49,7 +49,7 @@ own failure) says why instead, under **No toy example**.
 | [P0206](p02a.md#p0206-the-value-has-no-function-by-that-name) | error | The value has no function by that name | `patina-sema/check.rs` |
 | [P0207](p02a.md#p0207-the-enum-has-no-case-by-that-name) | error | The enum has no case by that name | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0208](p02a.md#p0208-there-is-no-function-by-that-name) | error | There is no function by that name | `patina-sema/check.rs` |
-| [P0209](p02a.md#p0209-a-case-doesnt-say-which-enum-it-is-from) | error | A `.case` doesn't say which enum it is from | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
+| [P0209](p02a.md#p0209-a-case-doesnt-say-which-enum-it-is-from) | error | A `.case` doesn't say which enum it is from | `patina-sema/items.rs` |
 | [P0210](p02a.md#p0210-there-is-no-unit-by-that-name) | error | There is no unit by that name | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0211](p02a.md#p0211-a-value-is-called-like-a-function) | error | A value is called like a function | `patina-sema/check.rs` |
 | [P0212](p02a.md#p0212-a-function-isnt-called-or-a-unit-may-be-missing) | error | A function isn't called, or a unit may be missing | `patina-sema/check.rs` |
