@@ -22,6 +22,32 @@ pub struct SyntaxError {
     pub range: TextRange,
     pub message: String,
     pub code: &'static str,
+    /// What to write instead, in the reader's own code, when the mistake is a
+    /// likely one (`8 min` for `8min`, `=` for `==` in a condition).
+    pub help: Option<String>,
+    /// The edit that makes the help's change, offered as a quick fix.
+    pub fix: Option<SyntaxFix>,
+}
+
+/// A syntax error's quick fix: the text at `range` replaced with `insert`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyntaxFix {
+    pub title: String,
+    pub range: TextRange,
+    pub insert: String,
+}
+
+impl SyntaxError {
+    /// A syntax error with no help.
+    pub fn new(code: &'static str, range: TextRange, message: impl Into<String>) -> Self {
+        SyntaxError {
+            range,
+            message: message.into(),
+            code,
+            help: None,
+            fix: None,
+        }
+    }
 }
 
 /// The code of a syntax error: the text doesn't have the shape of Patina.
@@ -385,7 +411,7 @@ impl Parser {
                 let written = &t.text[from..to];
                 let message = match why {
                     BadEscape::Unknown(_) => format!(
-                        "`{written}` is not an escape: text knows `\\n`, `\\t`, `\\\"`, `\\\\`, `\\{{`, `\\}}` and `\\u{{…}}`"
+                        "`{written}` is not an escape: a string knows `\\n`, `\\t`, `\\\"`, `\\\\`, `\\{{`, `\\}}` and `\\u{{…}}`"
                     ),
                     BadEscape::UnicodeShape => format!(
                         "`{written}` is not an escape: `\\u` takes a character's number in braces, 1 to 6 hex digits, as in `\\u{{e9}}`"
@@ -394,20 +420,18 @@ impl Parser {
                         format!("`{written}` is not an escape: no character has that number")
                     }
                 };
-                SyntaxError {
-                    range: at(from, to),
-                    message,
-                    code: NOT_PATINA,
-                }
+                SyntaxError::new(NOT_PATINA, at(from, to), message)
             })
             .collect();
         let unclosed = end.unclosed.map(|(why, from)| SyntaxError {
             code: NOT_PATINA,
             range: at(from, from + 1),
+            help: None,
+            fix: None,
             message: match why {
-                Unclosed::Quote => "this text never ends: add the closing `\"`".to_string(),
+                Unclosed::Quote => "this string never ends: add the closing `\"`".to_string(),
                 Unclosed::Brace => "this `{` starts a value that never ends: close it with `}`, or write `\\{` for a plain brace".to_string(),
-                Unclosed::Backslash => "a `\\` can't be the last thing on a line: text does not continue on the next line".to_string(),
+                Unclosed::Backslash => "a `\\` can't be the last thing on a line: a string does not continue on the next line".to_string(),
             },
         });
         if let Some(e) = unclosed {
@@ -561,11 +585,10 @@ impl Parser {
         {
             return;
         }
-        self.errors.push(SyntaxError {
-            range,
-            message: message.into(),
-            code: NOT_PATINA,
-        });
+        let error = self
+            .likely_mistake()
+            .unwrap_or_else(|| SyntaxError::new(NOT_PATINA, range, message));
+        self.errors.push(error);
     }
 
     /// An error of its own code at the next token, said once as [`Self::error_here`]
@@ -589,11 +612,233 @@ impl Parser {
         {
             return;
         }
-        self.errors.push(SyntaxError {
-            range,
-            message,
-            code,
+        self.errors.push(SyntaxError::new(code, range, message));
+    }
+
+    /// The likeliest mistake at the next token, said with its fix, when the parser
+    /// sees one there: a unit apart from its number (`8 min`), or a string that a
+    /// `"` meant to be inside it ended (`"She says "hi""`). None for anything else,
+    /// which the caller's "expected …" says.
+    fn likely_mistake(&mut self) -> Option<SyntaxError> {
+        self.peek()?;
+        let at = self.pos;
+        let t = &self.tokens[at];
+        // `8 min`: a unit touches its number.
+        if t.kind == K::Ident
+            && crate::lex::UNITS.contains(&t.text.as_str())
+            && at >= 2
+            && self.tokens[at - 1].kind == K::Whitespace
+            && matches!(self.tokens[at - 2].kind, K::Int | K::Float)
+            && self.tokens.get(at + 1).is_none_or(|n| n.text != "(")
+        {
+            let number = &self.tokens[at - 2];
+            let glued = format!("{}{}", number.text, t.text);
+            let whole = TextRange::new(number.range.start, t.range.end);
+            return Some(SyntaxError {
+                range: t.range,
+                message: format!("`{}` is a unit, and a unit touches its number", t.text),
+                code: NOT_PATINA,
+                help: Some(format!("write `{glued}`, without a space")),
+                fix: Some(SyntaxFix {
+                    title: format!("write `{glued}`"),
+                    range: whole,
+                    insert: glued,
+                }),
+            });
+        }
+        // `let pocket money = 5`: a name with a space in it.
+        if t.kind == K::Ident
+            && at >= 4
+            && self.tokens[at - 1].kind == K::Whitespace
+            && self.tokens[at - 2].kind == K::Ident
+            && self.tokens[at - 3].kind == K::Whitespace
+            && matches!(self.tokens[at - 4].text.as_str(), "let" | "var")
+            && !is_reserved(&t.text)
+        {
+            let first = &self.tokens[at - 2];
+            let joined = format!("{}_{}", first.text, t.text);
+            let whole = TextRange::new(first.range.start, t.range.end);
+            return Some(SyntaxError {
+                range: t.range,
+                message: "a name can't have a space in it".to_string(),
+                code: NOT_PATINA,
+                help: Some(format!("join the words with `_`: `{joined}`")),
+                fix: Some(SyntaxFix {
+                    title: format!("write `{joined}`"),
+                    range: whole,
+                    insert: joined,
+                }),
+            });
+        }
+        // `"She says "hi""`: the `"` before `hi` ended the string.
+        if matches!(t.kind, K::Ident | K::Str | K::Int | K::Float)
+            && at >= 1
+            && self.tokens[at - 1].kind == K::Str
+        {
+            let opened = at - 1;
+            let quote = TextRange::new(
+                self.tokens[opened].range.end - 1,
+                self.tokens[opened].range.end,
+            );
+            let message = if t.kind == K::Str {
+                "this `\"` ends the string, and the next `\"` starts another".to_string()
+            } else {
+                format!("this `\"` ends the string, so `{}` is outside it", t.text)
+            };
+            // The string as it was meant: from its opening quote to the last quote
+            // on the line before what ends the value, each quote inside escaped.
+            let mut last = None;
+            let mut j = at;
+            while let Some(n) = self.tokens.get(j) {
+                let ends = matches!(n.kind, K::Newline | K::LineBreak)
+                    || (n.kind == K::Punct
+                        && matches!(n.text.as_str(), "," | ")" | "]" | "}" | ";"));
+                if ends {
+                    break;
+                }
+                if n.kind == K::Str {
+                    last = Some(j);
+                }
+                j += 1;
+            }
+            let meant = last.map(|last| {
+                let written: String = self.tokens[opened..=last]
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .collect();
+                let range =
+                    TextRange::new(self.tokens[opened].range.start, self.tokens[last].range.end);
+                (range, escape_inner_quotes(&written))
+            });
+            let mut e = SyntaxError::new(NOT_PATINA, quote, message);
+            e.help = Some(match &meant {
+                Some((_, m)) => format!("to put a `\"` inside a string, write `\\\"`: `{m}`"),
+                None => "to put a `\"` inside a string, write `\\\"`".to_string(),
+            });
+            e.fix = meant.map(|(range, insert)| SyntaxFix {
+                title: "escape the quotes inside the string".to_string(),
+                range,
+                insert,
+            });
+            return Some(e);
+        }
+        None
+    }
+
+    /// A condition (`if`, `while`): an expression. An `=` after it is the `==` it
+    /// most likely meant (`if keys = 3`): one error, with the fix, and the condition
+    /// is no value the checker reads, so nothing more is said of it.
+    fn condition(&mut self) {
+        self.skip_trivia();
+        let from = self.pos;
+        let cp = self.checkpoint();
+        if !self.expr() {
+            return;
+        }
+        if !(self.at("=") && self.at_kind(K::Punct)) {
+            return;
+        }
+        let eq = self.pos;
+        let eq_range = self.tokens[eq].range;
+        self.builder.start_at(cp, K::Error);
+        self.bump();
+        self.expr();
+        self.finish();
+        let text = |tokens: &[SyntaxToken]| -> String {
+            tokens
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        let (left, right) = (
+            text(&self.tokens[from..eq]),
+            text(&self.tokens[eq + 1..self.emitted.max(eq + 1)]),
+        );
+        let meant = format!("{left} == {right}");
+        let mut e = SyntaxError::new(
+            NOT_PATINA,
+            eq_range,
+            "`=` puts a value in a var: to compare two values, write `==`",
+        );
+        e.help = Some(format!("did you mean `{meant}`?"));
+        e.fix = Some(SyntaxFix {
+            title: "compare with `==`".to_string(),
+            range: eq_range,
+            insert: "==".to_string(),
         });
+        self.push_error(e);
+    }
+
+    /// What a `for` goes over. `1 to 3` is the range `1..3` it most likely meant:
+    /// one error, with the fix, and the list is no value the checker reads, so
+    /// nothing more is said of it.
+    fn loop_list(&mut self) {
+        self.skip_trivia();
+        let from = self.pos;
+        let cp = self.checkpoint();
+        if !self.expr() {
+            return;
+        }
+        let Some(to) = self.peek().filter(|t| t.kind == K::Ident && t.text == "to") else {
+            return;
+        };
+        let to_range = to.range;
+        let to_at = self.pos;
+        let end_of_left = self.tokens[..to_at]
+            .iter()
+            .rev()
+            .find(|t| !t.kind.is_trivia())
+            .map_or(to_range.start, |t| t.range.end);
+        self.builder.start_at(cp, K::Error);
+        self.bump();
+        self.skip_trivia();
+        let right_at = self.pos;
+        let right_start = self.peek().map_or(to_range.end, |t| t.range.start);
+        self.expr();
+        self.finish();
+        let text = |tokens: &[SyntaxToken]| -> String {
+            tokens
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        let left = text(&self.tokens[from..to_at]);
+        let right = text(&self.tokens[right_at..self.emitted.max(right_at)]);
+        let meant = format!("{left}..{right}");
+        let mut e = SyntaxError::new(
+            NOT_PATINA,
+            to_range,
+            format!("Patina counts with `..`, not `to`: write `{meant}`"),
+        );
+        e.help = Some(format!(
+            "`{meant}` counts from {left} up to {right}, {right} included; to stop before {right}, write `{left} until {right}`"
+        ));
+        e.fix = Some(SyntaxFix {
+            title: format!("write `{meant}`"),
+            range: TextRange::new(end_of_left, right_start),
+            insert: "..".to_string(),
+        });
+        self.push_error(e);
+    }
+
+    /// Push `e` as [`Self::error_here`] says one: not while the line or the code is
+    /// already reported, and once at a place.
+    fn push_error(&mut self, e: SyntaxError) {
+        if self.too_deep || self.quiet_line {
+            return;
+        }
+        if self
+            .errors
+            .last()
+            .is_some_and(|last| last.range.start == e.range.start)
+        {
+            return;
+        }
+        self.errors.push(e);
     }
 
     fn found(&mut self) -> String {
@@ -604,7 +849,7 @@ impl Parser {
             Some(t) => match t.kind {
                 K::Newline => "the end of the line".into(),
                 K::Str => "a string".into(),
-                K::ErrorToken if t.is_unclosed_text() => "text that never ends".into(),
+                K::ErrorToken if t.is_unclosed_text() => "a string that never ends".into(),
                 _ => format!("`{}`", t.text),
             },
         }
@@ -717,13 +962,13 @@ impl Parser {
                 Some(t) => t.range,
                 None => TextRange::empty(self.end),
             };
-            self.errors.push(SyntaxError {
+            self.errors.push(SyntaxError::new(
+                TOO_DEEP,
                 range,
-                code: TOO_DEEP,
-                message: format!(
+                format!(
                     "this is nested more than {MAX_NESTING} levels deep: split it up, for example with a `let`"
                 ),
-            });
+            ));
             self.too_deep = true;
         }
         false
@@ -2046,7 +2291,7 @@ impl Parser {
         } else if self.at("while") {
             self.start(K::WhileStmt);
             self.bump();
-            self.expr();
+            self.condition();
             self.block_or_error("after the condition");
             self.end_of_statement();
             self.finish();
@@ -2074,7 +2319,7 @@ impl Parser {
                 self.type_ref();
             }
             self.expect("in");
-            self.expr();
+            self.loop_list();
             self.block_or_error("after the list");
             self.end_of_statement();
             self.finish();
@@ -2178,7 +2423,7 @@ impl Parser {
             self.bump();
             self.finish();
         } else {
-            self.expr();
+            self.condition();
         }
         if self.at("{") {
             self.block();
@@ -2208,7 +2453,7 @@ impl Parser {
     fn if_expr(&mut self) {
         self.start(K::IfExpr);
         self.bump();
-        self.expr();
+        self.condition();
         if self.at("{") {
             self.block();
         } else {
@@ -3007,4 +3252,21 @@ fn glued_unit(text: &str) -> Option<&str> {
         && unit.len() == text.len() - 1
         && matches!(first, 'x' | 'X' | 'b' | 'B' | 'o' | 'O');
     (!numeric && !based).then_some(unit)
+}
+
+/// A string written as several (`"She says "hi""`) as one: the quotes inside it
+/// escaped, those already escaped left as they are.
+fn escape_inner_quotes(written: &str) -> String {
+    let inner = &written[1..written.len() - 1];
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for c in inner.chars() {
+        if c == '"' && backslashes % 2 == 0 {
+            out.push('\\');
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        out.push(c);
+    }
+    out.push('"');
+    out
 }

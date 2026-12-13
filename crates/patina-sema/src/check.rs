@@ -1590,6 +1590,25 @@ impl Cx<'_> {
 
     fn let_stmt(&mut self, l: ast::LetStmt<'_>, range: TextRange) -> Option<Stmt> {
         let name = l.name()?;
+        // A declaration the parser couldn't read (`let wait = 8 min`, `let
+        // pocket money = 5`) is said there. What it declares is of no type, so
+        // each use of it, under its name or under one it may have meant, is no
+        // second error.
+        if l.broken() {
+            if let Some(e) = l.init() {
+                self.expr(e, None);
+            }
+            self.local_name(name);
+            let local = self.declare(&name.text, Ty::Error, true, name.range, None);
+            for meant in l.meant_names() {
+                self.declare(&meant, Ty::Error, true, name.range, None);
+            }
+            return Some(Stmt::Let {
+                local,
+                init: error_expr(name.range),
+                range,
+            });
+        }
         if let Some(e) = l.init()
             && let AK::Closure { .. } = e.kind()
         {
@@ -2158,19 +2177,44 @@ impl Cx<'_> {
             let at = TextRange::new(range.start, range.start + "while".len() as u32);
             let until = w.cond().map(|c| not_text(c).0);
             let empty = w.body().is_some_and(|b| b.stmts().next().is_none());
+            // What the condition reads, which the loop may have been meant to
+            // change (`fuel -= 1`, forgotten).
+            let read = self.first_read(&cond);
             self.report(diag(|| {
                 let mut d = Diagnostic::error(
                     "P0821",
                     at,
                     "This loop never waits, so it would run forever in one tick.",
                 );
-                if let Some(until) = &until {
-                    d = d.help(format!(
-                        "Use `wait until {until}`. It pauses until then, and the rest of the world carries on meanwhile."
-                    ));
-                    if empty {
-                        d = d.fix("Use wait until", range, format!("wait until {until}"));
+                let wait = until.as_ref().map(|until| {
+                    format!(
+                        "use `wait until {until}`: it pauses until then, and the rest of the world carries on meanwhile."
+                    )
+                });
+                let change = read.as_ref().map(|(name, ty)| match ty {
+                    Ty::Int => format!(
+                        "If the loop should change `{name}`, change it inside the loop, as in `{name} -= 1`."
+                    ),
+                    _ => format!("If the loop should change `{name}`, change it inside the loop."),
+                });
+                match (change, wait) {
+                    (Some(change), Some(wait)) => {
+                        d = d.help(format!(
+                            "{change} If it waits for something else to change it, {wait}"
+                        ));
                     }
+                    (None, Some(wait)) => {
+                        let mut w = wait;
+                        w.replace_range(..1, "U");
+                        d = d.help(w);
+                    }
+                    (Some(change), None) => d = d.help(change),
+                    (None, None) => {}
+                }
+                if let Some(until) = &until
+                    && empty
+                {
+                    d = d.fix("Use wait until", range, format!("wait until {until}"));
                 }
                 d
             }));
@@ -2183,6 +2227,28 @@ impl Cx<'_> {
             step: Vec::new(),
             range,
         })
+    }
+
+    /// The first local or var of the unit's own a condition reads, and its type.
+    fn first_read(&self, cond: &Expr) -> Option<(String, Ty)> {
+        let mut found = None;
+        let as_stmt = [Stmt::Expr(cond.clone())];
+        crate::thir::walk(&as_stmt, &mut |n| {
+            if found.is_none()
+                && let Node::Expr(e) = n
+            {
+                found = match &e.kind {
+                    ExprKind::Local(id) => self
+                        .locals
+                        .get(id.0 as usize)
+                        .map(|l| (l.name.clone(), e.ty)),
+                    ExprKind::Var(i) => self.unit.vars.get(*i).map(|v| (v.name.clone(), e.ty)),
+                    _ => None,
+                };
+            }
+            found.is_none()
+        });
+        found
     }
 
     /// P0922: `0..xs.count`, a list's places counted with its count in, one past
@@ -2354,6 +2420,15 @@ impl Cx<'_> {
         if let Some(second) = f.value_name() {
             return self.for_map(name, second, f, range);
         }
+        // What it goes over is text the parser couldn't read (`1 to 3`), said
+        // there: the body is checked all the same, with the name of no type.
+        if f.list().is_none() && f.0.nodes().any(|n| n.kind == SyntaxKind::Error) {
+            self.scopes.push(Vec::new());
+            self.declare(&name.text, Ty::Error, false, name.range, None);
+            self.loop_body(f.body());
+            self.scopes.pop();
+            return None;
+        }
         let mut items = Vec::new();
         match f.list().map(|l| (l, l.kind())) {
             Some((_, AK::Binary { lhs, op, rhs })) if op.text == ".." => {
@@ -2398,12 +2473,36 @@ impl Cx<'_> {
                             .help(format!("`for id, {text} in …`"))
                         }));
                     } else if !list.ty.is_error() {
+                        let what = self.a(list.ty);
+                        let written = l.0.text().trim().to_string();
+                        let item = name.text.clone();
+                        let number = list.ty == Ty::Int;
                         self.report(diag(|| {
-                            Diagnostic::error(
-                                "P0906",
-                                l.range(),
-                                "`for` loops over a list: one from a query, or one written out (`for n in [3, 2, 1]`)",
-                            )
+                            if number {
+                                // `for n in 3`: a count, which a range writes.
+                                Diagnostic::error(
+                                    "P0906",
+                                    l.range(),
+                                    format!("`for` goes over a list or a range, and `{written}` is one number"),
+                                )
+                                .help(format!(
+                                    "to count from 1 up to {written}, {written} included, write `for {item} in 1..{written}`"
+                                ))
+                                .fix(
+                                    format!("count to {written}"),
+                                    l.range(),
+                                    format!("1..{written}"),
+                                )
+                            } else {
+                                Diagnostic::error(
+                                    "P0906",
+                                    l.range(),
+                                    format!("`for` goes over a list or a range, and this is {what}"),
+                                )
+                                .help(format!(
+                                    "a list: `for {item} in [3, 2, 1]`; a range, which counts 1, 2 and 3: `for {item} in 1..3`"
+                                ))
+                            }
                         }));
                     }
                     // The body is checked all the same, with the name of no type.
@@ -3836,6 +3935,11 @@ impl Cx<'_> {
     }
 
     fn unknown_name(&mut self, t: &SyntaxToken) {
+        // A name a member declaration the parser couldn't read may have meant
+        // (`pocket_money` of `let pocket money = 5`): said there.
+        if self.unit.misnamed.contains(&t.text) {
+            return;
+        }
         // A type two dependencies share, written bare: which is meant? [X1]
         if self.cx.prelude.clash(&t.text).is_some() {
             self.diags.push(crate::items::no_type(self.cx.prelude, t));
@@ -7697,7 +7801,21 @@ impl Cx<'_> {
         // key where text is a message for each reader [C11; screens-text-1].
         let text = self.expr(v, Some(Ty::Str));
         if !matches!(text.ty, Ty::Text | Ty::Str) && !text.ty.is_error() {
-            self.expect(&text, Ty::Text, "what `print` writes");
+            // `print(visitors)`: a value that isn't a string goes in one's slot.
+            let before = self.diags.len();
+            self.expect(&text, Ty::Str, "what `print` writes");
+            let written = v.0.text().trim().to_string();
+            let at = v.range();
+            if slotted(text.ty)
+                && let Some(d) = self.diags[before..].iter_mut().find(|d| d.code == "P0301")
+                && d.help.is_none()
+                && !written.contains('"')
+            {
+                let slot = format!("\"{{{written}}}\"");
+                *d = std::mem::replace(d, Diagnostic::error("P0301", at, ""))
+                    .help(format!("put it in a string's slot: `print({slot})`"))
+                    .fix("put it in a slot", at, slot);
+            }
         }
         Expr {
             kind: ExprKind::Print {
@@ -12668,6 +12786,31 @@ impl Cx<'_> {
                 .filter(|m| m.kind == MemberKind::Fn)
                 .map(|m| m.name.as_str()),
         );
+        // The functions at the top of the mod's files [D4], and those every script
+        // calls by their bare names: the language's own (`print`, `min`, `round`,
+        // `sin`, …) and the world's the host marks `bare`.
+        known.extend(
+            self.cx
+                .units
+                .iter()
+                .filter(|c| c.is_free())
+                .flat_map(|c| c.fns.iter().map(|f| f.name.as_str())),
+        );
+        if !self.cx.prelude.limits.lacks(crate::limits::Lack::Printing) {
+            known.push("print");
+        }
+        known.extend(["min", "max", "round", "floor", "ceil", "random"]);
+        known.extend(MATHS_NAMES);
+        if let Some(w) = self.cx.prelude.global_for(GlobalRole::World) {
+            let p = self.cx.prelude;
+            known.extend(
+                p.members_of(w.result)
+                    .filter(|m| {
+                        m.kind == MemberKind::Fn && p.lowering_of(m).is_some_and(|l| l.bare)
+                    })
+                    .map(|m| m.name.as_str()),
+            );
+        }
         let mut d = Diagnostic::error(
             "P0208",
             t.range,
@@ -14873,10 +15016,106 @@ impl Cx<'_> {
             };
             (a, Box::new(self.expr(rhs, want)))
         };
-        match op {
+        let (a_ty, b_ty) = (a.ty, b.ty);
+        let before = self.diags.len();
+        let out = match op {
             BinOp::And | BinOp::Or => self.logic(op, a, b, op_range, range),
             BinOp::Eq | BinOp::Ne => self.equality(op, a, b, op_range, range),
             _ => self.arithmetic(op, a, b, op_range, range, expected),
+        };
+        if self.diags.len() > before {
+            self.operand_help(before, op, [(lhs, a_ty), (rhs, b_ty)], range);
+        }
+        out
+    }
+
+    /// Help for an operator refused its two values, in the reader's own code: a
+    /// value that may be `none` (`best == 3`, `best + 1`) says what to use then or
+    /// checks first, and `+` beside a string writes one string with a slot
+    /// (`"Hello, {name}"`). Out of line, as the diagnostics are.
+    #[inline(never)]
+    fn operand_help(
+        &mut self,
+        before: usize,
+        op: BinOp,
+        sides: [(ast::Expr<'_>, Ty); 2],
+        range: TextRange,
+    ) {
+        let Some(d) = self.diags[before..]
+            .iter_mut()
+            .find(|d| matches!(d.code, "P0311" | "P0312" | "P0903") && d.help.is_none())
+        else {
+            return;
+        };
+        let written = |e: ast::Expr<'_>| e.0.text().trim().to_string();
+        let symbol = op.symbol();
+        let wordy = |t: Ty| matches!(t, Ty::Str | Ty::Text);
+        // Words are joined with a slot, a maybe's with what to use when it is none
+        // in the slot.
+        let joins_words = op == BinOp::Add
+            && sides
+                .iter()
+                .any(|(_, t)| wordy(*t) || t.inner().is_some_and(wordy))
+            && sides
+                .iter()
+                .all(|(_, t)| slotted(*t) || t.inner().is_some_and(wordy));
+        // A maybe: say what to use when it is none, or check first [F1].
+        if !joins_words && let Some(i) = sides.iter().position(|(_, t)| matches!(t, Ty::Opt(_))) {
+            let (e, t) = sides[i];
+            let name = written(e);
+            let short = name.rsplit('.').next().unwrap_or(&name).to_string();
+            let binder = match short.chars().next() {
+                Some(c) if c.is_ascii_lowercase() && short.len() > 1 => c.to_string(),
+                _ => "value".to_string(),
+            };
+            let fallback = match t.inner() {
+                Some(Ty::Int) => Some("0"),
+                Some(Ty::Float) => Some("0.0"),
+                Some(Ty::Str) => Some("\"\""),
+                Some(Ty::Bool) => Some("false"),
+                _ => None,
+            };
+            let check = format!("`if let {binder} = {name} {{ … }}`, then use `{binder}`");
+            let help = match fallback {
+                Some(f) => {
+                    let given = format!("({name} ?? {f})");
+                    let whole = if i == 0 {
+                        format!("{given} {symbol} {}", written(sides[1].0))
+                    } else {
+                        format!("{} {symbol} {given}", written(sides[0].0))
+                    };
+                    *d = std::mem::replace(d, Diagnostic::error("P0311", range, "")).fix(
+                        format!("use {f} when it is none"),
+                        e.range(),
+                        given,
+                    );
+                    format!(
+                        "`{name}` may be none: say what to use then, as in `{whole}`, or check first with {check}"
+                    )
+                }
+                None => format!("`{name}` may be none: check first with {check}"),
+            };
+            d.help = Some(help);
+            return;
+        }
+        // `"Hello, " + name`: words are put together with a slot.
+        if joins_words {
+            let piece = |(e, t): (ast::Expr<'_>, Ty)| {
+                let w = written(e);
+                if wordy(t) && w.len() >= 2 && w.starts_with('"') && w.ends_with('"') {
+                    w[1..w.len() - 1].to_string()
+                } else if matches!(t, Ty::Opt(_)) {
+                    format!("{{{w} ?? \"\"}}")
+                } else {
+                    format!("{{{w}}}")
+                }
+            };
+            let joined = format!("\"{}{}\"", piece(sides[0]), piece(sides[1]));
+            *d = std::mem::replace(d, Diagnostic::error("P0311", range, ""))
+                .help(format!(
+                    "`+` adds numbers; to put words and values together, write one string with a slot: `{joined}`"
+                ))
+                .fix("write one string with a slot", range, joined);
         }
     }
 
@@ -16464,6 +16703,17 @@ fn not_text(e: ast::Expr<'_>) -> (String, u8) {
         AK::Name(_) | AK::Field { .. } | AK::Call { .. } => (format!("!{}", words(e)), 9),
         _ => (format!("!({})", words(e)), 9),
     }
+}
+
+/// Whether a value of `t` goes in a string's slot as it is (`"{count} left"`): a
+/// number, a quantity, a string or text, an enum's case, a moment or a time of day.
+/// A bool never does (P0328), nor a list.
+fn slotted(t: Ty) -> bool {
+    matches!(
+        t,
+        Ty::Int | Ty::Float | Ty::Str | Ty::Text | Ty::Enum(_) | Ty::Moment
+    ) || t.is_floating()
+        || t.is_clock()
 }
 
 /// Whether `e` is written as a count: `world.count(X)`, or something's `.count`.

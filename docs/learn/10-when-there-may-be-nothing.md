@@ -303,12 +303,14 @@ actor Lookout {
 
 ```text
 scripts/lookout.pta:5:17 P0903 `==` doesn't compare values of type `int?`
+  help: `best` may be none: say what to use then, as in `(best ?? 0) == 3`, or check first with `if let b = best { … }`, then use `b`
+  fix: use 0 when it is none
 ```
 
-Patina won't guess whether an empty box counts as 3. Decide first, then compare:
-`if (best ?? 0) == 3` treats an empty box as 0. Or use `if let b = best` and compare
-`b`. Adding works the same way: `best + 1` is refused, while `(best ?? 0) + 1` is
-fine.
+Patina won't guess whether an empty box counts as 3, so the help offers both ways to
+decide: `(best ?? 0) == 3` treats an empty box as 0, and `if let b = best` compares only
+when there is a value. Adding works the same way: `best + 1` is refused, while
+`(best ?? 0) + 1` is fine.
 
 ## What you learned
 

@@ -318,11 +318,7 @@ fn typed(
     upgrade_reads: &BTreeMap<String, Vec<(String, Ty)>>,
 ) -> Typed {
     let parse = parse_file(src);
-    let mut diagnostics: Vec<Diagnostic> = parse
-        .errors
-        .iter()
-        .map(|e| Diagnostic::error(e.code, e.range, e.message.clone()))
-        .collect();
+    let mut diagnostics: Vec<Diagnostic> = parse.errors.iter().map(Diagnostic::syntax).collect();
     // A mark is an interface's: the checker works out what one says (P0234).
     diagnostics.extend(patina_sema::interface::marks::in_scripts(&parse.tree));
     let conserved = patina_sema::items::conserved_of(&parse.tree, prelude.words());

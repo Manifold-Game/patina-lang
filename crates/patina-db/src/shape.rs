@@ -326,6 +326,8 @@ fn unit(c: &UnitSig, s: &mut Sides) {
         for_type,
         glue_for,
         consts,
+        // A build with a syntax error has no shape to compare.
+        misnamed: _,
     } = c;
     // The host's kind data (an item's merge rules and `Carried` [items-1], a block's
     // definition, what Manifold's brain files name of it [H2]): said only when the

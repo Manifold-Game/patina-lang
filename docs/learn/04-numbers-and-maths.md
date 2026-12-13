@@ -300,16 +300,13 @@ bake_time}` prints `570.0 s`.
 The unit must touch the number. Write `8 min`, with a space, and you get this:
 
 ```text
-scripts/shop.pta:6:22 P0101 expected the end of the line, found `min`
-scripts/shop.pta:22:28 P0217 `floor` takes a plain number, but this is a rate
-  help: make it plain first by dividing by its unit: `floor(x / 1/s)`
+scripts/shop.pta:6:22 P0101 `min` is a unit, and a unit touches its number
+  help: write `8min`, without a space
+  fix: write `8min`
 ```
 
-The first error is the real one: Patina read `8` as the whole value and didn't expect
-another word after it. The second is a knock-on: with `open_for` now a plain `8`, the
-`floor` line no longer makes sense either. Its words, "a rate" and `1/s`, describe
-Patina's mix-up, not anything you wrote, so don't follow its help. When you see several
-errors, fix the first and check again. The ones it caused often go away with it.
+When you see several errors, fix the first and check again: a mistake early in a
+script can confuse what Patina makes of the lines after it.
 
 **Try it:** change `bake_time` to `2min`. The baker now has time for 4 loaves.
 

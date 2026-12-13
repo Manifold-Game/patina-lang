@@ -191,6 +191,18 @@ impl Diagnostic {
         }
     }
 
+    /// A syntax error as a diagnostic: its help and its quick fix with it.
+    pub fn syntax(e: &patina_syntax::TreeSyntaxError) -> Self {
+        let mut d = Diagnostic::error(e.code, e.range, e.message.clone());
+        if let Some(h) = &e.help {
+            d = d.help(h.clone());
+        }
+        if let Some(f) = &e.fix {
+            d = d.fix(f.title.clone(), f.range, f.insert.clone());
+        }
+        d
+    }
+
     pub fn warning(code: &'static str, range: TextRange, message: impl Into<String>) -> Self {
         Diagnostic {
             severity: Severity::Warning,

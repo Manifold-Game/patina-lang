@@ -146,6 +146,7 @@ fn holder(tr: &crate::prelude::TraitSig, me: Ty, name: String) -> UnitSig {
         for_type: None,
         glue_for: None,
         consts: Vec::new(),
+        misnamed: Vec::new(),
     }
 }
 

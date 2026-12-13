@@ -269,10 +269,10 @@ there, not inside `patina-lang`.
   `Installed package`.** The command is in Cargo's own folder. Run it by its whole
   path instead: `~/.cargo/bin/patina --version`. That works on every system, and so
   does writing `~/.cargo/bin/patina` in place of `patina` in any command of this track.
-- **`patina run` says it can't find `patina.toml`.** On Windows it reads like this:
+- **`patina run` says it can't find `patina.toml`.** It reads like this:
 
   ```text
-  patina: hosts/toy/examples/counter\patina.toml: The system cannot find the path specified. (os error 3)
+  patina: hosts/toy/examples/counter/patina.toml: no such folder or file
   ```
 
   The terminal is in a different folder from `patina-lang`. Run `cd ~`, then

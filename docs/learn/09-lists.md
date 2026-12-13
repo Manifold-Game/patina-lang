@@ -205,7 +205,7 @@ scripts/backpack.pta:6:25 P0328 text shows ints, floats, quantities, strings, en
 ```
 
 The message is long, so read it from the end: "this is a `[string]`", a whole list, and
-a slot can't show one. ("text" is the kind of words shown to players, from lesson 5,
+a slot can't show one. ("text" is Patina's kind of words shown to players, which the book explains,
 and you won't need most of the other kinds in that list in this track.) The help line
 says to show the parts: the items, one at a time.
 

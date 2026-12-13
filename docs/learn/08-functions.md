@@ -314,8 +314,9 @@ Total 12
 = 3
 ```
 
-The last line, `= 3`, is the answer `report` gave back. The patina command only shows
-whole numbers on this line, so a function you run this way should give back an `int`.
+The last line, `= 3`, is the answer `report` gave back. That line is for whole numbers:
+run a function that gives back something else, such as a string, and `patina` says what
+kind of value it gave and how to print it.
 
 **Try it:** add `fn earnings() -> int => price(loaves)` to the actor and run
 `patina run learn/bakery Bakery.earnings`. The last line is `= 9`: three loaves at 3
