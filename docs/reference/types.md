@@ -288,7 +288,10 @@ actor Tally {
 end is included, and `0..xs.count`, which counts one past a list's last place, is a
 warning whose fix writes `0 until xs.count` (P0922). A range is used by `for` and by `in`
 (`if wave in 15..20`). A setting's range type (`let density: 0.0..0.2 = 0.02`) bounds the
-values a host may tune it to ([Items](items.md#settings-let)).
+values a host may tune it to ([Items](items.md#settings-let)). A range is no other
+declaration's type: a var, a parameter, a result, a struct's field, a case's value or an
+event's value is of the type its values have, and a range written there is refused
+where it is written (P0933).
 
 ```patina
 actor Waves {
