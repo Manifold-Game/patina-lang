@@ -8721,17 +8721,15 @@ fn handler_sig(
             .then(|| (sig.name.clone(), ev.text.clone())),
         _ => None,
     };
-    // `on Watched.changed(thing: Watched)`: the event of a trait other mods can
-    // name, heard from whatever offers it, in any mod; the handler is given the
+    // `on Watched.changed(thing)`: the event of a trait the mod names (its own,
+    // `pub` or not, or a dependency's), heard from whatever offers it: in the mod,
+    // and in any mod when other mods can name the trait. The handler is given the
     // thing that raised it [X3; crossmod-1 E1].
     let script = script.or_else(|| match words.as_slice() {
         [tr, ev] => prelude
             .traits
             .iter()
-            .find(|t| {
-                t.name == tr.text
-                    && (prelude.is_foreign(&t.name) || prelude.publics.contains(&t.name))
-            })
+            .find(|t| t.name == tr.text)
             .filter(|t| t.events.iter().any(|e| e.name == ev.text))
             .map(|t| (trait_owner(&t.name), ev.text.clone())),
         _ => None,

@@ -847,6 +847,11 @@ in one wasmi store, and its `tests/mods.rs` runs several mods together on the
 interpreter, wasmi and wasmtime ([the toy's README](../hosts/toy/README.md)). On a
 host of singletons, a mod reaches its own units directly, never through `call`.
 
+A host registers every mod it runs, a mod running alone too (`Router::alone`): a mod's
+table lists each trait its units offer, `pub` or not, and `things` answers a mod's
+`world.all(Trait)` from the tables, its own included. A find by a trait without `pub`
+names a key only its own mod has, so it finds that mod's units alone.
+
 ### Events between mods
 
 A `pub` event of a `pub` unit is heard by the mods that depend on its mod
@@ -867,6 +872,19 @@ outermost run ends, then hands each event, in the order raised, to the `hear` of
 other mod that hears it, each a run of its own; what those runs raise joins the back of
 the queue. What an undone transaction raised is dropped with it. Without `raise` and
 `hear`, a handler of another mod's event is refused at the event (P0984).
+
+A **trait's event** (`on Weighs.tipped(w, by: int)`) crosses the same way, by the trait
+rather than the unit. A unit that offers a `pub` trait (or a dependency's) and raises
+one of its events tells it a second time, under the trait's id: the FNV-1a hash of the
+trait's find id (its key and shape, as a find by trait names it) and the event's name
+(`calls::trait_event_id`), its bytes the raising thing's (as `things` lists it: its
+handle and its offer) before the event's values. A mod that hears the event through the
+trait hears it by that id, whichever mod raised it, and depends only on the trait's
+mod. Its table writes these as `raise-trait` and `hear-trait` lines; the router checks
+nothing of who raises one, since a raise of another shape of the trait has another id.
+Within a mod, the raise reaches the mod's own handlers of it through the trait inside
+its run, the thing made from the run's handle and the unit's offer, and the host
+hands it to every *other* mod that hears it, as any event.
 
 A mod may also **wait** for a dependency's event (`wait vault.paid`, or `wait
 d.Vault.paid` on an entity value) when the host carries answers between runs too

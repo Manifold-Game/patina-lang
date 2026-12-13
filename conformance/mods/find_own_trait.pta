@@ -1,0 +1,31 @@
+// `world.all(Trait)` of a trait without `pub` finds the mod's own units that offer
+// it; no other mod can name the trait, so none of theirs is found.
+// run: call lamps::Panel.count
+// mod lamps
+trait Lit {
+    fn lux() -> int
+}
+
+actor Panel: Lit {
+    fn lux() -> int => 3
+
+    fn count() -> int {
+        var total = 0
+        for l in world.all(Lit) {
+            total += l.lux()
+        }
+        return total
+    }
+}
+
+actor Bulb: Lit {
+    fn lux() -> int => 4
+}
+// mod bulbs uses lamps
+trait Lit {
+    fn lux() -> int
+}
+
+actor Spare: Lit {
+    fn lux() -> int => 100
+}

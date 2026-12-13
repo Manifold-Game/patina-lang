@@ -1,0 +1,65 @@
+// A trait's event: each offerer raises it as its own, and a handler of it through
+// the trait hears whatever offers the trait raise it, given the thing that raised it
+// first, in the mod's order with the event's other handlers. A trait without `pub`
+// is heard the same within its mod. A handler may name fewer values, or none.
+// run: ticks 1, call Watcher.report
+
+pub trait Weighs {
+    event tipped(by: int)
+
+    fn weight() -> int
+}
+
+trait Rings {
+    event rang
+
+    fn name() -> string
+}
+
+actor Scale: Weighs {
+    var held = 0
+
+    fn weight() -> int => held
+
+    on tick {
+        held += 2
+        emit tipped(by: 2)
+    }
+
+    on tipped(by: int) {
+        print("the scale tipped itself by {by}")
+    }
+}
+
+actor Bell: Weighs, Rings {
+    fn weight() -> int => 7
+    fn name() -> string => "bell"
+
+    on start {
+        emit tipped(by: 1)
+        emit rang
+    }
+}
+
+actor Watcher {
+    var seen = 0
+    var rings = 0
+
+    on Weighs.tipped(w, by: int) {
+        seen += by
+        print("tipped by {by}, now {w.weight()}")
+    }
+
+    on Rings.rang(r) {
+        rings += 1
+        print("{r.name()} rang")
+    }
+
+    fn report() -> int => seen * 10 + rings
+}
+
+actor Counter {
+    on Weighs.tipped {
+        print("something tipped")
+    }
+}

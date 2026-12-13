@@ -42,6 +42,16 @@ impl Router {
         Router::default()
     }
 
+    /// A router with one mod, `id`, registered with its `table` and no
+    /// dependencies, for a host of singletons that runs a mod alone. A mod alone is
+    /// registered as any mod is: `guest.mods.things` lists its own units that offer a
+    /// trait ([`Router::offers`]), so `world.all(Trait)` finds them.
+    pub fn alone(id: &str, table: CallTable) -> Result<Router, String> {
+        let mut r = Router::new();
+        r.register(id, &BTreeMap::new(), table)?;
+        Ok(r)
+    }
+
     /// A router with no mod, for a host that keeps a copy of each unit for each
     /// handle: a mod runs about many, and is running on each it was entered on.
     pub fn by_handle() -> Router {
@@ -118,7 +128,10 @@ impl Router {
         deps: &BTreeMap<String, bool>,
         table: &CallTable,
     ) -> Result<(), String> {
-        for hear in &table.hears {
+        // A trait's event is heard from whatever offers the trait, in a mod the
+        // hearer may never have heard of: its id names the trait's shape, so a raise
+        // of another shape is never heard, and nothing is checked of who raises it.
+        for hear in table.hears.iter().filter(|h| !h.of_trait) {
             if !deps.contains_key(&hear.module) {
                 return Err(format!(
                     "`{id}` hears `{}`, and its manifest doesn't declare `{}`",

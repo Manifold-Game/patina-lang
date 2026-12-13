@@ -29,6 +29,17 @@
 //! `fire` queues the host's own. A mod hears another's event only through the host,
 //! never inside the run that raised it.
 //!
+//! **A trait's events** (`event tipped(by: int)` in `trait Weighs`). An offerer
+//! raises one as its own (`emit tipped(by: 2)`), and a handler of it through the
+//! trait (`on Weighs.tipped(w, by: int)`) is given the thing that raised it first. In
+//! the mod, the handler hears each of its own units that offers the trait raise it,
+//! in the mod's order with the event's other handlers, the thing made from the run's
+//! handle and the unit's offer ([`super::calls::offer_id`]). Between mods, on a host
+//! that carries events, an offerer's raise of an event of a trait other mods name is
+//! also told under the trait's id ([`super::calls::trait_event_id`]), its bytes the
+//! thing's before the values; a mod that hears the event through the trait hears it
+//! by that id, whichever mod raised it, as it hears a dependency's event.
+//!
 //! **Waits for another mod's event** (`wait belt.carried`, `wait d.Door.opened` of a
 //! dependency's unit), on a host that also carries answers between runs
 //! (`guest.tasks.signals`). The raising mod can't know which of the mods built
@@ -60,9 +71,8 @@ pub(super) struct Raised {
     /// The values it carries, and the same flat.
     values: Vec<Ty>,
     flat: Vec<ValTy>,
-    /// The function each handler of it was lowered as, in the mod's order, with
-    /// how many of the event's values it takes and its unit.
-    heard_by: Vec<(String, usize, usize)>,
+    /// Each handler of it, in the mod's order.
+    heard_by: Vec<Hearer>,
     /// The function that adds its record to the queue.
     queues: String,
     /// The name paused calls wait for it by, and its key (the name's FNV-1a), when
@@ -70,6 +80,25 @@ pub(super) struct Raised {
     waited: Option<(String, i64)>,
     /// How it crosses between mods, when it does.
     across: Option<Across>,
+    /// The offer of the unit that raises it ([`super::calls::offer_id`]): what the
+    /// thing a trait's handler is given carries. 0 for an event no unit of the mod
+    /// raises.
+    offer: u64,
+    /// The ids it is told to other mods under as a trait's event
+    /// ([`super::calls::trait_event_id`]), one for each trait other mods name that
+    /// the unit offers and declares it.
+    as_traits: Vec<u64>,
+}
+
+/// One handler of an event: the function it was lowered as, how many of the
+/// record's values it takes, and its unit. A handler of a trait's event that hears
+/// one of the mod's own units raise it is given the raising thing first (`thing`),
+/// made from the run's handle and the unit's offer.
+struct Hearer {
+    function: String,
+    takes: usize,
+    unit: usize,
+    thing: bool,
 }
 
 /// How an event crosses between mods through the host.
@@ -87,6 +116,7 @@ impl Raised {
         !self.heard_by.is_empty()
             || self.waited.is_some()
             || matches!(self.across, Some(Across::Told(_)))
+            || !self.as_traits.is_empty()
     }
 }
 
@@ -125,6 +155,9 @@ pub(super) struct Events {
     tell_waiters: bool,
     /// The dependencies' events the mod's code waits for (the module docs).
     mod_waits: Vec<ModWait>,
+    /// The mod's things are wide ([`patina_ir::lower::wide_things`]): the thing a
+    /// trait's handler is given, and the bytes it crosses as, are made so.
+    wide: bool,
 }
 
 /// A dependency's event the mod's code waits for: the name it crosses between mods
@@ -151,6 +184,8 @@ pub struct EventsBetween<'a> {
     /// The host carries answers between runs (`guest.tasks.signals`): with
     /// `carried`, a mod waits for another mod's event.
     pub signals: bool,
+    /// The mod's things are wide ([`patina_ir::lower::wide_things`]).
+    pub wide: bool,
 }
 
 /// A body's own id: the third of its handler prefix's values
@@ -213,10 +248,37 @@ impl Events {
                         across: told.then(|| {
                             Across::Told(super::calls::event_id(between.mod_id, &c.name, &e.name))
                         }),
+                        offer: super::calls::offer_id(prelude, between.mod_id, &c.name),
+                        as_traits: told_as_traits(prelude, c, e, between),
                     },
                 );
                 id += 1;
             }
+        }
+        // A trait's event the mod hears through the trait, raised by another mod's
+        // offerer: queued as a dependency's is, the raising thing its first value.
+        for (t, e) in trait_heard(units, prelude, between) {
+            let mut values = vec![Ty::Thing(t)];
+            values.extend(e.params.iter().map(|(_, ty)| *ty));
+            let find = super::calls::find_id(prelude, t);
+            let name = &prelude.traits[t as usize].name;
+            raised.insert(
+                (patina_sema::items::trait_owner(name), e.name.clone()),
+                Raised {
+                    id,
+                    flat: patina_ir::lower::with_thing_width(between.wide, || {
+                        values.iter().flat_map(|t| flat(*t)).collect()
+                    }),
+                    values,
+                    heard_by: Vec::new(),
+                    queues: emit_name(&format!("trait.{name}"), &e.name),
+                    waited: None,
+                    across: Some(Across::Heard(super::calls::trait_event_id(find, &e.name))),
+                    offer: 0,
+                    as_traits: Vec::new(),
+                },
+            );
+            id += 1;
         }
         // Another mod's events the mod hears, each queued as its own are.
         let heard_events = foreign_heard(units, between);
@@ -237,6 +299,8 @@ impl Events {
                         own_name(&c.name),
                         &e.name,
                     ))),
+                    offer: 0,
+                    as_traits: Vec::new(),
                 },
             );
             id += 1;
@@ -257,6 +321,8 @@ impl Events {
                     queues: fire_name(name),
                     waited: wait(patina_sema::host_event_name(name)),
                     across: None,
+                    offer: 0,
+                    as_traits: Vec::new(),
                 },
             );
             id += 1;
@@ -280,7 +346,48 @@ impl Events {
             hearers.push((*ci, *hi, event, h.event.clone(), &lowered.function));
         }
         hearers.sort_by_key(|(ci, hi, ..)| (*ci, *hi));
+        let thing_width =
+            patina_ir::lower::with_thing_width(between.wide, || flat(Ty::Thing(0)).len());
         for (ci, _, event, host, f) in hearers {
+            let takes = f
+                .params
+                .len()
+                .saturating_sub(patina_ir::lower::HANDLER_PREFIX.len());
+            // A trait's event: heard as each of the mod's own units that offers the
+            // trait raises it, the raising thing first, and, from other mods, as
+            // the host hands it.
+            if let Some((owner, ev)) = &event
+                && let Some(name) = patina_sema::items::owner_trait(owner)
+            {
+                let Some(t) = prelude.trait_named(name) else {
+                    continue;
+                };
+                for c in units
+                    .iter()
+                    .filter(|c| c.offers.iter().any(|(o, _)| *o == t))
+                {
+                    let Some(heard) = raised.get_mut(&(c.name.clone(), ev.clone())) else {
+                        continue;
+                    };
+                    let thing = takes > 0;
+                    let takes = takes.saturating_sub(thing_width).min(heard.flat.len());
+                    heard.heard_by.push(Hearer {
+                        function: f.name.clone(),
+                        takes,
+                        unit: ci,
+                        thing,
+                    });
+                }
+                if let Some(heard) = raised.get_mut(&(owner.clone(), ev.clone())) {
+                    heard.heard_by.push(Hearer {
+                        function: f.name.clone(),
+                        takes: takes.min(heard.flat.len()),
+                        unit: ci,
+                        thing: false,
+                    });
+                }
+                continue;
+            }
             let heard = match &event {
                 Some(event) => raised.get_mut(event),
                 None => fired.get_mut(&host),
@@ -288,13 +395,12 @@ impl Events {
             let Some(heard) = heard else {
                 continue;
             };
-            let takes = f
-                .params
-                .len()
-                .saturating_sub(patina_ir::lower::HANDLER_PREFIX.len());
-            heard
-                .heard_by
-                .push((f.name.clone(), takes.min(heard.flat.len()), ci));
+            heard.heard_by.push(Hearer {
+                function: f.name.clone(),
+                takes: takes.min(heard.flat.len()),
+                unit: ci,
+                thing: false,
+            });
         }
         let mod_waits = mod_waits(between, &waited);
         Events {
@@ -308,6 +414,7 @@ impl Events {
             carrier_keys: BTreeSet::new(),
             tell_waiters: between.carried && between.signals,
             mod_waits,
+            wide: between.wide,
         }
     }
 
@@ -474,6 +581,19 @@ impl Events {
         handle: &Operand,
         carried: Option<&BTreeMap<usize, Local>>,
     ) {
+        patina_ir::lower::with_thing_width(self.wide, || {
+            self.hear_all_in(b, ctx, handle, carried);
+        });
+    }
+
+    /// [`Events::hear_all`], its things as wide as the mod's.
+    fn hear_all_in(
+        &self,
+        b: &mut FnBuilder,
+        ctx: Operand,
+        handle: &Operand,
+        carried: Option<&BTreeMap<usize, Local>>,
+    ) {
         if !self.all().any(Raised::heard) {
             // Raised or not, nothing hears them.
             b.emit(Inst::SetGlobal(self.len, i32c(0)));
@@ -497,17 +617,26 @@ impl Events {
                         .enumerate()
                         .map(|(k, t)| b.load(mem(*t), l(at), SLOT * (k as u32 + 1)))
                         .collect();
-                    for (f, takes, ci) in &r.heard_by {
+                    // The thing that raised it, for a trait's handlers and for the
+                    // mods that hear it through a trait.
+                    let thing = (r.heard_by.iter().any(|h| h.thing) || !r.as_traits.is_empty())
+                        .then(|| thing_of(b, handle, r.offer, self.wide));
+                    for h in &r.heard_by {
                         let mut args = vec![ctx.clone(), handle.clone(), handle.clone()];
-                        args.extend(vals[..*takes].iter().map(|v| l(*v)));
+                        if h.thing
+                            && let Some(thing) = &thing
+                        {
+                            args.extend(thing.iter().map(|v| l(*v)));
+                        }
+                        args.extend(vals[..h.takes].iter().map(|v| l(*v)));
                         match carried {
                             None => {
-                                b.call_fn(f, args, &[]);
+                                b.call_fn(&h.function, args, &[]);
                             }
                             Some(carried) => {
-                                if let Some(k) = carried.get(ci) {
+                                if let Some(k) = carried.get(&h.unit) {
                                     b.if_(l(*k), |b| {
-                                        b.call_fn(f, args, &[]);
+                                        b.call_fn(&h.function, args, &[]);
                                     });
                                 }
                             }
@@ -537,6 +666,24 @@ impl Events {
                             &[ValTy::I64],
                         )[0];
                         b.call_fn(super::calls::SIGNAL, vec![l(to), l(bytes), l(len)], &[]);
+                    }
+                    // Told as a trait's event: the thing's bytes, then the values'.
+                    if self.raise
+                        && let Some(thing) = &thing
+                        && !r.as_traits.is_empty()
+                    {
+                        let mut values = vec![Ty::Thing(0)];
+                        values.extend(r.values.iter().copied());
+                        let mut flat_vals = thing.clone();
+                        flat_vals.extend(vals.iter().copied());
+                        let (bytes, len) = wire_bytes(b, &values, &flat_vals);
+                        for id in &r.as_traits {
+                            b.call_fn(
+                                RAISE,
+                                vec![i64c(*id as i64), handle.clone(), l(bytes), l(len)],
+                                &[],
+                            );
+                        }
                     }
                     if let (Some(id), Some((bytes, len))) = (told, bytes) {
                         b.call_fn(
@@ -604,6 +751,11 @@ impl Events {
     /// event of id `id`, its values read from the `payload` bytes (patina-wire 1),
     /// queued for its hearers. An id the mod hears none of does nothing.
     pub(super) fn hear(&self, b: &mut FnBuilder, id: Local, payload: Local) {
+        patina_ir::lower::with_thing_width(self.wide, || self.hear_in(b, id, payload));
+    }
+
+    /// [`Events::hear`], its things as wide as the mod's.
+    fn hear_in(&self, b: &mut FnBuilder, id: Local, payload: Local) {
         for r in self.raised.values() {
             let Some(Across::Heard(of)) = r.across else {
                 continue;
@@ -653,7 +805,18 @@ pub fn event_table_lines(
                 event: super::calls::event_id(between.mod_id, &c.name, &e.name),
                 signature: signature(e),
                 name: format!("{}::{}.{}", between.mod_id, c.name, e.name),
+                of_trait: false,
             });
+        }
+        for e in &c.events {
+            for id in told_as_traits(prelude, c, e, between) {
+                raises.push(super::calls::Raises {
+                    event: id,
+                    signature: signature(e),
+                    name: format!("{}::{}.{}", between.mod_id, c.name, e.name),
+                    of_trait: true,
+                });
+            }
         }
     }
     let mut hears = Vec::new();
@@ -664,9 +827,110 @@ pub fn event_table_lines(
             event: super::calls::event_id(&module, own_name(&c.name), &e.name),
             module,
             signature: signature(e),
+            of_trait: false,
+        });
+    }
+    for (t, e) in trait_heard(units, prelude, between) {
+        let name = &prelude.traits[t as usize].name;
+        hears.push(super::calls::Hears {
+            module: prelude.mod_of(name).to_string(),
+            event: super::calls::trait_event_id(super::calls::find_id(prelude, t), &e.name),
+            signature: signature_of(prelude, &e.name, &e.params),
+            name: format!("{}.{}", super::calls::trait_key(prelude, t), e.name),
+            of_trait: true,
         });
     }
     (raises, hears)
+}
+
+/// [`super::calls::event_signature`] of an event named `name` carrying `params`.
+fn signature_of(prelude: &HostPrelude, name: &str, params: &[(String, Ty)]) -> u64 {
+    let values: Vec<Ty> = params.iter().map(|(_, t)| *t).collect();
+    super::calls::event_signature(prelude, name, &values)
+}
+
+/// Whether other mods may name trait `t`: `pub`, or a dependency's.
+fn trait_crosses(prelude: &HostPrelude, t: u16) -> bool {
+    let tr = &prelude.traits[t as usize];
+    tr.public || prelude.is_foreign(&tr.name)
+}
+
+/// The ids event `e` of unit `c` is told under as a trait's
+/// ([`super::calls::trait_event_id`]), when the host carries events between mods:
+/// one for each trait other mods name that `c` offers and that declares `e`.
+fn told_as_traits(
+    prelude: &HostPrelude,
+    c: &UnitSig,
+    e: &patina_sema::items::EventDecl,
+    between: &EventsBetween<'_>,
+) -> Vec<u64> {
+    if !between.carried || !c.is_attached() || c.foreign.is_some() {
+        return Vec::new();
+    }
+    c.offers
+        .iter()
+        .map(|(t, _)| *t)
+        .filter(|t| trait_crosses(prelude, *t))
+        .filter(|t| (prelude.traits[*t as usize].events.iter()).any(|te| te.name == e.name))
+        .map(|t| super::calls::trait_event_id(super::calls::find_id(prelude, t), &e.name))
+        .collect()
+}
+
+/// Each event of a trait other mods name that a handler of the mod's own units
+/// hears through the trait (`on Weighs.tipped`), once each, when the host carries
+/// events between mods: what another mod's offerer raises, heard by the trait's id.
+fn trait_heard<'p>(
+    units: &[UnitSig],
+    prelude: &'p HostPrelude,
+    between: &EventsBetween<'_>,
+) -> Vec<(u16, &'p patina_sema::prelude::TraitEvent)> {
+    if !between.carried {
+        return Vec::new();
+    }
+    let mut out: Vec<(u16, &patina_sema::prelude::TraitEvent)> = Vec::new();
+    for h in units.iter().flat_map(|c| &c.handlers) {
+        let Some((owner, ev)) = &h.script else {
+            continue;
+        };
+        let Some(t) = patina_sema::items::owner_trait(owner).and_then(|n| prelude.trait_named(n))
+        else {
+            continue;
+        };
+        if !trait_crosses(prelude, t) || out.iter().any(|(x, e)| *x == t && e.name == *ev) {
+            continue;
+        }
+        if let Some(e) = prelude.traits[t as usize]
+            .events
+            .iter()
+            .find(|e| e.name == *ev)
+        {
+            out.push((t, e));
+        }
+    }
+    out
+}
+
+/// The thing a unit of the mod with offer `offer` is, on `handle`, as lowering lays
+/// a thing out ([`patina_ir::lower::wide_things`]): narrow, its handle, its lasting id
+/// (a generic host's handle is its lasting id) and its offer; wide, its handle, its
+/// offer and its lasting form, then three values left 0.
+fn thing_of(b: &mut FnBuilder, handle: &Operand, offer: u64, wide: bool) -> Vec<Local> {
+    let offer = i64c(offer as i64);
+    let values = match wide {
+        false => vec![handle.clone(), handle.clone(), offer],
+        true => vec![
+            handle.clone(),
+            offer,
+            handle.clone(),
+            i64c(0),
+            i64c(0),
+            i64c(0),
+        ],
+    };
+    values
+        .into_iter()
+        .map(|v| b.set(ValTy::I64, Expr::Op(v)))
+        .collect()
 }
 
 /// Whether other mods may hear event `e` of unit `c`: a `pub` event of a `pub`

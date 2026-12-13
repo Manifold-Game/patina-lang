@@ -31,7 +31,7 @@ mod states;
 
 use std::collections::BTreeMap;
 
-use patina_link::generic::calls::{Routed, Router};
+use patina_link::generic::calls::{CallTable, Routed, Router};
 use patina_link::generic::sites::SiteTable;
 use wasmi::{Caller, Engine, Extern, Linker, Memory, Module, Store, TypedFunc};
 
@@ -98,8 +98,9 @@ pub struct Wasm {
     /// Each mod's id: what a body is named by (`door::Door.start`); one mod alone
     /// is named by nothing.
     ids: Vec<String>,
-    /// The program's later versions' modules, in order: what each swap takes up.
-    next: Vec<Vec<u8>>,
+    /// The program's later versions' modules, each with its call table, in order:
+    /// what each swap takes up.
+    next: Vec<(Vec<u8>, CallTable)>,
     store: Store<Host>,
 }
 
@@ -654,9 +655,16 @@ fn instantiate(engine: &Engine, cores: &[Vec<u8>], host: Host) -> Result<Store<H
 }
 
 impl Wasm {
-    /// Instantiate core module `core`, with the store as `store` holds it.
-    pub fn new(core: &[u8], store: BTreeMap<String, i64>) -> Result<Wasm, String> {
-        Wasm::together(&[(String::new(), core.to_vec())], Router::new(), store)
+    /// Instantiate core module `core`, a mod alone whose build gave call table
+    /// `table`, with the store as `store` holds it. The mod is registered with the
+    /// router as any mod is, so `mods.things` lists its own units.
+    pub fn new(
+        core: &[u8],
+        table: CallTable,
+        store: BTreeMap<String, i64>,
+    ) -> Result<Wasm, String> {
+        let router = Router::alone("", table)?;
+        Wasm::together(&[(String::new(), core.to_vec())], router, store)
     }
 
     /// Several mods' core modules (each with its id), instantiated in one store
@@ -694,13 +702,26 @@ impl Wasm {
         })
     }
 
-    /// The first of `cores` (a program's versions' modules) instantiated, with the
-    /// store as `store` holds it; each swap takes up the next.
-    pub fn versions(cores: &[Vec<u8>], store: BTreeMap<String, i64>) -> Result<Wasm, String> {
-        let (first, rest) = cores.split_first().ok_or("a program of no versions")?;
-        let mut w = Wasm::new(first, store)?;
+    /// The first of `cores` (a program's versions' modules, each with its call
+    /// table) instantiated, with the store as `store` holds it; each swap takes up
+    /// the next.
+    pub fn versions(
+        cores: &[(Vec<u8>, CallTable)],
+        store: BTreeMap<String, i64>,
+    ) -> Result<Wasm, String> {
+        let ((core, table), rest) = cores.split_first().ok_or("a program of no versions")?;
+        let mut w = Wasm::new(core, table.clone(), store)?;
         w.next = rest.to_vec();
         Ok(w)
+    }
+
+    /// The next version taken up: its module in place of the mod's, with its state
+    /// carried when `carry` says so, and its call table registered.
+    fn take_up(&mut self, carry: bool) -> Result<(), String> {
+        let (core, table) = self.next.remove(0);
+        self.take_over(vec![core], carry)?;
+        self.store.data_mut().router = Router::alone("", table)?;
+        Ok(())
     }
 
     /// Mod `m`'s export `f`, called as a run of the mod's, then what the runs sent
@@ -890,8 +911,7 @@ impl Tier for Wasm {
             let cell = |c: &str| Ledger::cell(&prefix, c);
             h.ledger.rename(&cell(&m.from), &cell(&m.to));
         }
-        let core = self.next.remove(0);
-        self.take_over(vec![core], true)
+        self.take_up(true)
     }
 
     fn decline(&mut self) -> Result<(), String> {
@@ -906,8 +926,7 @@ impl Tier for Wasm {
         if self.next.is_empty() || self.cores.len() != 1 {
             return Err("a release with no next version".into());
         }
-        let core = self.next.remove(0);
-        self.take_over(vec![core], false)
+        self.take_up(false)
     }
 
     fn take_lines(&mut self) -> Vec<String> {

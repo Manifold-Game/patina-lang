@@ -62,6 +62,10 @@ pub struct Crossing {
     pub told: BTreeMap<String, u64>,
     /// Each of another mod's events it hears, by id: its name and its values' types.
     pub heard: BTreeMap<u64, (String, Vec<Ty>)>,
+    /// Each of its own events a unit raises as a trait's that other mods may hear
+    /// through the trait, by its name: the unit's offer, and the ids it is told
+    /// under ([`calls::trait_event_id`]).
+    pub as_traits: BTreeMap<String, (u64, Vec<u64>)>,
     /// The keys of another mod's events its code waits for
     /// ([`patina_interp::world::Stub::mod_waits`]).
     pub waits: BTreeSet<i64>,
@@ -141,6 +145,8 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
         foreign,
         carried: true,
         signals: true,
+        // This tier's things are narrow (`CallAbi::functions` below).
+        wide: false,
     };
     (table.raises, table.hears) =
         patina_link::generic::event_table_lines(&c.prelude, units, &between);
@@ -183,10 +189,37 @@ fn crossing(analysis: &Analysis, c: &Compiled, table: &CallTable) -> Crossing {
         let unit_event = r.name.strip_prefix(&prefix).unwrap_or(&r.name);
         if let Some((unit, event)) = unit_event.rsplit_once('.') {
             let name = patina_sema::raise_name(&c.prelude, unit, event);
-            out.told.insert(name, r.event);
+            if r.of_trait {
+                let offer = calls::offer_id(&c.prelude, &analysis.mod_id, unit);
+                let told = out.as_traits.entry(name).or_insert((offer, Vec::new()));
+                told.1.push(r.event);
+            } else {
+                out.told.insert(name, r.event);
+            }
         }
     }
-    for h in &table.hears {
+    // A trait's event heard through the trait: by the name the world's handlers of
+    // it hear another mod's raise under, the raising thing its first value.
+    for h in table.hears.iter().filter(|h| h.of_trait) {
+        let Some((key, event)) = h.name.rsplit_once('.') else {
+            continue;
+        };
+        let traits = c.prelude.traits.iter().enumerate();
+        let Some((t, tr)) = traits
+            .map(|(t, tr)| (t as u16, tr))
+            .find(|(t, _)| calls::trait_key(&c.prelude, *t) == key)
+        else {
+            continue;
+        };
+        let Some(e) = tr.events.iter().find(|e| e.name == event) else {
+            continue;
+        };
+        let mut values = vec![Ty::Thing(t)];
+        values.extend(e.params.iter().map(|(_, ty)| *ty));
+        out.heard
+            .insert(h.event, (super::trait_event_name(&tr.name, event), values));
+    }
+    for h in table.hears.iter().filter(|h| !h.of_trait) {
         let rest = h.name.strip_prefix(&format!("{}::", h.module));
         let Some((unit, event)) = rest.and_then(|r| r.rsplit_once('.')) else {
             continue;

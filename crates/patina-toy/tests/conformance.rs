@@ -136,7 +136,7 @@ fn transcript(src: &str) -> Result<String, String> {
             "the build and the front end see the same waits"
         );
         kept_at.push(linked.versions.clone());
-        cores.push(built.linked.core.clone());
+        cores.push((built.linked.core.clone(), linked.calls.clone()));
         components.push(built.linked.component.clone());
     }
     let mut interp = run::interp::Interp::released(&compiled, kept_at, BTreeMap::new())?;

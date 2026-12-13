@@ -322,7 +322,10 @@ impl ToyHost {
                     fires,
                     ..Plan::default()
                 };
-                let mut tier = run::wasm::Wasm::new(&built.linked.core, store)?;
+                let table = patina_link::generic::GenericLinked::of(&built.linked)
+                    .map(|g| g.calls.clone())
+                    .unwrap_or_default();
+                let mut tier = run::wasm::Wasm::new(&built.linked.core, table, store)?;
                 let t = run::drive(&mut tier, &schedule, &plan)?;
                 print!("{}", t.render());
                 project.keep(&t.store)?;

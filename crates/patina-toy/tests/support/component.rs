@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use patina_link::generic::calls::{Routed, Router};
+use patina_link::generic::calls::{CallTable, Routed, Router};
 use patina_link::generic::sites::SiteTable;
 use patina_toy::run::entered::{Entered, Undo};
 use patina_toy::run::ledger::Ledger;
@@ -87,9 +87,9 @@ pub struct ComponentTier {
     components: Vec<Component>,
     /// Each mod's id; one mod alone is named by nothing.
     ids: Vec<String>,
-    /// The program's later versions, compiled, with their site tables, in order:
-    /// what each swap takes up.
-    next: Vec<(Component, SiteTable)>,
+    /// The program's later versions, compiled, with their site tables and call
+    /// tables, in order: what each swap takes up.
+    next: Vec<(Component, SiteTable, CallTable)>,
     store: Store<Host>,
 }
 
@@ -97,9 +97,17 @@ fn err(e: wasmtime::Error) -> String {
     format!("{e:?}")
 }
 
+/// The call table component `c` carries: what a mod alone is registered with.
+fn table_of(c: &[u8]) -> Result<CallTable, String> {
+    Ok(CallTable::from_component(c)?.unwrap_or_default())
+}
+
 impl ComponentTier {
+    /// A mod alone, registered with the router by the call table its component
+    /// carries, as any mod is: `mods.things` lists its own units.
     pub fn new(component: &[u8], store: BTreeMap<String, i64>) -> Result<Self, String> {
-        Self::together(&[(String::new(), component.to_vec())], Router::new(), store)
+        let router = Router::alone("", table_of(component)?)?;
+        Self::together(&[(String::new(), component.to_vec())], router, store)
     }
 
     /// Several mods' components (each with its id) in one store, their calls routed
@@ -150,6 +158,7 @@ impl ComponentTier {
                 Ok((
                     Component::new(&tier.engine, c).map_err(err)?,
                     SiteTable::of(c),
+                    table_of(c)?,
                 ))
             })
             .collect::<Result<_, String>>()?;
@@ -608,8 +617,10 @@ impl Tier for ComponentTier {
             let cell = |c: &str| Ledger::cell(&prefix, c);
             h.ledger.rename(&cell(&m.from), &cell(&m.to));
         }
-        let (next, sites) = self.next.remove(0);
-        self.take_over(vec![next], vec![sites], true)
+        let (next, sites, table) = self.next.remove(0);
+        self.take_over(vec![next], vec![sites], true)?;
+        self.store.data_mut().router = Router::alone("", table)?;
+        Ok(())
     }
 
     fn decline(&mut self) -> Result<(), String> {
@@ -624,8 +635,10 @@ impl Tier for ComponentTier {
         if self.next.is_empty() || self.components.len() != 1 {
             return Err("a release with no next version".into());
         }
-        let (next, sites) = self.next.remove(0);
-        self.take_over(vec![next], vec![sites], false)
+        let (next, sites, table) = self.next.remove(0);
+        self.take_over(vec![next], vec![sites], false)?;
+        self.store.data_mut().router = Router::alone("", table)?;
+        Ok(())
     }
 
     fn take_lines(&mut self) -> Vec<String> {

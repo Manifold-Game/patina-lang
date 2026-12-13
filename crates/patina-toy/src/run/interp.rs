@@ -180,6 +180,28 @@ struct Host {
     undone: Vec<(usize, transaction::Saved)>,
 }
 
+/// A handler of an event: its body, how many of the event's values it takes, and
+/// its unit. A handler of a trait's event (`on Weighs.tipped(w, by: int)`) that hears
+/// one of the mod's own units raise it is given the raising thing first: `thing` is
+/// that unit's offer ([`patina_link::generic::calls::offer_id`]).
+#[derive(Clone, Debug)]
+struct Hearer {
+    body: String,
+    takes: usize,
+    unit: usize,
+    thing: Option<u64>,
+}
+
+/// How many values a thing is on this tier: its handle, its lasting id and its
+/// offer (narrow, as `CallAbi::functions` is given it).
+const THING_VALUES: usize = 3;
+
+/// The name this tier hears a trait's event by when another mod's offerer raised
+/// it (`trait:Weighs.tipped`): its values are the raising thing's, then the event's.
+fn trait_event_name(name: &str, event: &str) -> String {
+    format!("trait:{name}.{event}")
+}
+
 /// A body a name runs, and what it gives back.
 struct Runs {
     /// The function its code was lowered as.
@@ -195,9 +217,9 @@ pub struct Interp<'c> {
     /// Each body a run may name, by the name.
     entries: BTreeMap<String, Runs>,
     /// The handlers of each event, by the name a wait knows it by (a raise's
-    /// `core:door.opened`, a fired event's `host:knock`), in the mod's order, each
-    /// with how many of the event's values it takes and its unit.
-    heard: BTreeMap<String, Vec<(String, usize, usize)>>,
+    /// `core:door.opened`, a fired event's `host:knock`, another mod's raise of a
+    /// trait's event [`trait_event_name`]), in the mod's order.
+    heard: BTreeMap<String, Vec<Hearer>>,
     /// The units this world's carrier carries, on a host of many carriers: only
     /// their handlers hear. None for every unit.
     carried: Option<BTreeSet<usize>>,
@@ -420,7 +442,66 @@ impl<'c> Interp<'c> {
             store,
             ..Host::default()
         }));
-        Interp::on(c, host, 0, "", &Profile::toy())
+        let mut me = Interp::on(c, host, 0, "", &Profile::toy());
+        me.answer_own_finds(c);
+        me
+    }
+
+    /// A mod alone's finds by trait answered as the built tiers' host answers them
+    /// (`mods.things`, `mods.things-near`): from its own call table's offers, as the
+    /// router lists a mod registered alone ([`Router::alone`]). Every other call is
+    /// answered as before.
+    ///
+    /// [`Router::alone`]: patina_link::generic::calls::Router::alone
+    fn answer_own_finds(&mut self, c: &Compiled) {
+        use patina_link::generic::calls::{self, CallAbi, OwnOffers};
+        // The table `compile` makes for the mod, whose code is named by no mod.
+        let abi = CallAbi {
+            mod_id: "",
+            prelude: &c.prelude,
+            units: &c.units,
+            foreign: &[],
+            own: OwnOffers::Remote,
+            by_handle: false,
+            answers: false,
+            carriers: false,
+            near: true,
+            structs: false,
+        };
+        let offers = abi.table(&c.module).offers;
+        let Some(mut before) = self.world.m.host.calls.take() else {
+            return;
+        };
+        self.world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
+            if name != calls::THINGS && name != calls::THINGS_NEAR {
+                return before(name, args, mem, heap);
+            }
+            let find = args[0].i64() as u64;
+            // On the toy's one spot, at the origin: none on another handle, and
+            // near a place, all or none.
+            let here = match name == calls::THINGS {
+                true => args[1].i32() == 0 || args[2].i64() == 0,
+                false => {
+                    let place = [args[1].f64(), args[2].f64(), args[3].f64()];
+                    !super::stage::near(place, args[4].f64()).is_empty()
+                }
+            };
+            let units: Vec<u64> = (offers.iter())
+                .filter(|o| here && o.find == find)
+                .map(|o| o.unit)
+                .collect();
+            let p = patina_interp::world::alloc(heap, mem, (units.len() as u32 * 16).max(8), 8);
+            for (k, unit) in units.iter().enumerate() {
+                let at = p + 16 * k as u32;
+                let row = mem
+                    .write(at, &0u64.to_le_bytes())
+                    .and_then(|()| mem.write(at + 8, &unit.to_le_bytes()));
+                if let Err(e) = row {
+                    return Some(Err(e));
+                }
+            }
+            Some(Ok(vec![Val::I32(p as i32), Val::I32(units.len() as i32)]))
+        }));
     }
 
     /// The script `c`, every var at its starting value, its members answered from
@@ -434,6 +515,7 @@ impl<'c> Interp<'c> {
         prefix: &str,
         profile: &Profile,
     ) -> Interp<'c> {
+        let mod_id = prefix.to_string();
         let mut world = World::new(c);
         world.m.host.rate = profile.rate;
         let members = profile.members.clone();
@@ -524,7 +606,7 @@ impl<'c> Interp<'c> {
         }));
 
         let mut entries = BTreeMap::new();
-        let mut heard: BTreeMap<String, Vec<(String, usize, usize)>> = BTreeMap::new();
+        let mut heard: BTreeMap<String, Vec<Hearer>> = BTreeMap::new();
         let mut values = BTreeMap::new();
         let prelude = &c.prelude;
         for name in prelude.surface.events.keys() {
@@ -570,6 +652,56 @@ impl<'c> Interp<'c> {
                 values.insert(patina_sema::raise_name(prelude, &u.name, &e.name), tys);
             }
             for h in &u.handlers {
+                // A trait's event: heard as each of the mod's own units that offers
+                // the trait raises it, and, from other mods, by its own name.
+                if let Some((owner, ev)) = &h.script
+                    && let Some(name) = patina_sema::items::owner_trait(owner)
+                {
+                    let Some(b) = c.bodies.iter().find(|b| b.qualified == h.qualified) else {
+                        continue;
+                    };
+                    let Some(t) = prelude.trait_named(name) else {
+                        continue;
+                    };
+                    let takes =
+                        b.lowered.function.params.len() - patina_ir::lower::HANDLER_PREFIX.len();
+                    for o in units
+                        .iter()
+                        .filter(|o| o.offers.iter().any(|(x, _)| *x == t))
+                    {
+                        if !o.events.iter().any(|e| e.name == *ev) {
+                            continue;
+                        }
+                        let offer =
+                            patina_link::generic::calls::offer_id(prelude, &mod_id, &o.name);
+                        heard
+                            .entry(patina_sema::raise_name(prelude, &o.name, ev))
+                            .or_default()
+                            .push(Hearer {
+                                body: b.qualified.clone(),
+                                takes: takes.saturating_sub(THING_VALUES),
+                                unit: ci,
+                                thing: (takes > 0).then_some(offer),
+                            });
+                    }
+                    if let Some(e) = prelude.traits[t as usize]
+                        .events
+                        .iter()
+                        .find(|e| e.name == *ev)
+                    {
+                        let mut tys = vec![Ty::Thing(t)];
+                        tys.extend(e.params.iter().map(|(_, ty)| *ty));
+                        let event = trait_event_name(name, ev);
+                        values.insert(event.clone(), tys);
+                        heard.entry(event).or_default().push(Hearer {
+                            body: b.qualified.clone(),
+                            takes,
+                            unit: ci,
+                            thing: None,
+                        });
+                    }
+                    continue;
+                }
                 let event = match &h.script {
                     Some((unit, event)) => patina_sema::raise_name(prelude, unit, event),
                     // A handler of an event the host fires.
@@ -583,10 +715,12 @@ impl<'c> Interp<'c> {
                 };
                 let takes =
                     b.lowered.function.params.len() - patina_ir::lower::HANDLER_PREFIX.len();
-                heard
-                    .entry(event)
-                    .or_default()
-                    .push((b.qualified.clone(), takes, ci));
+                heard.entry(event).or_default().push(Hearer {
+                    body: b.qualified.clone(),
+                    takes,
+                    unit: ci,
+                    thing: None,
+                });
             }
             for v in u.vars.iter().filter(|v| v.persist) {
                 let key = patina_link::generic::guest::key(u, &v.name);
@@ -778,9 +912,39 @@ impl<'c> Interp<'c> {
                 return Ok(());
             };
             let hearers = self.heard.get(&event).cloned().unwrap_or_default();
-            for (body, takes, ci) in hearers {
-                if self.carried.as_ref().is_none_or(|c| c.contains(&ci)) {
-                    self.call(&body, &args[..takes])?;
+            // The world's carrier, which a trait's handlers are given the raising
+            // thing on (the toy's one spot is 0).
+            let handle = self.world.m.host.carrier.unwrap_or(0);
+            let thing = |offer: u64| [Val::I64(handle), Val::I64(handle), Val::I64(offer as i64)];
+            for h in hearers {
+                if self.carried.as_ref().is_none_or(|c| c.contains(&h.unit)) {
+                    let mut given = match h.thing {
+                        Some(offer) => thing(offer).to_vec(),
+                        None => Vec::new(),
+                    };
+                    given.extend_from_slice(&args[..h.takes.min(args.len())]);
+                    self.call(&h.body, &given)?;
+                }
+            }
+            // Told to the host for other mods as a trait's event, as `mods.raise`
+            // tells it: the raising thing's bytes, then the values'.
+            if let Some((offer, ids)) = self.crossing.as_traits.get(&event) {
+                let mut tys = vec![Ty::Thing(0)];
+                tys.extend(self.values.get(&event).cloned().unwrap_or_default());
+                let mut vals = thing(*offer).to_vec();
+                vals.extend(args.iter().cloned());
+                let bytes =
+                    super::values::encode(&tys, &vals, &self.world.m.mem).map_err(Stop::Broken)?;
+                for id in ids {
+                    self.host
+                        .borrow_mut()
+                        .outbox
+                        .send(super::outbox::Sent::Raised {
+                            from: self.index,
+                            event: *id,
+                            handle: handle as u64,
+                            payload: bytes.clone(),
+                        });
                 }
             }
             let told = self.crossing.told.get(&event).copied();

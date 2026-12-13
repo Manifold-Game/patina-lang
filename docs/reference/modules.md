@@ -132,9 +132,13 @@ actor Map {
 **On the generic backend** a mod calls a dependency's units, and through a trait any
 loaded mod's, when its host links calls between mods (`guest.mods`,
 [Calls on a data-only host](../hosts.md#calls-on-a-data-only-host)); the toy does. A
-host that doesn't refuses the call (P0984). Hearing a dependency's event isn't linked
-on a data-only host yet. Manifold's engine runs calls between mods (each under its own
-mod's permissions); its reference says how.
+host that doesn't refuses the call (P0984). A mod hears a dependency's `pub` events, and
+a trait's events raised in any mod, when its host carries events between mods
+(`guest.mods.raise` and `hear`,
+[Events between mods](../hosts.md#events-between-mods)); the toy does. A host that
+doesn't refuses a handler of a dependency's event (P0984), and a handler of a trait's
+event there hears its own mod's offerers alone. Manifold's engine runs calls between
+mods (each under its own mod's permissions); its reference says how.
 
 ## Versions
 

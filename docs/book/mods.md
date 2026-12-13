@@ -282,6 +282,9 @@ the porch hears 2 rings
 - The porch's handler runs last. The host keeps another mod's events until the run that
   started it all ends. Then each handler runs in a run of its own ([Events](events.md)).
 - An event raised in a run that is undone is dropped with it, so no mod hears it.
+- A trait's event reaches further: a mod that hears it through the trait
+  (`on Weighs.tipped(w, by: int)`) hears every offerer's, in any mod, depending only on
+  the trait's mod ([Traits](traits.md#events-on-a-trait)).
 
 ## Optional dependencies
 

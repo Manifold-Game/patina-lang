@@ -1,0 +1,37 @@
+// `world.all(Trait)` in a mod run alone finds its own units that offer the trait, a
+// trait without `pub` as well as a `pub` one: the host lists a mod alone's offers as
+// it lists any mod's.
+// run: call Survey.go
+
+pub trait Named {
+    fn name() -> string
+}
+
+trait Counted {
+    fn count() -> int
+}
+
+actor Lamp: Named, Counted {
+    fn name() -> string => "lamp"
+    fn count() -> int => 2
+}
+
+actor Door: Named {
+    fn name() -> string => "door"
+}
+
+actor Survey: Counted {
+    fn count() -> int => 5
+
+    fn go() -> int {
+        for n in world.all(Named) {
+            print(n.name())
+        }
+        var total = 0
+        for c in world.all(Counted) {
+            total += c.count()
+        }
+        print("counted {total}")
+        return world.all(Named).count * 100 + total
+    }
+}

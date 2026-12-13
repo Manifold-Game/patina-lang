@@ -1,0 +1,47 @@
+// A trait's event between mods: an offerer in any mod raises it as its own, and a mod
+// that hears it through the trait hears every offerer's raise, its own mod's inside
+// the run that raised it and another mod's after that run, each in a run of its own,
+// in the order the mods were loaded. The hearer needs only the trait's mod; the
+// offerer need not be `pub`. The trait's own mod hears it too, and a mod that both
+// offers the trait and hears it hears its own raise once.
+// run: ticks 1, call yard::Watcher.report
+// mod shapes
+pub trait Weighs {
+    event tipped(by: int)
+
+    fn weight() -> int
+}
+
+actor Ledger {
+    on Weighs.tipped(w, by: int) {
+        print("shapes: {w.weight()} tipped by {by}")
+    }
+}
+// mod garden uses shapes
+actor Scale: Weighs {
+    var held = 0
+
+    fn weight() -> int => held
+
+    on tick {
+        held += 2
+        emit tipped(by: 2)
+    }
+}
+
+actor Gardener {
+    on Weighs.tipped(w, by: int) {
+        print("garden: {w.weight()} tipped by {by}")
+    }
+}
+// mod yard uses shapes
+actor Watcher {
+    var seen = 0
+
+    on Weighs.tipped(w, by: int) {
+        seen += by
+        print("yard: {w.weight()} tipped by {by}")
+    }
+
+    fn report() -> int => seen
+}

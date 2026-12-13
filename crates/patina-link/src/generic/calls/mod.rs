@@ -171,6 +171,14 @@ pub fn event_id(mod_id: &str, unit: &str, event: &str) -> u64 {
     fnv(&format!("{mod_id}::{unit}.{event}"))
 }
 
+/// A trait's event's id: the hash of the trait's [`find_id`] and the event's name.
+/// Every offerer of the trait raises the event under it, whichever mod it is in, and
+/// every mod that hears the event through the trait hears it by it; a mod built
+/// against another shape of the trait hears none of its offerers' raises.
+pub fn trait_event_id(find: u64, event: &str) -> u64 {
+    fnv(&format!("{find:016x}#event.{event}"))
+}
+
 /// The signature of event `name` carrying `values`: what the mod that raises it and
 /// the mods that hear it agree on, as a call's signature is.
 pub fn event_signature(prelude: &HostPrelude, name: &str, values: &[Ty]) -> u64 {
@@ -277,22 +285,29 @@ pub struct Offer {
 }
 
 /// One event of a mod's own that other mods may hear: its id ([`event_id`]), its
-/// values' [`event_signature`], and its name (`bank::Bank.paid`).
+/// values' [`event_signature`], and its name (`bank::Bank.paid`). One `of_trait` is
+/// an event a unit raises as a trait's (a `raise-trait` line): its id the trait's
+/// [`trait_event_id`], its bytes the raising thing's before the event's values, and
+/// its name the unit's event's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Raises {
     pub event: u64,
     pub signature: u64,
     pub name: String,
+    pub of_trait: bool,
 }
 
 /// One event of another mod that a mod hears: that mod, the event's id, the
-/// signature it was built against, and the name.
+/// signature it was built against, and the name. One `of_trait` is a trait's event,
+/// heard from whatever offers the trait (a `hear-trait` line): its mod the trait's,
+/// its id the trait's [`trait_event_id`], and its name `<trait key>.<event>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hears {
     pub module: String,
     pub event: u64,
     pub signature: u64,
     pub name: String,
+    pub of_trait: bool,
 }
 
 /// What a linked mod serves, calls and offers, and the events it tells other mods
@@ -307,7 +322,9 @@ pub struct Hears {
 /// offer <unit> <find> <trait key>
 /// struct <unit> <find> <struct key>
 /// raise <event> <signature> <name>
+/// raise-trait <event> <signature> <name>
 /// hear <mod> <event> <signature> <name>
+/// hear-trait <mod> <event> <signature> <name>
 /// ```
 ///
 /// each id sixteen hex digits. An `own` line is a function of the mod's own that
@@ -320,7 +337,11 @@ pub struct Hears {
 /// is a struct of the mod's that offers a trait other mods name, by its
 /// [`struct_offer_id`], the trait's [`find_id`] and the struct's [`struct_key`]: what
 /// a call of a function it leaves out is routed by ([`Router::route_struct`]). A
-/// struct is no thing: finding by trait lists none.
+/// struct is no thing: finding by trait lists none. An `offer` line is any trait a
+/// unit of the mod offers, `pub` or not: a find by a trait no other mod names is the
+/// mod's own, and finds its own units through the host as any find does. The
+/// `-trait` lines are the events units raise as a trait's and those the mod hears
+/// through a trait ([`Raises`], [`Hears`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CallTable {
     pub serves: Vec<Served>,
@@ -377,21 +398,23 @@ impl CallTable {
             ));
         }
         for r in &self.raises {
+            let kind = if r.of_trait { "raise-trait" } else { "raise" };
             out.push_str(&format!(
-                "raise {:016x} {:016x} {}\n",
+                "{kind} {:016x} {:016x} {}\n",
                 r.event, r.signature, r.name
             ));
         }
         for h in &self.hears {
+            let kind = if h.of_trait { "hear-trait" } else { "hear" };
             out.push_str(&format!(
-                "hear {} {:016x} {:016x} {}\n",
+                "{kind} {} {:016x} {:016x} {}\n",
                 h.module, h.event, h.signature, h.name
             ));
         }
         out
     }
 
-    /// A table from its text; a line that isn't one of the eight is refused.
+    /// A table from its text; a line that isn't one of the ten is refused.
     pub fn read(text: &str) -> Result<CallTable, String> {
         let mut t = CallTable::default();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -439,21 +462,23 @@ impl CallTable {
                         _ => t.structs.push(offer),
                     }
                 }
-                Some("raise") => {
+                Some(kind @ ("raise" | "raise-trait")) => {
                     let w: Vec<&str> = rest.splitn(3, ' ').collect();
                     t.raises.push(Raises {
                         event: id(w.first().copied())?,
                         signature: id(w.get(1).copied())?,
                         name: w.get(2).ok_or_else(bad)?.to_string(),
+                        of_trait: kind == "raise-trait",
                     });
                 }
-                Some("hear") => {
+                Some(kind @ ("hear" | "hear-trait")) => {
                     let w: Vec<&str> = rest.splitn(4, ' ').collect();
                     t.hears.push(Hears {
                         module: w.first().ok_or_else(bad)?.to_string(),
                         event: id(w.get(1).copied())?,
                         signature: id(w.get(2).copied())?,
                         name: w.get(3).ok_or_else(bad)?.to_string(),
+                        of_trait: kind == "hear-trait",
                     });
                 }
                 _ => return Err(bad()),
