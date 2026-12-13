@@ -57,9 +57,19 @@ def title(path):
     return path.stem
 
 
+def learn():
+    """The beginners' track: docs/learn/README.md, then its lessons in file-name order (each
+    lesson's name starts with its two-digit number)."""
+    folder = DOCS / 'learn'
+    if not (folder / 'README.md').exists():
+        return []
+    return ['learn/README.md'] + sorted(
+        f'learn/{p.name}' for p in folder.glob('*.md') if p.name != 'README.md')
+
+
 def pages():
     """Every page the site carries: its path under docs/ (the site's paths match)."""
-    out = ['book/introduction.md']
+    out = learn() + ['book/introduction.md']
     out += [f'book/{p}.md' for p in BOOK + GUIDES]
     out += ['reference/README.md'] + [f'reference/{p}.md' for p in REFERENCE]
     out += sorted(str(p.relative_to(DOCS)).replace('\\', '/') for p in (DOCS / 'reference' / 'errors').glob('*.md'))
@@ -71,7 +81,11 @@ def summary(carried):
     def entry(rel, indent=''):
         link = rel[:-len('README.md')] + 'index.md' if rel.endswith('README.md') else rel
         return f'{indent}- [{title(DOCS / rel)}]({link})'
-    lines = ['# Summary', '', '[Patina](index.md)', '', '# The Patina book', '',
+    lines = ['# Summary', '', '[Patina](index.md)', '']
+    track = learn()
+    if track:
+        lines += ['# Learn to program', '', entry(track[0])] + [entry(p, '    ') for p in track[1:]] + ['']
+    lines += ['# The Patina book', '',
              '- [' + title(DOCS / 'book/introduction.md') + '](book/introduction.md)']
     lines += [entry(f'book/{p}.md') for p in BOOK]
     lines += ['', '# Guides', ''] + [entry(f'book/{p}.md') for p in GUIDES]
