@@ -1,0 +1,25 @@
+# The Patina site, patinalang.org. site/build.py stages the pages into target/site/src
+# and runs mdBook there; build from the repository root with `python site/build.py`.
+[book]
+title = "Patina"
+description = "Patina: a scripting language for games. Easy to pick up, reads like Rust, compiles to WebAssembly, applies your edits the moment you save."
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+site-url = "/"
+git-repository-url = "https://github.com/Manifold-Game/patina-lang"
+edit-url-template = "https://github.com/Manifold-Game/patina-lang/edit/main/docs/{path}"
+no-section-label = false
+default-theme = "light"
+preferred-dark-theme = "ayu"
+
+[output.html.search]
+enable = true
+limit-results = 30
+use-boolean-and = true
+boost-title = 2
