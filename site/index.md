@@ -4,6 +4,9 @@ Patina is a scripting language for games. It is meant to be as easy to pick up a
 GDScript while reading like Rust. It compiles to WebAssembly, and it applies your edits to
 a running game the moment you save.
 
+**[Get started](book/getting-started.md)** · **[Editor setup](book/editor-setup.md)** ·
+**[Learn to program](learn/index.md)** · **[Reference](reference/index.md)**
+
 ```rust
 actor Counter {
     saved var count = 0          // `saved`: the host keeps it between runs
@@ -37,6 +40,7 @@ actor Counter {
 | Learn to program, starting from nothing | [Learn to program with Patina](learn/index.md) |
 | See what Patina is and who it is for | [Introduction](book/introduction.md) |
 | Build the toolchain and run my first script | [Getting started](book/getting-started.md) |
+| Get errors, completion and formatting in my editor | [Editor setup](book/editor-setup.md) |
 | Learn the language chapter by chapter | [The Patina book](book/units-and-state.md) |
 | Map what I know from another language | Coming from [Luau](book/coming-from-luau.md), [GDScript](book/coming-from-gdscript.md), [Python](book/coming-from-python.md) or [Rust](book/coming-from-rust.md) |
 | Look up an exact rule | [The language reference](reference/index.md) |

@@ -37,7 +37,7 @@ BOOK = [
 ]
 GUIDES = [
     'coming-from-luau', 'coming-from-gdscript', 'coming-from-python', 'coming-from-rust',
-    'effective-patina', 'tooling',
+    'effective-patina', 'tooling', 'editor-setup',
 ]
 REFERENCE = [
     'lexical', 'types', 'items', 'statements', 'expressions', 'failure', 'events',

@@ -5,6 +5,7 @@
 //! patina build <dir>
 //! patina run <dir> [<entry>] [--ticks <n>] [--fresh]
 //! patina interface check <file> [--mod <id>]
+//! patina lsp
 //! ```
 //!
 //! A toy project is a folder whose `patina.toml` names the host:
@@ -25,6 +26,10 @@
 //! `interface check` reads an interface file another toolchain wrote as a toy mod that
 //! depends on it would ([`patina_db::check_interface`]), and prints what is wrong with
 //! it; the mod's id is `--mod`'s, else the file's name without its extension.
+//!
+//! `lsp` serves the language server on stdin and stdout, for an editor to start
+//! ([`crate::lsp`]): each open file's project is the nearest folder above it with a
+//! `patina.toml`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,7 +41,7 @@ use crate::build::{Built, build, render};
 use crate::run::{self, Plan, Schedule};
 
 /// The commands, as the usage line lists them.
-const USAGE: &str = "check <dir>\nbuild <dir>\nrun <dir> [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]\ninterface check <file> [--mod <id>]";
+const USAGE: &str = "check <dir>\nbuild <dir>\nrun <dir> [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]\ninterface check <file> [--mod <id>]\nlsp";
 
 /// How many ticks `run` runs unless `--ticks` says.
 const TICKS: u32 = 3;
@@ -50,7 +55,7 @@ struct Project {
 }
 
 /// `[package]`'s value of `key` in a `patina.toml`: a `key = "value"` line.
-fn package_value(text: &str, key: &str) -> Option<String> {
+pub(crate) fn package_value(text: &str, key: &str) -> Option<String> {
     let mut in_package = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -431,8 +436,9 @@ impl HostFactory for ToyHost {
         match cmd {
             "check" | "build" | "run" => self.run_command(cmd, args),
             "interface" => self.interface_command(args),
+            "lsp" => crate::lsp::run(args),
             other => Err(format!(
-                "the toy host has no command `{other}`: it has check, build, run and interface"
+                "the toy host has no command `{other}`: it has check, build, run, interface and lsp"
             )),
         }
     }

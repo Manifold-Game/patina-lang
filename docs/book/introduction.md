@@ -181,6 +181,7 @@ The chapters build on each other. Each ends with links to the exact rules in the
 | [Hosts](hosts.md) | how hosts differ, and how to write one |
 | [Effective Patina](effective-patina.md) | habits that make scripts clear and safe |
 | [Tooling](tooling.md) | the command line, the formatter and the language server |
+| [Editor setup](editor-setup.md) | errors, completion and formatting in VS Code and other editors |
 
 Four pages compare Patina with a language you may know:
 [Luau](coming-from-luau.md), [GDScript](coming-from-gdscript.md),

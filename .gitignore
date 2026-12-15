@@ -10,3 +10,6 @@ Thumbs.db
 /enki
 # The engine end-to-end crate's own lock and build.
 /e2e/manifold/target/
+# The VS Code extension's dependencies and packages (editors/vscode).
+node_modules/
+*.vsix

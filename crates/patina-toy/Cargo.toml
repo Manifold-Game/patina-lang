@@ -19,15 +19,17 @@ patina-host = { path = "../patina-host" }
 patina-interp = { path = "../patina-interp" }
 patina-ir = { path = "../patina-ir" }
 patina-link = { path = "../patina-link" }
+# `patina lsp`: the language server over toy projects (`src/lsp.rs`).
+patina-lsp = { path = "../patina-lsp" }
 patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }
 wasmi.workspace = true
 
 [dev-dependencies]
-# What the language server shows of a toy mod: marked values, quick fixes.
-patina-lsp = { path = "../patina-lsp" }
 # The second test host: the reference test builds the examples that name it.
 patina-net = { path = "../patina-net" }
+# The language server's messages, for the test that speaks to `patina lsp`.
+serde_json.workspace = true
 # The component itself, run as a host runs it: the canonical ABI's glue and the
 # toy's world, end to end. A test's dependency only, so the toy host stays light.
 wasmtime = { version = "48.0.6", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }

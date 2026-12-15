@@ -1,0 +1,11 @@
+# What the packaged extension leaves out. The runtime dependencies under
+# node_modules (vscode-languageclient and its own) are packaged; vsce leaves the
+# development ones out.
+tests/**
+build.sh
+build.ps1
+*.vsix
+package-lock.json
+# Type declarations and source maps of the dependencies: nothing runs them.
+node_modules/**/*.d.ts
+node_modules/**/*.map

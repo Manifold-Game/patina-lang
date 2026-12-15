@@ -753,6 +753,7 @@ dependencies = [
  "patina-net",
  "patina-sema",
  "patina-syntax",
+ "serde_json",
  "wasmi",
  "wasmtime",
 ]

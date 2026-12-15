@@ -38,6 +38,11 @@ Windows, macOS and Linux. Open it, choose File, then Open Folder, and pick your 
 folder. Your project folders appear down the left side. To make a file, right-click a
 folder there and choose New File, then type the file's name.
 
+VS Code can also help you as you type: it underlines mistakes before you run anything,
+and tidies your code when you save. That takes Patina's extension, which the
+[editor setup](../book/editor-setup.md) page shows how to install. It is optional:
+everything in these lessons works without it.
+
 Make a new file in `learn/hello` called `patina.toml`, and type these three lines:
 
 ```toml

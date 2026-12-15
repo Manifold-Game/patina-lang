@@ -1,7 +1,7 @@
 # Tooling
 
 This chapter covers the tools around the language. You will check, build, run and format
-a project with the `patina` command, and set up an editor through the language server.
+a project with the `patina` command, and connect an editor to the language server.
 You will also learn what hot reload keeps, and how to read an error or a fault and find
 its code in the catalogue.
 
@@ -20,7 +20,7 @@ manifest, or by `--host <id>`.
 | `patina watch <dir>` | rebuilds on every save, for a running game to take | no | yes |
 | `patina publish <dir>` | grades and packs a release | no | yes |
 | `patina fmt [paths]` | formats `.pta` files | yes | yes |
-| `patina lsp` | serves the language server on stdin and stdout | no | yes |
+| `patina lsp` | serves the language server on stdin and stdout, for your editor | yes | yes |
 | `patina interface check <file>` | reads another toolchain's interface file | yes | yes |
 | `patina --version` | names the host and its bundle | yes | yes |
 
@@ -40,12 +40,13 @@ usage: patina fmt [--check] [paths]
        patina build <dir>
        patina run <dir> [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
        patina interface check <file> [--mod <id>]
+       patina lsp
 ```
 
 > [!NOTE]
-> The toy's binary has no `watch`, `publish` or `lsp` command. Manifold's `patina` has
-> all three; see [Manifold's documentation](https://docs.manifold.quest/). The output
-> on this page is from the toy on Windows, so its paths use `\`.
+> The toy's binary has no `watch` or `publish` command. Manifold's `patina` has both;
+> see [Manifold's documentation](https://docs.manifold.quest/). The output on this page
+> is from the toy on Windows, so its paths use `\`.
 
 ### A toy project
 
@@ -199,35 +200,15 @@ lines, so a fault in that release names its reason alone. For the rest, see
 
 ## Set up your editor
 
-Patina's language server speaks the Language Server Protocol, so any editor that hosts
-an LSP client can use it. Today Manifold's `patina lsp` serves it; the toy's binary has
-no `lsp` command. This repository ships no editor extension, so you point your editor's
-LSP client at the command.
+Both builds of `patina` serve Patina's language server with `patina lsp`, so your
+editor can check scripts as you type, offer quick fixes, complete names, show types on
+hover, go to definitions, rename and format. VS Code has an extension; Neovim, Helix,
+Emacs and other editors connect with a few lines of settings. See
+[Editor setup](editor-setup.md) for each editor, and for what the server gives you.
 
-| Setting | Value |
-|---|---|
-| Files | `*.pta` |
-| Language id | any your editor uses for these files, such as `patina`; the server doesn't read it |
-| Server command | `patina lsp`, talking on stdin and stdout |
-| Arguments | `--engine <engine checkout>` and `--with <mod folder>`, when your setup needs them |
-| Initialization options | `engine` and `with`, the same two as JSON |
-
-The server finds a file's mod by walking up to the nearest folder with a `mod.toml`. It
-checks exactly what `patina check` would if every open buffer were saved.
-
-What it gives you:
-
-| Feature | What you see |
-|---|---|
-| Errors as you type | each edit is checked at once; the full check, reload warnings included, follows when you pause |
-| Quick fixes | a code action for each fix a diagnostic offers, such as ``use `div` `` |
-| Completion | members after `.`, enum cases after a bare `.`, asset keys after `@`, events after `on`, and names in scope |
-| Signature help | a function's parameters as you type `(` and `,` |
-| Hover | the type of what is under the cursor; for a name, its declaration and documentation comment |
-| Go to definition | into your mod, a dependency's files, or the host's prelude |
-| Rename | a unit, a unit's var or a unit's function, everywhere the mod names it; a renamed var gets `was <old name>`, so saved values still load |
-| Semantic colouring | labels and enum values as their own tokens; spent unique values marked |
-| Formatting | the same rules as `patina fmt` |
+The server finds a file's project by walking up to the nearest folder with a
+`patina.toml` (or a Manifold mod's `mod.toml`). It checks exactly what `patina check`
+would if every open buffer were saved.
 
 ## Hot reload with watch
 
