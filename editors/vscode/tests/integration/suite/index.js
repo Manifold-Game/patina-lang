@@ -1,5 +1,6 @@
 // The entry VS Code's extension host loads for `--extensionTestsPath`: runs the
-// integration tests with mocha and rejects if any fails.
+// integration tests of PATINA_TEST_SUITE (extension.test.js unless it names another
+// file here) with mocha, and rejects if any fails.
 
 'use strict';
 
@@ -8,7 +9,7 @@ const Mocha = require('mocha');
 
 exports.run = function run() {
   const mocha = new Mocha({ ui: 'bdd', timeout: 120 * 1000, color: false });
-  mocha.addFile(path.join(__dirname, 'extension.test.js'));
+  mocha.addFile(path.join(__dirname, process.env.PATINA_TEST_SUITE || 'extension.test.js'));
   return new Promise((resolve, reject) => {
     mocha.run((failures) => {
       if (failures) {

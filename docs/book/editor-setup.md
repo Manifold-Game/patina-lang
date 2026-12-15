@@ -68,7 +68,7 @@ below shows.
 ### Install the extension
 
 The Patina extension isn't on the Visual Studio Marketplace yet. You install it from
-its file, `patina-0.1.0.vsix`. Manifold's installer adds it for you when VS Code is on
+its file, `patina-0.2.0.vsix`. Manifold's installer adds it for you when VS Code is on
 your computer. To build the file yourself from a patina-lang checkout, you need
 [Node.js](https://nodejs.org/):
 
@@ -82,7 +82,7 @@ script prints the path of the `.vsix` it wrote.
 Install it from a terminal:
 
 ```sh
-code --install-extension patina-0.1.0.vsix
+code --install-extension patina-0.2.0.vsix
 ```
 
 Or, in VS Code, open the Extensions view (Ctrl+Shift+X, or Cmd+Shift+X on macOS),
@@ -101,6 +101,50 @@ extension restarts the server when you change it.
 
 After you rebuild `patina`, run **Patina: Restart language server** from the Command
 Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) to start the new one.
+
+### A workspace with more than one host
+
+A workspace can hold projects for different hosts, such as a Manifold mod beside a
+toy project from this book. Each needs its own host's `patina`, so the extension
+starts one for each. It finds a file's host the way the server finds its project:
+the nearest folder above the file with a `mod.toml` is a Manifold mod, and the
+nearest with a `patina.toml` is a project for the host its `host = "…"` line names,
+or the toy when it names none.
+
+`patina.hosts` names the binary for each host. A host with no entry uses
+`patina.path`, and so does an untitled file. Manifold's installer puts its
+`patina` on your `PATH`, so for a workspace of mods and toy projects you set the
+toy's alone. Open your settings as JSON and add:
+
+```json
+"patina.hosts": {
+    "toy": "C:\\src\\patina-lang\\target\\debug\\patina.exe"
+}
+```
+
+Each `patina` starts when you open the first file it serves, and checks only its own
+host's projects: the mod's files go to Manifold's, the toy project's to the toy's.
+Changing `patina.hosts` restarts only the server whose binary changed, and **Patina:
+Restart language server** restarts them all.
+
+A saved `.pta` file in no project goes to the `patina.path` server while that one
+serves every project in the workspace, as before. In a workspace that uses more than
+one `patina`, it goes to none: move it into a project's folder to check it.
+
+The status bar shows which `patina` serves the file you are editing: `Patina: toy`
+for a toy project's file, `Patina: manifold` for a mod's, and `Patina: no project`
+for a file in no project. Hover over it to see the binary and the project's folder;
+click it to open the **Patina** output panel. A warning sign beside it means the
+file has no server (click it to open `patina.hosts`), and an error sign means its
+server didn't start.
+
+If `patina.hosts` has no `toy` entry and `patina.path` is Manifold's `patina`, the
+extension doesn't send toy files to Manifold's server, which can't check them. It
+says once, when you open the first toy file, that toy projects need the toy's
+`patina`, with buttons to open the setting and this page. Until you set
+`patina.hosts.toy`, toy files are coloured, but have no errors, completion or
+formatting. A project for any other host with no entry of its own is treated the same
+way.
 
 ### Format on save
 
@@ -121,8 +165,9 @@ file with a syntax error is left as it is until the error is fixed.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `patina.path` | `patina` | the `patina` binary: a name on your `PATH`, or a path, which may start with `~` or `${workspaceFolder}` |
-| `patina.server.extraArgs` | none | arguments added after `patina lsp`, such as Manifold's `--engine <checkout>` |
+| `patina.path` | `patina` | the `patina` binary: a name on your `PATH`, or a path, which may start with `~` or `${workspaceFolder}`. It serves Manifold mods, every host `patina.hosts` doesn't name, and files in no project |
+| `patina.hosts` | none | the `patina` for each host's projects, by host: `toy`, `manifold`, or another host's name. Paths are read as `patina.path` reads them |
+| `patina.server.extraArgs` | none | arguments added after `patina lsp` for the `patina.path` server, such as Manifold's `--engine <checkout>`; a `patina.hosts` server gets none |
 | `patina.trace.server` | `off` | `messages` or `verbose` logs what VS Code and the server say to each other |
 
 If the server doesn't start, the **Patina** output panel (**View → Output**, then

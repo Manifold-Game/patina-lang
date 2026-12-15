@@ -2,7 +2,7 @@
   "name": "patina",
   "displayName": "Patina",
   "description": "The Patina language: syntax colouring, and errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from `patina lsp`.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "publisher": "manifoldgames",
   "license": "MIT",
   "homepage": "https://patinalang.org/book/editor-setup.html",
@@ -67,7 +67,16 @@
         "patina.path": {
           "type": "string",
           "default": "patina",
-          "markdownDescription": "The `patina` command that serves the language server (`patina lsp`). A bare name is looked up on your `PATH`; a path may start with `~` or `${workspaceFolder}`, and a relative path is read from the first workspace folder.",
+          "markdownDescription": "The `patina` command that serves the language server (`patina lsp`), for Manifold mods, for every host `#patina.hosts#` has no entry for, and for files in no project (while it serves every project in the workspace). A bare name is looked up on your `PATH`; a path may start with `~` or `${workspaceFolder}`, and a relative path is read from the first workspace folder.",
+          "scope": "machine-overridable"
+        },
+        "patina.hosts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "markdownDescription": "The `patina` for each host's projects, by host: `toy` for a project whose `patina.toml` says `host = \"toy\"` (or names no host), `manifold` for a mod with a `mod.toml`, or another host's name. A file is served by the `patina` of the nearest project above it. A host with no entry uses `#patina.path#`. Paths are read as `#patina.path#` reads them. For example: `{ \"toy\": \"C:\\\\src\\\\patina-lang\\\\target\\\\debug\\\\patina.exe\" }`.",
           "scope": "machine-overridable"
         },
         "patina.server.extraArgs": {
@@ -76,7 +85,7 @@
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Arguments added after `patina lsp`, such as Manifold's `--engine <checkout>`.",
+          "markdownDescription": "Arguments added after `patina lsp` for the `#patina.path#` server, such as Manifold's `--engine <checkout>`. A `#patina.hosts#` entry's server gets none.",
           "scope": "machine-overridable"
         },
         "patina.trace.server": {
@@ -99,7 +108,7 @@
     }
   },
   "scripts": {
-    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js",
+    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js && node tests/projects.js",
     "test:integration": "node tests/integration/run.js"
   },
   "dependencies": {
