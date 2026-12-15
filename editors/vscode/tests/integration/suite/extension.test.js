@@ -1,5 +1,7 @@
-// The extension in a real VS Code, against a `patina lsp` (the toy's or Manifold's): it starts with no
-// error, the server's diagnostics, hover and formatting reach the editor,
+// The extension in a real VS Code, against a `patina lsp` (the toy's or Manifold's), in
+// a workspace of that host's projects alone: it starts one server, for every Patina
+// file, with no error, the status bar names the host, the server's diagnostics, hover
+// and formatting reach the editor,
 // `patina.trace.server` traces, and each way the server can fail to start says what
 // went wrong. tests/integration/run.js opens the workspace and sets `patina.path`.
 
@@ -10,6 +12,8 @@ const path = require('path');
 const vscode = require('vscode');
 
 const BIN = process.env.PATINA_TEST_BIN;
+/** The host of the project the suite opens: `toy` or `manifold`. */
+const HOST = process.env.PATINA_TEST_HOST;
 const OLD = process.env.PATINA_TEST_OLD;
 /** An argument this server's `lsp` refuses, and what it says when it does. */
 const BAD_ARG = process.env.PATINA_TEST_BAD_ARG;
@@ -20,6 +24,12 @@ const REFUSED = process.env.PATINA_TEST_REFUSED;
 const errors = [];
 vscode.window.showErrorMessage = (message) => {
   errors.push(String(message));
+  return Promise.resolve(undefined);
+};
+// And every warning notification.
+const warnings = [];
+vscode.window.showWarningMessage = (message) => {
+  warnings.push(String(message));
   return Promise.resolve(undefined);
 };
 
@@ -78,6 +88,22 @@ describe('Patina in VS Code', function () {
     assert.strictEqual(typeof api.client.outputChannel.onDidChangeLogLevel, 'function');
     assert.strictEqual(typeof api.client.traceOutputChannel.onDidChangeLogLevel, 'function');
     assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  it('runs one server, for every Patina file, as before there were hosts', async function () {
+    await api.settled();
+    const servers = api.servers;
+    assert.strictEqual(servers.length, 1, JSON.stringify(servers.map((s) => s.command)));
+    assert.strictEqual(servers[0].client, api.client);
+    assert.ok(servers[0].catchAll, 'its document selector takes every Patina file');
+    assert.deepStrictEqual(api.client.clientOptions.documentSelector, [
+      { scheme: 'file', language: 'patina' },
+      { scheme: 'untitled', language: 'patina' },
+    ]);
+    assert.strictEqual(api.route(doc.uri).host, HOST);
+    assert.strictEqual(api.status.text, `Patina: ${HOST}`);
+    assert.match(api.status.tooltip, /served by .*patina/i);
   });
 
   it('shows P0208 for a misspelt name', async function () {
