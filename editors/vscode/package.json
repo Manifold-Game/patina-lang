@@ -1,0 +1,113 @@
+{
+  "name": "patina",
+  "displayName": "Patina",
+  "description": "The Patina language: syntax colouring, and errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from `patina lsp`.",
+  "version": "0.1.0",
+  "publisher": "manifoldgames",
+  "license": "MIT",
+  "homepage": "https://patinalang.org/book/editor-setup.html",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Manifold-Game/patina-lang",
+    "directory": "editors/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/Manifold-Game/patina-lang/issues"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Linters"
+  ],
+  "keywords": [
+    "patina",
+    "pta",
+    "games",
+    "scripting",
+    "webassembly"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:patina"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "patina",
+        "aliases": [
+          "Patina",
+          "patina"
+        ],
+        "extensions": [
+          ".pta"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "patina",
+        "scopeName": "source.patina",
+        "path": "./syntaxes/patina.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "patina.restartServer",
+        "title": "Restart language server",
+        "category": "Patina"
+      }
+    ],
+    "configuration": {
+      "title": "Patina",
+      "properties": {
+        "patina.path": {
+          "type": "string",
+          "default": "patina",
+          "markdownDescription": "The `patina` command that serves the language server (`patina lsp`). A bare name is looked up on your `PATH`; a path may start with `~` or `${workspaceFolder}`, and a relative path is read from the first workspace folder.",
+          "scope": "machine-overridable"
+        },
+        "patina.server.extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Arguments added after `patina lsp`, such as Manifold's `--engine <checkout>`.",
+          "scope": "machine-overridable"
+        },
+        "patina.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "markdownDescription": "Log the messages between VS Code and the language server to the **Patina** output panel."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[patina]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true
+      }
+    }
+  },
+  "scripts": {
+    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^4.1.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.2.0",
+    "vscode-tmgrammar-test": "^0.1.3"
+  }
+}

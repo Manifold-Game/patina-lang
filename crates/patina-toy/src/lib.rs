@@ -17,11 +17,13 @@
 //!   ([`run::interp`]) or the built component's core module on wasmi
 //!   ([`run::wasm`]), which must agree;
 //! - [`mods`]: several mods in one run, each built against the ones it uses;
-//! - [`factory`]: the host on the command line, `patina check|build|run`
-//!   (`patina_cli::main_with(&[&ToyHost])`).
+//! - [`factory`]: the host on the command line, `patina check|build|run|lsp`
+//!   (`patina_cli::main_with(&[&ToyHost])`);
+//! - [`lsp`]: `patina lsp`, the language server over toy projects.
 
 pub mod build;
 pub mod factory;
+pub mod lsp;
 pub mod mods;
 pub mod run;
 

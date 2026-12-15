@@ -118,6 +118,11 @@ is the toy's call that `print` goes through, so the two show the same.
 
 ## Write a first actor
 
+> [!NOTE]
+> Set up your editor before you write: [Editor setup](editor-setup.md) connects it to
+> `patina lsp`, so it marks each mistake as you type and formats the file when you
+> save. Any text editor works without it.
+
 Make a project of your own, in a folder outside the repository:
 
 ```text
@@ -234,9 +239,8 @@ Every error the command prints has the same parts:
 - **Where:** the file, line and column, `12:19`, the `5`.
 - **What:** the code, `P0324`, and a sentence that says what is wrong.
 - **`help:`** what to do about it.
-- **`fix:`** a change the compiler can make for you. Where a host's command has a
-  language server, such as Manifold's `patina lsp`, an editor offers it as a quick fix.
-  The toy's command has none; see [Tooling](tooling.md#set-up-your-editor).
+- **`fix:`** a change the compiler can make for you. An editor connected to
+  `patina lsp` offers it as a quick fix: see [Editor setup](editor-setup.md).
 
 A script with an error never runs. `patina run` prints the same error and runs nothing,
 so the store keeps what the last good run saved.
@@ -333,6 +337,7 @@ does, are in
 - [Units and state](units-and-state.md): what an actor holds, and what the host keeps.
 - [Values and types](values-and-types.md): numbers, units, strings and optionals.
 - [Tooling](tooling.md): the `patina` command, the formatter and your editor.
+- [Editor setup](editor-setup.md): errors, completion and formatting in your editor.
 - A coming-from page for a language you know: [Luau](coming-from-luau.md),
   [GDScript](coming-from-gdscript.md), [Python](coming-from-python.md) or
   [Rust](coming-from-rust.md).

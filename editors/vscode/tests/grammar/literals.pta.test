@@ -1,0 +1,59 @@
+// SYNTAX TEST "source.patina" "numbers, quantities, text and assets (lexical.md)"
+actor Turret {
+    let reach = 20m
+//              ^^ constant.numeric.quantity.patina
+//                ^ constant.numeric.quantity.patina keyword.other.unit.patina
+    let swing = 90deg
+//                ^^^ keyword.other.unit.patina
+    let reload = 1.5s
+//               ^^^ constant.numeric.quantity.patina
+//                  ^ keyword.other.unit.patina
+    let fire_rate = 30/min
+//                  ^^ constant.numeric.quantity.patina
+//                    ^^^^ keyword.other.unit.patina
+    let bolt_speed = 18m/s
+//                     ^^^ constant.numeric.quantity.patina keyword.other.unit.patina
+    let fall = 9.8m/s/s
+//                ^^^^^ keyword.other.unit.patina
+    let spin = 0.5turn/s
+//                ^^^^^^ keyword.other.unit.patina
+    let half = 2/min(a, b)
+//             ^ constant.numeric.integer.patina
+//              ^ keyword.operator.arithmetic.patina
+//               ^^^ entity.name.function.call.patina - keyword.other.unit.patina
+    let big = 3_600
+//            ^^^^^ constant.numeric.integer.patina
+    let part = 0.05
+//             ^^^^ constant.numeric.float.patina
+    let wrong = 5x
+//              ^^ invalid.illegal.numeric.patina
+    let ticks5 = 1
+//      ^^^^^^ variable.other.declaration.patina - constant.numeric.patina
+    let opens = 12:30
+//              ^^^^^ constant.numeric.clock.patina
+    var heat = 0s
+
+    on start {
+        print("Welcome, {name}!\nVisit {visits}. Write \{braces\} to show them.")
+//                             ^^ string.quoted.double.patina constant.character.escape.patina
+//                                                     ^^ constant.character.escape.patina
+//                                                       ^^^^^^ string.quoted.double.patina - meta.interpolation.patina
+//                                                             ^^ constant.character.escape.patina
+        print("{t.after("Hello, ") ?? "-"} done")
+//                       ^^^^^^^ meta.interpolation.patina meta.embedded.expression.patina string.quoted.double.patina
+//                                 ^^ meta.interpolation.patina meta.embedded.expression.patina keyword.operator.optional.patina
+//                                        ^^^^^ string.quoted.double.patina - meta.interpolation.patina
+        print("a \q here")
+//               ^^ invalid.illegal.escape.patina
+        play(@base:brass_key// the key
+//           ^^^^^^^^^^^^^^^ constant.other.asset.patina
+//                          ^^^^^^^^^^ comment.line.double-slash.patina
+        play(@test:sounds/door.open)
+//           ^^^^^^^^^^^^^^^^^^^^^^ constant.other.asset.patina
+        let unclosed = "never closed
+//                      ^^^^^^^^^^^^ string.quoted.double.patina
+        let after = 1
+//      ^^^ storage.type.patina - string.quoted.double.patina
+//                  ^ constant.numeric.integer.patina
+    }
+}

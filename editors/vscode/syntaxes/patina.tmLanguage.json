@@ -1,0 +1,494 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Patina",
+  "scopeName": "source.patina",
+  "fileTypes": [
+    "pta"
+  ],
+  "patterns": [
+    {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "code": {
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#declaration"
+        },
+        {
+          "include": "#asset"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#keyword"
+        },
+        {
+          "include": "#type"
+        },
+        {
+          "include": "#name"
+        },
+        {
+          "include": "#operator"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "comment": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.patina",
+          "match": "(//).*$",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.comment.patina"
+            }
+          }
+        }
+      ]
+    },
+    "string": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.patina",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.patina"
+            }
+          },
+          "end": "(\")|(?=$)",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.end.patina"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        }
+      ]
+    },
+    "escape": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.patina",
+          "match": "\\\\(?:[nt\\\"\\\\{}]|u\\{[0-9A-Fa-f]+\\})"
+        },
+        {
+          "name": "invalid.illegal.escape.patina",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "interpolation": {
+      "patterns": [
+        {
+          "name": "meta.interpolation.patina",
+          "contentName": "meta.embedded.expression.patina",
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.patina"
+            }
+          },
+          "end": "(\\})|(?=$)",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.interpolation.end.patina"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#braces"
+            },
+            {
+              "include": "#code"
+            }
+          ]
+        }
+      ]
+    },
+    "braces": {
+      "patterns": [
+        {
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.braces.begin.patina"
+            }
+          },
+          "end": "(\\})|(?=$)",
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.braces.end.patina"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#braces"
+            },
+            {
+              "include": "#code"
+            }
+          ]
+        }
+      ]
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "name": "meta.declaration.type.patina",
+          "match": "^\\s*((?:(?!(?:break|continue|defer|else|emit|event|fail|fn|for|if|in|let|match|needs|on|return|try|var|wait|while)\\b)[a-z_]\\w*\\s+)*?)((?!(?:break|continue|defer|else|emit|event|fail|fn|for|if|in|let|match|needs|on|pub|return|try|var|wait|while)\\b)[a-z_]\\w*)\\s+([A-Z]\\w*)(?=\\s*(?:[:{<=]|$))",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "match": "\\bpub\\b",
+                  "name": "storage.modifier.visibility.patina"
+                },
+                {
+                  "match": "[a-z_]\\w*",
+                  "name": "storage.modifier.patina"
+                }
+              ]
+            },
+            "2": {
+              "name": "storage.type.patina"
+            },
+            "3": {
+              "name": "entity.name.type.patina"
+            }
+          }
+        },
+        {
+          "match": "^\\s*((?:(?!(?:break|continue|defer|else|emit|event|fail|fn|for|if|in|let|match|needs|on|return|try|var|wait|while)\\b)[a-z_]\\w*\\s+)+)(?=(?:var|let|fn|event|needs)\\b)",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "match": "\\bpub\\b",
+                  "name": "storage.modifier.visibility.patina"
+                },
+                {
+                  "match": "[a-z_]\\w*",
+                  "name": "storage.modifier.patina"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "match": "\\b(fn)\\s+([a-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.patina"
+            },
+            "2": {
+              "name": "entity.name.function.patina"
+            }
+          }
+        },
+        {
+          "match": "\\b(event)\\s+([a-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.event.patina"
+            },
+            "2": {
+              "name": "entity.name.function.event.patina"
+            }
+          }
+        },
+        {
+          "match": "\\b(let|var)\\s+([a-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.patina"
+            },
+            "2": {
+              "name": "variable.other.declaration.patina"
+            }
+          }
+        },
+        {
+          "match": "\\b(needs)\\s+([a-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.needs.patina"
+            },
+            "2": {
+              "name": "variable.other.declaration.patina"
+            }
+          }
+        },
+        {
+          "match": "\\b(on)\\s+(?:(every)\\b|([a-z_]\\w*)\\b)?",
+          "captures": {
+            "1": {
+              "name": "keyword.other.on.patina"
+            },
+            "2": {
+              "name": "keyword.other.every.patina"
+            },
+            "3": {
+              "name": "entity.name.function.handler.patina"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(upgrade)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.other.upgrade.patina"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(import)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.import.patina"
+            }
+          }
+        }
+      ]
+    },
+    "asset": {
+      "patterns": [
+        {
+          "name": "constant.other.asset.patina",
+          "match": "@[A-Za-z0-9_-]+:[A-Za-z0-9_-]+(?:[/.][A-Za-z0-9_-]+)*"
+        },
+        {
+          "name": "storage.type.annotation.patina",
+          "match": "@[A-Za-z_]\\w*"
+        }
+      ]
+    },
+    "number": {
+      "patterns": [
+        {
+          "name": "constant.numeric.clock.patina",
+          "match": "\\b\\d\\d:\\d\\d(?!\\d)"
+        },
+        {
+          "name": "constant.numeric.quantity.patina",
+          "match": "\\b((?>\\d[\\d_]*(?:\\.\\d[\\d_]*)?))((?:turn|min|deg|rad|ms|cm|s|t|m|h|d)(?!\\w)(?:/(?:turn|min|deg|rad|ms|cm|s|t|m|h|d)(?!\\w)(?:/(?:turn|min|deg|rad|ms|cm|s|t|m|h|d)(?!\\w))?)?)",
+          "captures": {
+            "2": {
+              "name": "keyword.other.unit.patina"
+            }
+          }
+        },
+        {
+          "name": "constant.numeric.quantity.patina",
+          "match": "\\b((?>\\d[\\d_]*(?:\\.\\d[\\d_]*)?))(/(?:s(?!\\w)|(?:ms|min|h|d|t)(?![\\w(])))",
+          "captures": {
+            "2": {
+              "name": "keyword.other.unit.patina"
+            }
+          }
+        },
+        {
+          "name": "invalid.illegal.numeric.patina",
+          "match": "\\b(?>\\d[\\d_]*(?:\\.\\d[\\d_]*)?)[A-Za-z]\\w*"
+        },
+        {
+          "name": "constant.numeric.float.patina",
+          "match": "\\b\\d[\\d_]*\\.\\d[\\d_]*\\b"
+        },
+        {
+          "name": "constant.numeric.integer.patina",
+          "match": "\\b\\d[\\d_]*\\b"
+        }
+      ]
+    },
+    "keyword": {
+      "patterns": [
+        {
+          "match": "\\b(wait)\\s+(until)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.patina"
+            },
+            "2": {
+              "name": "keyword.control.patina"
+            }
+          }
+        },
+        {
+          "name": "keyword.control.patina",
+          "match": "\\b(?:break|continue|defer|else|emit|fail|for|if|in|match|return|try|wait|while)\\b"
+        },
+        {
+          "name": "storage.type.function.patina",
+          "match": "\\bfn\\b"
+        },
+        {
+          "name": "storage.type.patina",
+          "match": "\\b(?:let|var|event)\\b"
+        },
+        {
+          "name": "storage.modifier.visibility.patina",
+          "match": "\\bpub\\b"
+        },
+        {
+          "name": "keyword.other.patina",
+          "match": "\\b(?:on|needs)\\b"
+        },
+        {
+          "name": "constant.language.patina",
+          "match": "\\b(?:true|false|none)\\b"
+        },
+        {
+          "name": "variable.language.self.patina",
+          "match": "\\bself\\b"
+        },
+        {
+          "name": "keyword.control.patina",
+          "match": "\\bstart(?=\\s+[a-z_][\\w.]*\\()"
+        },
+        {
+          "name": "keyword.other.patina",
+          "match": "(?<=if )mod\\b"
+        },
+        {
+          "name": "keyword.operator.word.patina",
+          "match": "(?<=[\\w)\\]?>\\\"] )(?:div|as|was|until|down_to|step|fails|where|with)(?= )"
+        }
+      ]
+    },
+    "type": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.patina",
+          "match": "(?<=: |-> |\\[|<|as )(?:int|float|bool|string|text|time|angle|distance|speed|acceleration|spin|rate)\\b"
+        },
+        {
+          "name": "support.type.primitive.patina",
+          "match": "\\bTask\\b"
+        },
+        {
+          "name": "entity.name.type.patina",
+          "match": "\\b[A-Z]\\w*"
+        }
+      ]
+    },
+    "name": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.patina",
+          "match": "\\bprint(?=\\()"
+        },
+        {
+          "name": "entity.name.function.call.patina",
+          "match": "\\b[a-z_]\\w*(?=\\()"
+        },
+        {
+          "match": "(?<![\\w)\\]}\\\"?])(\\.)([a-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.patina"
+            },
+            "2": {
+              "name": "variable.other.enummember.patina"
+            }
+          }
+        },
+        {
+          "name": "variable.other.patina",
+          "match": "\\b[a-z_]\\w*"
+        }
+      ]
+    },
+    "operator": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.patina",
+          "match": "=>|->"
+        },
+        {
+          "name": "keyword.operator.optional.patina",
+          "match": "\\?\\?|\\?\\."
+        },
+        {
+          "name": "keyword.operator.range.patina",
+          "match": "\\.\\."
+        },
+        {
+          "name": "keyword.operator.comparison.patina",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.logical.patina",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.assignment.compound.patina",
+          "match": "\\+=|-=|\\*=|/="
+        },
+        {
+          "name": "keyword.operator.assignment.patina",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.arithmetic.patina",
+          "match": "[-+*/%]"
+        },
+        {
+          "name": "keyword.operator.optional.patina",
+          "match": "\\?"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.comma.patina",
+          "match": ","
+        },
+        {
+          "name": "punctuation.terminator.statement.patina",
+          "match": ";"
+        },
+        {
+          "name": "punctuation.separator.colon.patina",
+          "match": ":"
+        },
+        {
+          "name": "punctuation.accessor.patina",
+          "match": "\\."
+        },
+        {
+          "name": "punctuation.section.braces.patina",
+          "match": "[{}]"
+        },
+        {
+          "name": "punctuation.section.brackets.patina",
+          "match": "[\\[\\]]"
+        },
+        {
+          "name": "punctuation.section.parens.patina",
+          "match": "[()]"
+        }
+      ]
+    }
+  }
+}

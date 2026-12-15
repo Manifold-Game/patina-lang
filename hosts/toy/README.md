@@ -510,6 +510,9 @@ lamps::Panel.names`).
 `patina interface check <file>` reads an interface another toolchain wrote as a
 dependent's build would, and lists what it refuses
 ([interfaces](../../docs/reference/interfaces.md)).
+`patina lsp` serves the language server on stdin and stdout for an editor, checking
+each open file with the project of the nearest `patina.toml` above it
+([editor setup](../../docs/book/editor-setup.md)).
 
 The conformance cases in `conformance/core/` run on the toy in three ways (the
 interpreter, the core module on wasmi, the component on wasmtime) and must agree.

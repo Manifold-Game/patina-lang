@@ -1,0 +1,41 @@
+// SYNTAX TEST "source.patina" "units, handlers and quantities (counter.pta, every.pta)"
+// A counter that the toy host keeps between runs: `saved` asks the host to store
+// <-- comment.line.double-slash.patina punctuation.definition.comment.patina
+//                                                  ^^^^^ comment.line.double-slash.patina
+actor Counter {
+// <----- meta.declaration.type.patina storage.type.patina
+//    ^^^^^^^ meta.declaration.type.patina entity.name.type.patina
+//            ^ punctuation.section.braces.patina
+    saved var count = 0
+//  ^^^^^ storage.modifier.patina
+//        ^^^ storage.type.patina
+//            ^^^^^ variable.other.declaration.patina
+//                    ^ constant.numeric.integer.patina
+    on start {
+//  ^^ keyword.other.on.patina
+//     ^^^^^ entity.name.function.handler.patina
+        print("starting at {count}")
+//      ^^^^^ support.function.builtin.patina
+//            ^ string.quoted.double.patina punctuation.definition.string.begin.patina
+//             ^^^^^^^^^^^^ string.quoted.double.patina
+//                         ^ string.quoted.double.patina meta.interpolation.patina punctuation.section.interpolation.begin.patina
+//                          ^^^^^ string.quoted.double.patina meta.interpolation.patina meta.embedded.expression.patina variable.other.patina
+//                               ^ string.quoted.double.patina meta.interpolation.patina punctuation.section.interpolation.end.patina
+    }
+    on every 4t {
+//  ^^ keyword.other.on.patina
+//     ^^^^^ keyword.other.every.patina
+//           ^ constant.numeric.quantity.patina
+//            ^ constant.numeric.quantity.patina keyword.other.unit.patina
+        rung += 1
+//           ^^ keyword.operator.assignment.compound.patina
+        print("ding at {clock.now()} ({rung})")
+//                      ^^^^^ meta.interpolation.patina meta.embedded.expression.patina variable.other.patina
+//                            ^^^ meta.interpolation.patina meta.embedded.expression.patina entity.name.function.call.patina
+//                                  ^^ string.quoted.double.patina - meta.interpolation.patina
+    }
+    on every 1 / rate {
+//           ^ constant.numeric.integer.patina
+//             ^ keyword.operator.arithmetic.patina
+    }
+}

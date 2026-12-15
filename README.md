@@ -55,6 +55,8 @@ language's, the same on every host.
   encoding](docs/reference/value-encoding.md)** and **[signatures](docs/reference/signatures.md)**:
   what another language's toolchain writes and reads so its mods and Patina's call each
   other.
+- **[Editor setup](docs/book/editor-setup.md)**: the VS Code extension, and `patina lsp`
+  in Neovim, Helix, Emacs and other editors.
 - **[Writing a host](docs/hosts.md)**: from nothing to scripts running in your engine:
   the host bundle, the profile of words, instances, paused calls, memory, and mods that
   call each other across languages.
@@ -77,7 +79,7 @@ the WIT of the functions a script may call, a prelude naming them in Patina, and
 
 - **The toy host** (`hosts/toy`, `crates/patina-toy`) is a complete host in four files,
   small enough to read in a sitting. It is the core's own test host, and its binary is
-  this repository's `patina` command (`check`, `build`, `run`).
+  this repository's `patina` command (`check`, `build`, `run`, `lsp`).
 - **The Bevy host** runs scripts as components on Bevy entities: per-entity state,
   `Transform`, time, input, spawning, waits. It lives in its own repository,
   [patina-bevy](https://github.com/Manifold-Game/patina-bevy), and depends on this one
@@ -108,6 +110,7 @@ the WIT of the functions a script may call, a prelude naming them in Patina, and
 | `patina-toy` | The toy host, and the `patina` binary over it |
 | `patina-depth` | How deep a program may nest in every stage before the compiler's stack runs out |
 | `patina-fuzz` | Never-crash and differential testing on generated inputs ([fuzzing](docs/fuzzing.md)) |
+| `editors/vscode` | The VS Code extension: the `.pta` language, its colouring, and `patina lsp` started for it |
 | `conformance/core` | Programs with their expected output, run on every tier of the toy host |
 | `bench/` | Compute kernels in native Rust, Lua, Luau, Python and GDScript, for comparison |
 | `docs/` | The grammar, the compiler's architecture, the slice reports and the proposals |

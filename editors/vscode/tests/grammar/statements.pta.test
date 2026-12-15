@@ -1,0 +1,83 @@
+// SYNTAX TEST "source.patina" "declarations, keywords and statements (conformance/core)"
+enum Mood { calm, busy }
+// <---- storage.type.patina
+//   ^^^^ entity.name.type.patina
+//          ^^^^ variable.other.patina
+pub value trait Named {
+// <--- storage.modifier.visibility.patina
+//  ^^^^^ storage.modifier.patina
+//        ^^^^^ storage.type.patina
+//              ^^^^^ entity.name.type.patina
+    fn name() -> string
+//  ^^ storage.type.function.patina
+//     ^^^^ entity.name.function.patina
+//            ^^ keyword.operator.arrow.patina
+//               ^^^^^^ support.type.primitive.patina
+}
+sole struct Key {
+// <---- storage.modifier.patina
+//   ^^^^^^ storage.type.patina
+//          ^^^ entity.name.type.patina
+    code: int
+//        ^^^ support.type.primitive.patina
+}
+actor Shop: Named {
+//    ^^^^ entity.name.type.patina
+//          ^^^^^ entity.name.type.patina
+    needs door: Door
+//  ^^^^^ keyword.other.needs.patina
+//        ^^^^ variable.other.declaration.patina
+//              ^^^^ entity.name.type.patina
+    var mood: Mood = .calm
+//            ^^^^ entity.name.type.patina
+//                    ^^^^ variable.other.enummember.patina
+    var left = 0 was stock
+//               ^^^ keyword.operator.word.patina
+//                   ^^^^^ variable.other.patina
+    event rang(times: int)
+//  ^^^^^ storage.type.event.patina
+//        ^^^^ entity.name.function.event.patina
+    pub fn take(n: int) -> int fails NoFunds {
+//  ^^^ storage.modifier.visibility.patina
+//         ^^^^ entity.name.function.patina
+//                             ^^^^^ keyword.operator.word.patina
+//                                   ^^^^^^^ entity.name.type.patina
+        if n > 3 { fail NoFunds }
+//      ^^ keyword.control.patina
+//                 ^^^^ keyword.control.patina
+        let half = n div 2
+//                   ^^^ keyword.operator.word.patina
+        let t = start spin(3)
+//              ^^^^^ keyword.control.patina
+//                    ^^^^ entity.name.function.call.patina
+        wait until ticks >= 7
+//      ^^^^ keyword.control.patina
+//           ^^^^^ keyword.control.patina
+//                       ^^ keyword.operator.comparison.patina
+        let next = wait door.opened, at_most: 0.3s
+//                 ^^^^ keyword.control.patina
+//                                            ^^^ constant.numeric.quantity.patina
+        match mood {
+//      ^^^^^ keyword.control.patina
+            .busy => emit rang(times: 1)
+//          ^ punctuation.accessor.patina
+//           ^^^^ variable.other.enummember.patina
+//                ^^ keyword.operator.arrow.patina
+//                   ^^^^ keyword.control.patina
+        }
+        for i in 0..n { print("{i}") }
+//      ^^^ keyword.control.patina
+//            ^^ keyword.control.patina
+//                ^^ keyword.operator.range.patina
+        return self.left ?? none
+//      ^^^^^^ keyword.control.patina
+//             ^^^^ variable.language.self.patina
+//                          ^^^^ constant.language.patina
+    }
+    upgrade(old) {
+//  ^^^^^^^ keyword.other.upgrade.patina
+    }
+}
+type Id = int
+// <---- storage.type.patina
+//   ^^ entity.name.type.patina
