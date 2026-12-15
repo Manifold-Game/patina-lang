@@ -13,3 +13,6 @@ Thumbs.db
 # The VS Code extension's dependencies and packages (editors/vscode).
 node_modules/
 *.vsix
+# Its integration tests' VS Code builds, workspaces and profiles, and any build output.
+editors/vscode/.vscode-test/
+editors/vscode/out/

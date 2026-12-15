@@ -33,7 +33,7 @@ A file is checked with its project: the nearest folder above it with a
 The extension isn't on the Marketplace yet. Install it from its `.vsix` file:
 
 ```sh
-code --install-extension patina-0.1.0.vsix
+code --install-extension patina-0.1.1.vsix
 ```
 
 or, in VS Code, open the Extensions view, choose **…** at its top, then
@@ -46,7 +46,7 @@ is installed.
 |---|---|---|
 | `patina.path` | `patina` | The `patina` binary. A bare name is looked up on your `PATH`; a path may start with `~` or `${workspaceFolder}`. |
 | `patina.server.extraArgs` | `[]` | Arguments after `patina lsp`, such as Manifold's `--engine <checkout>`. |
-| `patina.trace.server` | `off` | `messages` or `verbose` logs what VS Code and the server say to each other, in the **Patina** output panel. |
+| `patina.trace.server` | `off` | `messages` or `verbose` logs what VS Code and the server say to each other, in the **Patina** output panel. Setting the panel's log level to Trace (the gear in the Output view) logs them too. |
 
 Changing `patina.path` or `patina.server.extraArgs` restarts the server.
 
@@ -73,9 +73,36 @@ formats the file once. A file with a syntax error is left as it is.
 ## When something goes wrong
 
 The **Patina** output panel (**View → Output**, then choose Patina) shows what the
-server printed. If the server stops straight away, your `patina` may be older than
-editor support and have no `lsp` command: run `patina --help`, and update it if `lsp`
-isn't in the list it prints.
+server printed. If the server doesn't start, the message says what went wrong. When
+your `patina` is older than editor support and has no `lsp` command, the message says
+so: update it, or point `patina.path` at one that has `lsp` (`patina --help` lists it).
+
+## Developing the extension
+
+`npm ci` installs the dependencies. Two test suites:
+
+- `npm test` checks the grammar: its unit tests, and every `.pta` script and Patina
+  example in the repository tokenized.
+- `npm run test:integration` runs the extension inside a real VS Code. It downloads
+  VS Code into `.vscode-test` (git-ignored), once per version: the oldest version
+  `engines.vscode` allows, and the latest stable. For each it opens a copy of the
+  toy's counter project with `patina.path` set to the toy's `patina`, and checks that
+  the extension starts the server with no error shown, that a misspelt name gets its
+  diagnostic (P0208), that hover and formatting answer, that `patina.trace.server`
+  traces, and that a missing `patina`, one with no `lsp`, and one that refuses its
+  arguments each get the right message. Build the toy's `patina` first, with
+  `cargo build -p patina-toy --bin patina` from the repository root, or point
+  `PATINA_BIN` at one. The same tests run against a Manifold mod with a Manifold
+  release's `patina` when `PATINA_MANIFOLD_BIN` and `PATINA_MANIFOLD_MOD` name them
+  (`tests/integration/run.js` has the defaults); when either is missing, that run is
+  skipped with a message.
+  `node tests/integration/run.js <version>…` picks the VS Code versions.
+
+  A VS Code window opens while the tests run. It uses its own profile and extensions
+  folder under `.vscode-test`, with every other extension off, so your own VS Code
+  and its settings are untouched.
+
+`build.sh <folder>` (or `build.ps1`) packages the `.vsix`.
 
 ## Licence
 

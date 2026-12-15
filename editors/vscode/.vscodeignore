@@ -9,3 +9,5 @@ package-lock.json
 # Type declarations and source maps of the dependencies: nothing runs them.
 node_modules/**/*.d.ts
 node_modules/**/*.map
+# The integration tests' VS Code builds, workspaces and profiles.
+.vscode-test/**

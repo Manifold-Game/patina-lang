@@ -2,7 +2,7 @@
   "name": "patina",
   "displayName": "Patina",
   "description": "The Patina language: syntax colouring, and errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from `patina lsp`.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "manifoldgames",
   "license": "MIT",
   "homepage": "https://patinalang.org/book/editor-setup.html",
@@ -99,13 +99,16 @@
     }
   },
   "scripts": {
-    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js"
+    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js",
+    "test:integration": "node tests/integration/run.js"
   },
   "dependencies": {
     "vscode-languageclient": "^12.0.0"
   },
   "devDependencies": {
+    "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
+    "mocha": "^10.8.2",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.2.0",
     "vscode-tmgrammar-test": "^0.1.3"
