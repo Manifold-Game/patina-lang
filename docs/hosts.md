@@ -222,7 +222,7 @@ host found only on `PATH` that owns a manifest is linked once with `patina hosts
 - `patina-<id> --describe` prints one line of JSON and exits 0:
 
   ```json
-  {"patina-host":1,"id":"toy","version":"host toy (contract 0.1.0, `toy:host@0.1.0`)","manifests":[],"usage":["check <dir>","build <dir>","run <dir> [<entry>] …","lsp"]}
+  {"patina-host":1,"id":"toy","version":"host toy (contract 0.1.0, `toy:host@0.1.0`)","manifests":[],"usage":["check [<dir>]","build [<dir>]","run [<dir>] [<entry>] …","lsp"]}
   ```
 
   `patina-host` is the protocol's version, `id` the host's (it must be the `<id>` the

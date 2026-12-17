@@ -11,6 +11,11 @@ publish.workspace = true
 name = "patina-toy"
 path = "src/main.rs"
 
+# The toy through the front-end: the test binary, copied as `patina`, is the front-end.
+[[test]]
+name = "front_end"
+harness = false
+
 [dependencies]
 patina-backend = { path = "../patina-backend" }
 patina-cli = { path = "../patina-cli" }

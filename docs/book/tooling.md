@@ -42,12 +42,17 @@ patina check hosts/toy/examples/counter
 `patina help` lists its own commands, then each host's. The toy's are:
 
 ```text
-       patina check <dir>
-       patina build <dir>
-       patina run <dir> [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
+       patina check [<dir>]
+       patina build [<dir>]
+       patina run [<dir>] [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
        patina interface check <file> [--mod <id>]
        patina lsp
 ```
+
+On the toy, `<dir>` may be left out: the project is then the one around the current
+folder, so inside a project `patina check` and `patina run Counter.total` are enough.
+For `run`, a first argument that is a file or folder there, or a path with a `/`, is
+the project; anything else is the entry.
 
 > [!NOTE]
 > The toy host has no `watch` or `publish` command. Manifold's `patina` has both;

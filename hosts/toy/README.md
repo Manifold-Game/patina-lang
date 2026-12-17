@@ -519,7 +519,12 @@ name = "counter"
 host = "toy"
 ```
 
-and its scripts under `scripts/`. `patina check <dir>` checks it, `build` builds the
+and its scripts under `scripts/`. `<dir>` names the project: its folder, or a folder or
+file inside it (the nearest folder above with a `patina.toml` is the project). Leave it
+out and the project is the one around the current folder, so inside a project
+`patina check` and `patina run Counter.total` need no folder. For `run`, a first
+argument is the project when it is a file or folder that is there, or a path with a `/`
+or `\`; anything else is the entry. `patina check <dir>` checks it, `build` builds the
 component, and `run <dir> <entry> [--ticks N]` runs every actor's `on start`, N ticks
 (resuming paused calls as they come due), then the entry, and prints what the run
 printed, its answer and the store. A line printed by a run that faulted, and so was

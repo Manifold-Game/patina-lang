@@ -49,9 +49,9 @@ commands it lists:
 $ patina-toy
 usage: patina-toy fmt [--check] [paths]
        patina-toy --version
-       patina-toy check <dir>
-       patina-toy build <dir>
-       patina-toy run <dir> [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
+       patina-toy check [<dir>]
+       patina-toy build [<dir>]
+       patina-toy run [<dir>] [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
        patina-toy interface check <file> [--mod <id>]
        patina-toy lsp
 ```
