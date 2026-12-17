@@ -9,7 +9,7 @@
 // On the toy, "Update the toy patina" runs against a throwaway repository with a fake
 // cargo (tests/integration/run.js makes both): it pulls, builds, and starts the toy's
 // language server again; a pull that local changes block fails and forces nothing; and
-// a toy `patina` in no checkout gets a message, not a run.
+// a toy `patina-toy` in no checkout gets a message, not a run.
 
 'use strict';
 
@@ -277,7 +277,7 @@ describe(`Patina's commands and tasks on a ${HOST} project`, function () {
         const record = await run('patina.updateToy');
         assert.strictEqual(record.exitCode, 0, record.output);
         assert.ok(fs.existsSync(path.join(checkout(), 'pulled.txt')), 'pulled');
-        assert.deepStrictEqual(calls(), ['build -p patina-toy --bin patina'], 'built once, the toy alone');
+        assert.deepStrictEqual(calls(), ['build -p patina-toy --bin patina-toy'], 'built once, the toy alone');
         assert.match(record.output, /Stopped the toy's language server/);
         assert.match(record.output, /Started the toy's language server again/);
         const fresh = await waitFor('a new toy client', async () => {

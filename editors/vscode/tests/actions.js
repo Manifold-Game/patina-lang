@@ -80,25 +80,25 @@ test("the toy's checkout is the nearest folder above the binary with Cargo.toml 
     'patina-lang/Cargo.toml': '[workspace]\n',
     'patina-lang/.git/': '',
     'patina-lang/crates/patina-toy/Cargo.toml': '[package]\n',
-    'patina-lang/target/debug/patina.exe': '',
+    'patina-lang/target/debug/patina-toy.exe': '',
     // A worktree: its .git is a file.
     'worktree/Cargo.toml': '',
     'worktree/.git': 'gitdir: elsewhere\n',
-    'worktree/target/debug/patina': '',
+    'worktree/target/debug/patina-toy': '',
     // A Cargo.toml with no .git above it, and a .git with no Cargo.toml.
     'loose/Cargo.toml': '',
-    'loose/target/debug/patina': '',
+    'loose/target/debug/patina-toy': '',
     'repo-only/.git/': '',
-    'repo-only/bin/patina': '',
+    'repo-only/bin/patina-toy': '',
   });
   try {
-    assert.strictEqual(A.findCheckout(path.join(dir, 'patina-lang/target/debug/patina.exe')), path.join(dir, 'patina-lang'));
-    assert.strictEqual(A.findCheckout(path.join(dir, 'worktree/target/debug/patina')), path.join(dir, 'worktree'));
+    assert.strictEqual(A.findCheckout(path.join(dir, 'patina-lang/target/debug/patina-toy.exe')), path.join(dir, 'patina-lang'));
+    assert.strictEqual(A.findCheckout(path.join(dir, 'worktree/target/debug/patina-toy')), path.join(dir, 'worktree'));
     // The temporary folder has neither above it.
-    assert.strictEqual(A.findCheckout(path.join(dir, 'loose/target/debug/patina')), undefined);
-    assert.strictEqual(A.findCheckout(path.join(dir, 'repo-only/bin/patina')), undefined);
+    assert.strictEqual(A.findCheckout(path.join(dir, 'loose/target/debug/patina-toy')), undefined);
+    assert.strictEqual(A.findCheckout(path.join(dir, 'repo-only/bin/patina-toy')), undefined);
     // A binary that isn't there yet: walked up from as named.
-    assert.strictEqual(A.findCheckout(path.join(dir, 'patina-lang/target/release/patina')), path.join(dir, 'patina-lang'));
+    assert.strictEqual(A.findCheckout(path.join(dir, 'patina-lang/target/release/patina-toy')), path.join(dir, 'patina-lang'));
     // patina-lang has the toy's crate; another Rust repository doesn't, and isn't updated.
     assert.ok(A.isPatinaLang(path.join(dir, 'patina-lang')));
     assert.ok(!A.isPatinaLang(path.join(dir, 'worktree')));
@@ -110,7 +110,7 @@ test("the toy's checkout is the nearest folder above the binary with Cargo.toml 
 test('updating the toy pulls fast-forward only, then builds the toy patina', () => {
   assert.deepStrictEqual(A.updateToySteps(), [
     { command: 'git', args: ['pull', '--ff-only'] },
-    { command: 'cargo', args: ['build', '-p', 'patina-toy', '--bin', 'patina'] },
+    { command: 'cargo', args: ['build', '-p', 'patina-toy', '--bin', 'patina-toy'] },
   ]);
   assert.strictEqual(A.updateToySteps({ cargo: '/tmp/fake-cargo' })[1].command, '/tmp/fake-cargo');
 });

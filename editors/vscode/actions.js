@@ -1,5 +1,6 @@
 // What the extension's commands and tasks run: each action's command line, which hosts
-// have it, where a toy `patina`'s patina-lang checkout is, the installer's command line,
+// have it, which patina-lang checkout the toy's `patina-toy` was built in, the installer's
+// command line,
 // and the context keys the menus read. Plain Node, with no `vscode`, so
 // tests/actions.js runs it directly.
 
@@ -101,7 +102,7 @@ function has(dir, name) {
 }
 
 /**
- * The patina-lang checkout a toy `patina` was built in: the nearest folder above the
+ * The patina-lang checkout the toy's `patina-toy` was built in: the nearest folder above the
  * binary holding both a `Cargo.toml` and a `.git` (a folder, or a worktree's file).
  * The binary's links are followed first. Undefined when no folder above it has both.
  */
@@ -132,13 +133,13 @@ function isPatinaLang(dir) {
 
 /**
  * The steps of "Update the toy patina", each run in the checkout: a fast-forward pull,
- * never a merge or a reset, then the toy's `patina` built. `git` and `cargo` are the
+ * never a merge or a reset, then the toy's `patina-toy` built. `git` and `cargo` are the
  * commands to run (a test gives a fake cargo).
  */
 function updateToySteps({ git = 'git', cargo = 'cargo' } = {}) {
   return [
     { command: git, args: ['pull', '--ff-only'] },
-    { command: cargo, args: ['build', '-p', 'patina-toy', '--bin', 'patina'] },
+    { command: cargo, args: ['build', '-p', 'patina-toy', '--bin', 'patina-toy'] },
   ];
 }
 
