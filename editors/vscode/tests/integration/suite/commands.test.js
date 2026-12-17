@@ -6,10 +6,15 @@
 // "Run project" prints its ticks (the toy) or isn't offered (Manifold), "Build mod"
 // and "Watch mod" run (Manifold), and the status bar's menu offers them.
 //
+// Every command runs through the front-end (`patina <action> <folder>`), which picks
+// the host.
+//
 // On the toy, "Update the toy patina" runs against a throwaway repository with a fake
-// cargo (tests/integration/run.js makes both): it pulls, builds, and starts the toy's
-// language server again; a pull that local changes block fails and forces nothing; and
-// a toy `patina-toy` in no checkout gets a message, not a run.
+// cargo (tests/integration/run.js makes both, and links the toy to the checkout's
+// `patina-toy` with `patina hosts link`): it finds the toy's program from the
+// front-end, pulls, builds, and starts the toy's language server again; a pull that
+// local changes block fails and forces nothing; and a toy linked to a `patina-toy` in
+// no checkout gets a message, with "Link a build…", not a run.
 
 'use strict';
 
@@ -21,24 +26,33 @@ const vscode = require('vscode');
 const { findCheckout } = require('../../../actions');
 
 const HOST = process.env.PATINA_TEST_HOST;
-/** The `patina` serving the project: on the toy, the throwaway checkout's. */
-const BIN = process.env.PATINA_TEST_BIN;
+/** The front-end, `patina.path`. */
+const FRONT = process.env.PATINA_TEST_FRONT;
+/** The host's program serving the project: on the toy, the throwaway checkout's, linked. */
+const PROGRAM = process.env.PATINA_TEST_PROGRAM;
 const UPDATE = process.env.PATINA_TEST_UPDATE;
 const NO_CHECKOUT_BIN = process.env.PATINA_TEST_NO_CHECKOUT_BIN;
+/** A front-end with a toy beside it, in the checkout but not its build. */
+const SIDE_FRONT = process.env.PATINA_TEST_SIDE_FRONT;
 const TOY = HOST === 'toy';
 
 const shown = { error: [], warning: [], info: [] };
-vscode.window.showErrorMessage = (message) => {
+/** The buttons of each error shown, in order. */
+const errorItems = [];
+vscode.window.showErrorMessage = (message, ...items) => {
   shown.error.push(String(message));
+  errorItems.push(items);
   return Promise.resolve(undefined);
 };
 vscode.window.showWarningMessage = (message) => {
   shown.warning.push(String(message));
   return Promise.resolve(undefined);
 };
-vscode.window.showInformationMessage = (message) => {
+/** What the next information message answers. */
+let answerInfo = () => undefined;
+vscode.window.showInformationMessage = (message, ...items) => {
   shown.info.push(String(message));
-  return Promise.resolve(undefined);
+  return Promise.resolve(answerInfo(String(message), items));
 };
 /** What the next quick pick and input box answer, and the items the last quick pick offered. */
 let pick = () => undefined;
@@ -103,7 +117,7 @@ describe(`Patina's commands and tasks on a ${HOST} project`, function () {
   }
 
   before(async function () {
-    assert.ok(HOST && BIN, 'run tests/integration/run.js');
+    assert.ok(HOST && FRONT && PROGRAM, 'run tests/integration/run.js');
     root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     doc = await vscode.workspace.openTextDocument(path.join(root, 'scripts', 'hello.pta'));
     await vscode.window.showTextDocument(doc);
@@ -165,6 +179,8 @@ describe(`Patina's commands and tasks on a ${HOST} project`, function () {
     assert.ok(names.includes('update-toy') && names.includes('update-manifold'), JSON.stringify(names));
     const check = tasks.find((t) => t.name === `check ${label}`);
     assert.deepStrictEqual(check.definition, { type: 'patina', action: 'check', project: '.' });
+    // Each host's form of a diagnostic, read by its own problem matcher.
+    assert.deepStrictEqual(check.problemMatchers, [TOY ? '$patina' : '$patina-manifold']);
   });
 
   it('opens a menu of the commands from the status bar', async function () {
@@ -183,9 +199,12 @@ describe(`Patina's commands and tasks on a ${HOST} project`, function () {
     pick = () => undefined;
   });
 
-  it('checks the project: a mistake fails the task, with a Problems entry of its own', async function () {
+  it('checks the project through the front-end: a mistake fails the task, with a Problems entry of its own', async function () {
     const record = await run('patina.check');
     assert.ok(same(record.root, root), record.root);
+    assert.strictEqual(record.host, HOST);
+    const ran = /^.*> (\S+) check (.*)$/m.exec(record.output.replace(/\x1b\[[0-9;]*m/g, ''));
+    assert.ok(ran && same(ran[1].replace(/"/g, ''), FRONT), record.output);
     assert.notStrictEqual(record.exitCode, 0, record.output);
     assert.match(record.output, /P0208/);
     const problem = await waitFor("the task's Problems entry", () => taskProblems().find((d) => code(d) === 'P0208'));
@@ -260,8 +279,11 @@ describe(`Patina's commands and tasks on a ${HOST} project`, function () {
       };
 
       it('finds the throwaway checkout, never this repository', function () {
-        assert.ok(same(api.route(doc.uri).command, BIN), `the toy is served by ${api.route(doc.uri).command}`);
-        assert.ok(same(findCheckout(BIN), checkout()), findCheckout(BIN));
+        const route = api.route(doc.uri);
+        assert.ok(same(route.program, PROGRAM), `the toy is run by ${route.program}`);
+        assert.strictEqual(route.found, 'link');
+        assert.ok(same(route.command, FRONT), 'through the front-end');
+        assert.ok(same(findCheckout(PROGRAM), checkout()), findCheckout(PROGRAM));
         // The binary in no checkout has none above it: the command must not reach a real one.
         assert.strictEqual(findCheckout(NO_CHECKOUT_BIN), undefined);
       });
@@ -284,7 +306,7 @@ describe(`Patina's commands and tasks on a ${HOST} project`, function () {
           await api.settled();
           return api.client && api.client !== client && api.client.isRunning() && api.client;
         });
-        assert.ok(same(api.route(doc.uri).command, BIN));
+        assert.ok(same(api.route(doc.uri).program, PROGRAM));
         assert.ok(fresh.isRunning());
         assert.ok(shown.info.some((m) => /up to date/.test(m)), JSON.stringify(shown.info));
       });
@@ -308,24 +330,69 @@ describe(`Patina's commands and tasks on a ${HOST} project`, function () {
         git(checkout(), 'checkout', '--', 'README.md');
       });
 
-      it("says so when the toy's patina is in no checkout, with a button to the setting", async function () {
+      it("says so when the toy's program is in no checkout, with a button to link a build", async function () {
         assert.strictEqual(findCheckout(NO_CHECKOUT_BIN), undefined, 'no checkout above it');
-        const config = vscode.workspace.getConfiguration('patina');
-        const hosts = config.get('hosts');
-        await config.update('hosts', { toy: NO_CHECKOUT_BIN }, vscode.ConfigurationTarget.Workspace);
+        const link = (file) =>
+          cp.execFileSync(FRONT, ['hosts', 'link', 'toy', file], { encoding: 'utf8', stdio: 'pipe' });
+        link(NO_CHECKOUT_BIN);
         try {
-          await waitFor('the toy served from no checkout', async () => {
+          await waitFor('the toy run from no checkout', async () => {
             await api.settled();
             const route = api.route(doc.uri);
-            return route && route.command && same(route.command, NO_CHECKOUT_BIN);
+            return route && route.program && same(route.program, NO_CHECKOUT_BIN) && api.client && api.client.isRunning();
           });
           const before = api.runs.length;
           shown.error.length = 0;
+          errorItems.length = 0;
           await vscode.commands.executeCommand('patina.updateToy');
-          assert.match(shown.error[0] || '', /isn't in a patina-lang checkout/);
+          await waitFor('the message', () => shown.error[0]);
+          assert.match(shown.error[0], /isn't in a patina-lang checkout/);
+          assert.deepStrictEqual(errorItems[0], ['Link a build…', 'Open editor setup']);
           assert.strictEqual(api.runs.length, before, 'no task ran');
         } finally {
-          await config.update('hosts', hosts, vscode.ConfigurationTarget.Workspace);
+          link(PROGRAM);
+          await waitFor('the checkout build linked again', async () => {
+            await api.settled();
+            const route = api.route(doc.uri);
+            return route && route.program && same(route.program, PROGRAM) && api.client && api.client.isRunning();
+          });
+        }
+      });
+
+      it("offers to link the build when the toy it runs isn't the checkout's build, and links it", async function () {
+        const front = (...args) => cp.execFileSync(FRONT, args, { encoding: 'utf8', stdio: 'pipe' });
+        const config = vscode.workspace.getConfiguration('patina');
+        front('hosts', 'unlink', 'toy');
+        await config.update('path', SIDE_FRONT, vscode.ConfigurationTarget.Workspace);
+        const sideToy = path.join(path.dirname(SIDE_FRONT), path.basename(PROGRAM));
+        try {
+          await waitFor('the toy beside the other front-end', async () => {
+            await api.settled();
+            const route = api.route(doc.uri);
+            return route && route.program && same(route.program, sideToy) && route.found === 'sibling';
+          });
+          let offered;
+          answerInfo = (message, items) => {
+            if (/isn't the one patina runs/.test(message)) {
+              offered = { message, items };
+              return 'Link it';
+            }
+            return undefined;
+          };
+          const record = await run('patina.updateToy');
+          assert.strictEqual(record.exitCode, 0, record.output);
+          assert.match(record.output, /not this build/);
+          await waitFor('the offer', () => offered);
+          assert.deepStrictEqual(offered.items, ['Link it']);
+          await waitFor('the build linked and serving the toy', async () => {
+            await api.settled();
+            const route = api.route(doc.uri);
+            return route && same(route.program, PROGRAM) && route.found === 'link' && api.client && api.client.isRunning();
+          });
+          assert.match(front('hosts'), /toy\s+link\s/);
+        } finally {
+          answerInfo = () => undefined;
+          await config.update('path', FRONT, vscode.ConfigurationTarget.Workspace);
         }
       });
     });

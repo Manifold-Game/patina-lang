@@ -3,9 +3,11 @@
 //
 // Each command runs a task of type `patina` (`action`, `project`, `ticks` in its
 // definition), which the task provider also lists under Terminal → Run Task and a
-// user's `tasks.json` can name. A task runs in a pseudoterminal this extension drives
-// (a `CustomExecution`): it starts `patina` itself, with the project's folder as the
-// working folder, and writes its output to the terminal. That lets it:
+// user's `tasks.json` can name. A project's task runs `patina <action> <folder>`
+// through the front-end, which picks the project's host, as a terminal would. A task
+// runs in a pseudoterminal this extension drives (a `CustomExecution`): it starts the
+// command itself, with the project's folder as the working folder, and writes its
+// output to the terminal. That lets it:
 //
 // - complete the project-relative path of each diagnostic (`scripts/a.pta:3:9`) to an
 //   absolute one, so the problem matchers find the file whichever project ran;
@@ -17,12 +19,13 @@
 'use strict';
 
 const cp = require('child_process');
-const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
 const A = require('./actions');
-const { MANIFOLD, TOY, projectAt, projectOf, isManifoldVersion } = require('./projects');
+const F = require('./front');
+
+const { MANIFOLD, TOY } = A;
 
 /** Each run of a Patina task this session, oldest first, for the integration tests. */
 const runs = [];
@@ -214,22 +217,29 @@ function newRecord(definition, root) {
   return record;
 }
 
+/** A button that links a host's program, and one that opens the editor setup page. */
+const LINK_BUILD = 'Link a build…';
+const OPEN_SETUP = 'Open editor setup';
+
 /**
  * Register the commands, the task provider and the status bar's quick pick. `host`
  * is what the extension shares with them:
  *
  * - `output`: the Patina log channel;
  * - `settled()`: resolves once the project scan and restarts asked for so far are done;
- * - `projects()`: the known projects (`{ root, host }`);
- * - `binary(host)`: the `patina` for `host`'s projects as the settings name it:
- *   `{ configured, setting, own, command }`, `command` its absolute path or undefined;
- * - `versionOf(command)`: what `command --version` prints;
- * - `pause(command)`: stop the servers running `command`, and start none until
- *   `resume(command)`; resolves to how many it stopped;
- * - `resume(command)`: start what the open files need again, `command` read afresh;
- * - `explain(message, setting)`: an error with buttons to the setup page and the setting;
+ * - `projects()`: the known projects (`{ root, host, ok, program, found, answer }`);
+ * - `resolve(path)`: what `patina which` answers for a folder, or a file's folder;
+ * - `whichHost(id)`: what `patina --host <id> which` answers: where host `id`'s program is;
+ * - `front()`: the front-end, `{ configured, command }`, `command` its absolute path or undefined;
+ * - `pause(id)`: stop host `id`'s server, and start none for it until `resume(id)`;
+ *   resolves to how many it stopped;
+ * - `resume(id)`: start what the open files need of it again, asking the front-end afresh;
+ * - `tell(answer)`: show a failed `which` answer with the buttons that fix it;
+ * - `linkBuild(id, file)`: `patina hosts link <id> <file>` (`file` picked when not given),
+ *   then the answers asked again; resolves to whether it linked;
+ * - `explain(message, setting)`: an error with buttons to the setup page and a setting;
  * - `executable(command, args)`: how to spawn `command`;
- * - `routeOf(uri)`: where a file went (`{ host, root, refused, loose }`), if anywhere.
+ * - `routeOf(uri)`: where a file went (`{ host, root, program, found, failure, loose }`), if anywhere.
  */
 function register(context, host) {
   /** The workspace folder holding `root`, if any. */
@@ -251,58 +261,62 @@ function register(context, host) {
     return root;
   }
 
+  /** The known project whose folder is `root`, if any. */
+  function knownAt(root) {
+    return host.projects().find((p) => F.samePath(p.root, root));
+  }
+
   /**
-   * Whether `project`'s host can be served: the `patina` the settings name for it,
-   * found, and not Manifold's for another host's project. Undefined when it can, else
-   * the message saying why not, and the setting to change.
+   * The project `answer` names, for `action`: `{ root, host, ok, answer }`. `ok` says
+   * the front-end can run its host; `fmt` needs none, so a project whose host it can't
+   * run is still formatted. Undefined when it names no project.
    */
-  async function unusable(project) {
-    const binary = host.binary(project.host);
-    if (!binary.command) {
-      const where = binary.configured.includes('/') || binary.configured.includes('\\') ? '' : ' on the PATH';
-      return {
-        message: `Patina: no \`${binary.configured}\` command was found${where}, so the ${project.host} project in ${project.root} can't be checked or run. Set "${binary.setting}" to the binary.`,
-        setting: binary.setting,
-      };
+  function projectOf(answer, action) {
+    if (answer.ok && answer.project) {
+      return { root: answer.project, host: answer.host, ok: true, answer };
     }
-    if (project.host !== MANIFOLD && !binary.own && isManifoldVersion(await host.versionOf(binary.command))) {
-      return {
-        message: `Patina: ${project.host} projects need the ${project.host}'s \`patina\`, and "patina.path" is Manifold's (\`${binary.command}\`). Set "patina.hosts.${project.host}" to the ${project.host}'s \`patina\`.`,
-        setting: `patina.hosts.${project.host}`,
-      };
+    if (!answer.project) {
+      return undefined;
     }
-    return undefined;
+    const formats = action === 'fmt' && !F.isFrontEndFailure(answer);
+    return { root: answer.project, host: answer.host, ok: formats, answer };
+  }
+
+  /** The active editor's saved Patina file, if any. */
+  function activeFile() {
+    const doc = vscode.window.activeTextEditor?.document;
+    return doc && doc.uri.scheme === 'file' && doc.languageId === 'patina' ? doc.uri : undefined;
   }
 
   /** The pseudoterminal of a project action, as the task's resolved definition asks. */
-  async function projectTerminal(definition, folder) {
-    const root =
-      A.projectFolder(definition.project, folder?.uri.fsPath) ||
-      (await activeProject())?.root ||
-      undefined;
-    const record = newRecord(definition, root);
-    const project = root ? projectAt(root) : undefined;
-    if (!project) {
-      return failedTerminal(
-        root
-          ? `patina: ${root} is not a Patina project: it has no patina.toml or mod.toml.`
-          : 'patina: name the project: no `project` in the task, and the active file is in no project.',
-        2,
-        record
-      );
+  async function projectTerminal(definition) {
+    const given = A.projectFolder(definition.project, definition.base);
+    const active = activeFile();
+    const record = newRecord(definition, given);
+    const asked = given || (active && active.fsPath);
+    if (!asked) {
+      return failedTerminal('patina: name the project: the task has no `project`, and no Patina file is open.', 2, record);
     }
+    const answer = await host.resolve(asked);
+    const project = projectOf(answer, definition.action);
+    if (!project) {
+      if (F.isFrontEndFailure(answer)) {
+        host.tell(answer);
+        return failedTerminal(`patina: ${answer.error}\n  ${answer.hint}`, 127, record);
+      }
+      return failedTerminal(`patina: ${asked} is in no Patina project: ${answer.error}`, 2, record);
+    }
+    record.root = project.root;
     record.host = project.host;
-    if (!A.hostHas(project.host, definition.action)) {
+    if (project.host && !A.hostHas(project.host, definition.action)) {
       return failedTerminal(`patina: ${A.whyNot(project.host, definition.action)}`, 2, record);
     }
-    const bad = await unusable(project);
-    if (bad) {
-      host.explain(bad.message, bad.setting);
-      return failedTerminal(bad.message, 127, record);
+    if (!project.ok) {
+      host.tell(answer);
+      return failedTerminal(`patina: ${answer.error}${answer.hint ? `\n  ${answer.hint}` : ''}`, 2, record);
     }
-    const binary = host.binary(project.host);
     return stepsTerminal({
-      steps: [{ command: binary.command, args: A.argsFor(definition.action, project.root, definition.ticks) }],
+      steps: [{ command: host.front().command, args: A.argsFor(definition.action, project.root, definition.ticks) }],
       cwd: project.root,
       root: project.root,
       record,
@@ -310,54 +324,75 @@ function register(context, host) {
     });
   }
 
-  /** The toy's `patina-toy` and its checkout, or the message saying which isn't there. */
-  function toyCheckout() {
-    const binary = host.binary(TOY);
-    if (!binary.command) {
-      return {
-        message: `Patina: no toy \`patina\` was found (\`${binary.configured}\`), so there is no checkout to update. Set "${binary.setting}" to the \`patina-toy\` in your patina-lang checkout's target/debug.`,
-        setting: binary.setting,
-      };
+  /**
+   * The toy's program, from `patina --host toy which`, and the patina-lang checkout it
+   * was built in: `{ toy, checkout }`; or why there is none to update: the front-end's
+   * answer (`answer`), or a `message`.
+   */
+  async function toyCheckout() {
+    const toy = await host.whichHost(TOY);
+    if (!toy.ok) {
+      return { answer: toy };
     }
-    const checkout = A.findCheckout(binary.command);
+    const checkout = A.findCheckout(toy.program);
+    const runs = `The toy's patina runs ${toy.program} (${F.foundText(toy.found)})`;
     if (!checkout) {
       return {
-        message: `Patina: the toy \`patina\` (${binary.command}) isn't in a patina-lang checkout: no folder above it has a Cargo.toml and a .git. Set "patina.hosts.toy" to the \`patina-toy\` you built, in your checkout's target/debug.`,
-        setting: 'patina.hosts.toy',
+        toy,
+        message: `Patina: ${runs}, which isn't in a patina-lang checkout: no folder above it has a Cargo.toml and a .git, so there is nothing to pull and build. Build patina-toy in your checkout and link it (its target/debug).`,
       };
     }
     if (!A.isPatinaLang(checkout)) {
       return {
-        message: `Patina: the toy \`patina\` (${binary.command}) is in ${checkout}, which isn't a patina-lang checkout (it has no crates/patina-toy), so it isn't pulled or built. Set "patina.hosts.toy" to the \`patina-toy\` you built, in your patina-lang checkout's target/debug.`,
-        setting: 'patina.hosts.toy',
+        toy,
+        message: `Patina: ${runs}, in ${checkout}, which isn't a patina-lang checkout (it has no crates/patina-toy), so it isn't pulled or built. Build patina-toy in your patina-lang checkout and link it (its target/debug).`,
       };
     }
-    return { binary: binary.command, checkout };
+    return { toy, checkout };
   }
 
-  /** Say `message` with a button to `setting`. */
-  function withSetting(message, setting) {
-    vscode.window.showErrorMessage(message, 'Open setting').then(
-      async (choice) => {
-        if (choice === 'Open setting') {
-          await vscode.commands.executeCommand(
-            'workbench.action.openSettings',
-            setting.startsWith('patina.hosts') ? 'patina.hosts' : setting
-          );
+  /** Say why there is no toy checkout to update, with buttons to link a build and to the setup page. */
+  function cannotUpdate(found) {
+    if (found.answer) {
+      return host.tell(found.answer);
+    }
+    return Promise.resolve(vscode.window.showErrorMessage(found.message, LINK_BUILD, OPEN_SETUP)).then(
+      (choice) => {
+        if (choice === LINK_BUILD) {
+          return host.linkBuild(TOY);
         }
+        if (choice === OPEN_SETUP) {
+          return vscode.env.openExternal(vscode.Uri.parse(F.HOSTS_URL));
+        }
+        return undefined;
       },
-      () => {}
+      () => undefined
+    );
+  }
+
+  /** Offer to link the toy built in `checkout`, `built`, so that patina and the editor run it. */
+  function offerLink(built, checkout) {
+    const LINK = 'Link it';
+    return Promise.resolve(
+      vscode.window.showInformationMessage(
+        `Patina: the toy's patina is built in ${checkout}, and isn't the one patina runs. Link it (\`patina hosts link toy ${built}\`), so that patina and the editor run this build?`,
+        LINK
+      )
+    ).then(
+      (choice) => (choice === LINK ? host.linkBuild(TOY, built) : undefined),
+      () => undefined
     );
   }
 
   /** The pseudoterminal of "Update the toy patina". */
-  function updateToyTerminal(definition) {
-    const found = toyCheckout();
+  async function updateToyTerminal(definition) {
+    const found = await toyCheckout();
     const record = newRecord(definition, found.checkout);
     if (!found.checkout) {
-      withSetting(found.message, found.setting);
-      return failedTerminal(found.message, 1, record);
+      cannotUpdate(found);
+      return failedTerminal(found.answer ? F.message(found.answer) : found.message, 1, record);
     }
+    const program = found.toy.program;
     const steps = A.updateToySteps({
       git: process.env.PATINA_VSCODE_GIT || 'git',
       cargo: process.env.PATINA_VSCODE_CARGO || 'cargo',
@@ -371,27 +406,33 @@ function register(context, host) {
       executable: host.executable,
       async beforeStep(i, say) {
         if (i === 1) {
-          // Windows can't replace a running program: the toy's servers stop while it builds.
+          // Windows can't replace a running program: the toy's server stops while it builds.
           paused = true;
-          stopped = await host.pause(found.binary);
+          stopped = await host.pause(TOY);
           if (stopped) {
-            say(`Stopped the toy's language server while ${path.basename(found.binary)} builds.\n`);
+            say(`Stopped the toy's language server while ${path.basename(program)} builds.\n`);
           }
         }
       },
       async finished(code, say) {
         if (paused) {
-          await host.resume(found.binary);
+          await host.resume(TOY);
           if (stopped) {
             say(
               code === 0
-                ? `Started the toy's language server again, with the new ${found.binary}.\n`
-                : `Started the toy's language server again, with the ${path.basename(found.binary)} it had.\n`
+                ? `Started the toy's language server again, with the new ${program}.\n`
+                : `Started the toy's language server again, with the ${path.basename(program)} it had.\n`
             );
           }
         }
         if (code === 0) {
-          vscode.window.showInformationMessage(`Patina: the toy's patina is up to date (${found.checkout}).`);
+          const built = A.builtToy(found.checkout);
+          if (A.offersLink(found.toy, built)) {
+            say(`patina runs ${program} (${F.foundText(found.toy.found)}) for the toy, not this build, ${built}.\n`);
+            offerLink(built, found.checkout);
+          } else {
+            vscode.window.showInformationMessage(`Patina: the toy's patina is up to date (${found.checkout}).`);
+          }
         } else if (!paused) {
           vscode.window.showErrorMessage(
             `Patina: \`git pull --ff-only\` failed in ${found.checkout}, so nothing was built: the terminal says why. If you have local changes, commit or stash them and try again; nothing was forced.`
@@ -408,22 +449,22 @@ function register(context, host) {
   /** The pseudoterminal of "Update Manifold's patina": the installer, then Manifold's server again. */
   function updateManifoldTerminal(definition) {
     const record = newRecord(definition, undefined);
-    const before = host.binary(MANIFOLD).command;
+    const before = host.front().command;
     const installer = A.installerCommand(process.platform);
+    let stopped = 0;
     return stepsTerminal({
       steps: [installer],
       cwd: os.homedir(),
       record,
       executable: host.executable,
       async beforeStep(_, say) {
-        if (before && (await host.pause(before))) {
+        stopped = await host.pause(MANIFOLD);
+        if (stopped) {
           say("Stopped Manifold's language server while the installer runs.\n");
         }
       },
       async finished(code, say) {
-        if (before) {
-          await host.resume(before);
-        }
+        await host.resume(MANIFOLD);
         if (code !== 0) {
           vscode.window.showErrorMessage("Patina: Manifold's installer failed: the terminal says why.");
         } else if (!before) {
@@ -432,25 +473,27 @@ function register(context, host) {
             "Patina: Manifold's patina is installed, and its folder is on your PATH. Restart VS Code (close every window) so it finds it."
           );
         } else {
-          say("Started Manifold's language server again.\n");
+          if (stopped) {
+            say("Started Manifold's language server again.\n");
+          }
           vscode.window.showInformationMessage("Patina: Manifold's patina is up to date.");
         }
       },
     });
   }
 
-  /** A task for `definition` in `scope`, named `name`. */
-  function makeTask(definition, scope, name) {
+  /** A task for `definition` in `scope`, named `name`, on a project of `projectHost` (if known). */
+  function makeTask(definition, scope, name, projectHost) {
     const folder = scope && typeof scope === 'object' ? scope : undefined;
     const execution = new vscode.CustomExecution(async (resolved) => {
-      const d = { ...definition, ...resolved };
+      const d = { ...definition, ...resolved, base: folder?.uri.fsPath };
       if (d.action === 'update-toy') {
         return updateToyTerminal(d);
       }
       if (d.action === 'update-manifold') {
         return updateManifoldTerminal(d);
       }
-      return projectTerminal(d, folder);
+      return projectTerminal(d);
     });
     const task = new vscode.Task(
       definition,
@@ -458,7 +501,7 @@ function register(context, host) {
       name,
       A.TASK_TYPE,
       execution,
-      A.problemMatchersFor(definition.action)
+      A.problemMatchersFor(definition.action, projectHost)
     );
     const action = A.PROJECT_ACTIONS[definition.action];
     task.isBackground = !!(action && action.background);
@@ -481,7 +524,12 @@ function register(context, host) {
     if (ticks) {
       definition.ticks = ticks;
     }
-    return makeTask(definition, folder, A.taskName(action, A.projectLabel(project.root, folder?.uri.fsPath), ticks));
+    return makeTask(
+      definition,
+      folder,
+      A.taskName(action, A.projectLabel(project.root, folder?.uri.fsPath), ticks),
+      project.host
+    );
   }
 
   /** The task of an update action. */
@@ -489,36 +537,36 @@ function register(context, host) {
     return makeTask({ type: A.TASK_TYPE, action }, vscode.TaskScope.Workspace, action);
   }
 
-  /** The project of the active editor's file, if it is in one. */
-  async function activeProject() {
-    const doc = vscode.window.activeTextEditor?.document;
-    if (doc && doc.uri.scheme === 'file') {
-      return projectOf(doc.uri.fsPath);
-    }
-    return undefined;
-  }
-
-  /** A command's project: the folder or file it was given, the active file's, or one picked. */
+  /**
+   * A command's project: the folder or file it was given, the active file's, or one
+   * picked. Undefined, having said why, when there is none.
+   */
   async function targetProject(arg, action) {
     await host.settled();
     const uri = arg instanceof vscode.Uri ? arg : undefined;
     if (uri && uri.scheme === 'file') {
-      let project;
-      try {
-        project = fs.statSync(uri.fsPath).isDirectory()
-          ? projectAt(uri.fsPath) || projectOf(path.join(uri.fsPath, 'file'))
-          : projectOf(uri.fsPath);
-      } catch {
-        project = projectOf(uri.fsPath);
-      }
+      const answer = await host.resolve(uri.fsPath);
+      const project = projectOf(answer, action);
       if (!project) {
-        vscode.window.showWarningMessage(`Patina: ${uri.fsPath} is in no Patina project (no patina.toml or mod.toml above it).`);
+        if (F.isFrontEndFailure(answer)) {
+          host.tell(answer);
+        } else {
+          vscode.window.showWarningMessage(`Patina: ${uri.fsPath} is in no Patina project: ${answer.error}.`);
+        }
       }
       return project;
     }
-    const active = await activeProject();
+    const active = activeFile();
     if (active) {
-      return active;
+      const answer = await host.resolve(active.fsPath);
+      const project = projectOf(answer, action);
+      if (project) {
+        return project;
+      }
+      if (F.isFrontEndFailure(answer)) {
+        host.tell(answer);
+        return undefined;
+      }
     }
     const candidates = host
       .projects()
@@ -533,8 +581,9 @@ function register(context, host) {
       );
       return undefined;
     }
+    const chosen = (p) => projectOf(p.answer, action) || p;
     if (candidates.length === 1) {
-      return candidates[0];
+      return chosen(candidates[0]);
     }
     const picked = await vscode.window.showQuickPick(
       candidates.map((p) => ({
@@ -545,7 +594,7 @@ function register(context, host) {
       })),
       { placeHolder: `${A.PROJECT_ACTIONS[action].title}: which project?` }
     );
-    return picked?.project;
+    return picked ? chosen(picked.project) : undefined;
   }
 
   /** Run `action` on the project `arg` names (or the active or picked one). The run's record, once it starts. */
@@ -554,13 +603,12 @@ function register(context, host) {
     if (!project) {
       return undefined;
     }
-    if (!A.hostHas(project.host, action)) {
+    if (project.host && !A.hostHas(project.host, action)) {
       vscode.window.showWarningMessage(`Patina: ${A.whyNot(project.host, action)}`);
       return undefined;
     }
-    const bad = await unusable(project);
-    if (bad) {
-      host.explain(bad.message, bad.setting);
+    if (!project.ok) {
+      host.tell(project.answer);
       return undefined;
     }
     return vscode.tasks.executeTask(projectTask(action, project, ticks));
@@ -581,10 +629,10 @@ function register(context, host) {
     return runAction('run', arg, ticks);
   }
 
-  function updateToy() {
-    const found = toyCheckout();
+  async function updateToy() {
+    const found = await toyCheckout();
     if (!found.checkout) {
-      withSetting(found.message, found.setting);
+      cannotUpdate(found);
       return undefined;
     }
     return vscode.tasks.executeTask(updateTask('update-toy'));
@@ -596,20 +644,24 @@ function register(context, host) {
 
   /** The status bar's menu: the actions on the active file's project, and the rest. */
   async function showActions() {
-    const doc = vscode.window.activeTextEditor?.document;
-    const uri = doc && doc.uri.scheme === 'file' ? doc.uri : undefined;
-    const project = uri ? projectOf(uri.fsPath) : undefined;
+    const uri = activeFile();
     const route = uri ? host.routeOf(uri) : undefined;
     const items = [];
-    if (route && route.refused) {
-      items.push({
-        label: `$(gear) Set patina.hosts.${route.host}…`,
-        detail: `No server checks this ${route.host} project: "patina.path" is Manifold's.`,
-        run: () => vscode.commands.executeCommand('workbench.action.openSettings', 'patina.hosts'),
-      });
+    if (route && route.failure) {
+      const answer = route.failure;
+      if (answer.host && F.remedies(answer).includes('link')) {
+        items.push({
+          label: `$(link) Link a build of patina-${answer.host}…`,
+          detail: F.message(answer),
+          run: () => host.linkBuild(answer.host),
+        });
+      } else {
+        items.push({ label: '$(warning) Why this file has no server', detail: F.message(answer), run: () => host.tell(answer) });
+      }
     }
     const icons = { check: 'check', run: 'play', build: 'package', watch: 'eye', fmt: 'list-flat' };
-    const hosts = project ? [project.host] : [...new Set(host.projects().map((p) => p.host))];
+    const active = route && route.host;
+    const hosts = active ? [active] : [...new Set(host.projects().map((p) => p.host))];
     for (const action of Object.keys(A.PROJECT_ACTIONS)) {
       if (!hosts.some((h) => A.hostHas(h, action))) {
         continue;
@@ -617,7 +669,7 @@ function register(context, host) {
       const a = A.PROJECT_ACTIONS[action];
       items.push({
         label: `$(${icons[action]}) ${a.title}`,
-        description: project ? A.projectLabel(project.root, folderOf(project.root)?.uri.fsPath) : undefined,
+        description: route && route.root ? A.projectLabel(route.root, folderOf(route.root)?.uri.fsPath) : undefined,
         command: a.command,
       });
       if (action === 'run') {
@@ -625,7 +677,7 @@ function register(context, host) {
       }
     }
     for (const [, u] of Object.entries(A.UPDATE_ACTIONS)) {
-      if (!project || project.host === u.host) {
+      if (!active || active === u.host) {
         items.push({ label: `$(cloud-download) ${u.title}`, command: u.command });
       }
     }
@@ -638,14 +690,18 @@ function register(context, host) {
     if (picked.run) {
       return picked.run();
     }
-    const takesFile = Object.values(A.PROJECT_ACTIONS).some((a) => a.command === picked.command) || picked.command === 'patina.runTicks';
+    const takesFile =
+      Object.values(A.PROJECT_ACTIONS).some((a) => a.command === picked.command) || picked.command === 'patina.runTicks';
     return vscode.commands.executeCommand(picked.command, ...(takesFile && uri ? [uri] : []));
   }
 
   const provider = {
     provideTasks() {
       const tasks = [];
-      const projects = host.projects().sort((a, b) => a.root.localeCompare(b.root));
+      const projects = host
+        .projects()
+        .filter((p) => p.host)
+        .sort((a, b) => a.root.localeCompare(b.root));
       for (const project of projects) {
         for (const action of A.actionsFor(project.host)) {
           tasks.push(projectTask(action, project));
@@ -661,8 +717,9 @@ function register(context, host) {
       if (!d || d.type !== A.TASK_TYPE || (!A.PROJECT_ACTIONS[d.action] && !A.UPDATE_ACTIONS[d.action])) {
         return undefined;
       }
-      const resolved = makeTask(d, task.scope, task.name);
-      return resolved;
+      const folder = task.scope && typeof task.scope === 'object' ? task.scope.uri.fsPath : undefined;
+      const root = A.projectFolder(d.project, folder);
+      return makeTask(d, task.scope, task.name, root ? knownAt(root)?.host : undefined);
     },
   };
 

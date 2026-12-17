@@ -1,14 +1,19 @@
-// What the extension's commands and tasks run: each action's command line, which hosts
-// have it, which patina-lang checkout the toy's `patina-toy` was built in, the installer's
-// command line,
-// and the context keys the menus read. Plain Node, with no `vscode`, so
+// What the extension's commands and tasks run: each action's command line (always
+// through the `patina` front-end, which picks the host), which hosts have it, which
+// patina-lang checkout the toy's `patina-toy` was built in, the installer's command
+// line, and the context keys the menus read. Plain Node, with no `vscode`, so
 // tests/actions.js runs it directly.
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
-const { MANIFOLD, TOY } = require('./projects');
+const { samePath } = require('./front');
+
+/** Manifold's host id: its projects are mods, with a `mod.toml`. */
+const MANIFOLD = 'manifold';
+/** The toy host's id. */
+const TOY = 'toy';
 
 /** The task type the extension provides, as `tasks.json` names it. */
 const TASK_TYPE = 'patina';
@@ -35,9 +40,18 @@ const UPDATE_ACTIONS = {
 /** The actions whose output the problem matchers read. */
 const MATCHED = new Set(['check', 'build', 'run']);
 
-/** The problem matchers a task of `action` gets: the toy's one-line form and Manifold's two-line one. */
-function problemMatchersFor(action) {
-  return MATCHED.has(action) ? ['$patina', '$patina-manifold'] : [];
+/** Each host's form of a diagnostic, as a problem matcher reads it. */
+const MATCHERS = { [TOY]: ['$patina'], [MANIFOLD]: ['$patina-manifold'] };
+
+/**
+ * The problem matchers a task of `action` on a `host` project gets: the toy's one-line
+ * form, Manifold's two-line one, or both for another host (or one not known yet).
+ */
+function problemMatchersFor(action, host) {
+  if (!MATCHED.has(action)) {
+    return [];
+  }
+  return MATCHERS[host] || ['$patina', '$patina-manifold'];
 }
 
 /** Whether `host`'s `patina` has `action`. */
@@ -129,6 +143,20 @@ function findCheckout(binary) {
 /** Whether the checkout `dir` is patina-lang's: it has the toy's crate, which the update builds. */
 function isPatinaLang(dir) {
   return has(dir, path.join('crates', 'patina-toy', 'Cargo.toml'));
+}
+
+/** The `patina-toy` a `cargo build -p patina-toy` writes in the checkout `dir`, on `platform`. */
+function builtToy(dir, platform = process.platform) {
+  return path.join(dir, 'target', 'debug', platform === 'win32' ? 'patina-toy.exe' : 'patina-toy');
+}
+
+/**
+ * Whether "Update the toy patina" offers to link the build it made: the toy's program
+ * wasn't found through a link, the build is there, and it isn't the program already
+ * run. `toy` is `patina --host toy which`'s answer.
+ */
+function offersLink(toy, built, exists = fs.existsSync, same = samePath) {
+  return !!toy && toy.found !== 'link' && exists(built) && !same(toy.program, built);
 }
 
 /**
@@ -267,6 +295,8 @@ function projectFolder(project, base) {
 }
 
 module.exports = {
+  MANIFOLD,
+  TOY,
   TASK_TYPE,
   PROJECT_ACTIONS,
   UPDATE_ACTIONS,
@@ -281,6 +311,8 @@ module.exports = {
   findCheckout,
   isPatinaLang,
   updateToySteps,
+  builtToy,
+  offersLink,
   installerCommand,
   absolutize,
   spellings,
