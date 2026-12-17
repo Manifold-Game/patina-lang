@@ -5,10 +5,10 @@ edition.workspace = true
 version.workspace = true
 publish.workspace = true
 
-# The core's command: `main_with` over the toy host. Named apart from Manifold's
-# `patina`, which this workspace builds too.
+# The toy host's program: `main_with` over the toy host. The front-end, `patina`
+# (crate patina-cli), runs it for a project whose `patina.toml` says `host = "toy"`.
 [[bin]]
-name = "patina"
+name = "patina-toy"
 path = "src/main.rs"
 
 [dependencies]

@@ -1,4 +1,4 @@
-//! The core's `patina` on the example project: a counter whose `saved` count carries on
+//! The toy's program, `patina-toy`, on the example project: a counter whose `saved` count carries on
 //! from one run to the next, and the host that claims it by its `patina.toml`.
 
 use std::path::{Path, PathBuf};
@@ -19,10 +19,12 @@ fn counter(name: &str) -> PathBuf {
     dir
 }
 
-/// The core's `patina` with `args`: its exit code and what it printed.
+/// The toy's program with `args`, as the front-end `patina` runs it (so its messages
+/// name `patina`): its exit code and what it printed.
 fn toy(args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_patina"))
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
         .args(args)
+        .env("PATINA_PROGRAM", "patina")
         .output()
         .unwrap();
     (
@@ -269,5 +271,48 @@ fn a_missing_folder_is_said_plainly_with_one_kind_of_slash() {
     assert_eq!(
         err.trim_end(),
         "patina: no/such/folder/patina.toml: no such folder or file"
+    );
+}
+
+#[test]
+fn run_on_its_own_it_is_named_patina_toy() {
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
+        .args(["check", "no/such/folder"])
+        .env_remove("PATINA_PROGRAM")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.starts_with("patina-toy: no/such/folder/patina.toml"),
+        "{err}"
+    );
+}
+
+#[test]
+fn it_describes_itself_to_the_front_end() {
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
+        .arg("--describe")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let d: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(d["patina-host"], patina_cli::HOST_PROTOCOL);
+    assert_eq!(d["id"], "toy");
+    assert!(
+        d["version"]
+            .as_str()
+            .unwrap()
+            .starts_with("host toy (contract "),
+        "{d}"
+    );
+    assert_eq!(d["manifests"], serde_json::json!([]));
+    assert!(
+        d["usage"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("check <dir>")),
+        "{d}"
     );
 }

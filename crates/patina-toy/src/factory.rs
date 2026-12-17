@@ -1,4 +1,6 @@
-//! The toy host on the command line: [`patina_cli::HostFactory`] for the core's `patina`.
+//! The toy host on the command line: [`patina_cli::HostFactory`] for its program,
+//! `patina-toy`, which the front-end `patina` runs for a toy project (so the commands
+//! below are typed as `patina …`; `patina-toy …` runs them directly).
 //!
 //! ```text
 //! patina check <dir>

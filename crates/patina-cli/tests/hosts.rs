@@ -61,3 +61,46 @@ fn host_names_one_and_the_only_one_needs_no_naming() {
     assert_eq!(choose(&[&B], None, &args(&["x"])).unwrap().id(), "b");
     assert!(take_host(&mut args(&["--host"])).is_err());
 }
+
+/// A host that owns a manifest, as Manifold owns `mod.toml`.
+struct Owning;
+
+impl HostFactory for Owning {
+    fn id(&self) -> &str {
+        "owning"
+    }
+    fn claims(&self, dir: &Path) -> bool {
+        dir.join("owned.toml").is_file()
+    }
+    fn usage(&self) -> String {
+        "build <dir>\n\nlsp\n".into()
+    }
+    fn version(&self) -> String {
+        "owning 1.2\nSDK 3\n".into()
+    }
+    fn manifests(&self) -> &[&str] {
+        &["owned.toml"]
+    }
+    fn run(&self, _: &str, _: &[String]) -> Result<i32, String> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn a_host_describes_itself_for_the_front_end() {
+    let d: serde_json::Value = serde_json::from_str(&patina_cli::describe(&Owning)).unwrap();
+    assert_eq!(
+        d,
+        serde_json::json!({
+            "patina-host": patina_cli::HOST_PROTOCOL,
+            "id": "owning",
+            "version": "owning 1.2\nSDK 3",
+            "manifests": ["owned.toml"],
+            "usage": ["build <dir>", "lsp"],
+        })
+    );
+    // A host that owns nothing says so.
+    let d: serde_json::Value = serde_json::from_str(&patina_cli::describe(&A)).unwrap();
+    assert_eq!(d["manifests"], serde_json::json!([]));
+    assert_eq!(d["version"], "host a");
+}

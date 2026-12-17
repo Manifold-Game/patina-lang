@@ -1,21 +1,26 @@
-//! The `patina` command for any host. The core knows no host, so a binary names the
-//! hosts it carries and calls [`main_with`]:
+//! The `patina` command for any host, in two parts.
 //!
-//! - the core's command, `patina` (a binary of `patina-toy`), is
-//!   `main_with(&[&ToyHost])`;
-//! - Manifold's, also released as `patina`, is `main_with(&[&ManifoldHost])` in its
-//!   own repository.
-//!
-//! [`main_with`] runs what needs no host itself (`fmt`, `--version`'s first line),
-//! picks the host that claims the project ([`choose`]), and hands it the command
-//! line. A host claims a project by its manifest: Manifold a folder with `mod.toml`,
-//! the toy one whose `patina.toml` says `host = "toy"`. `--host <id>` overrides the
-//! choice.
+//! - [`front`] is the `patina` a person types: the front-end, a binary of this crate.
+//!   It finds the host a project names and runs that host's own program,
+//!   `patina-<id>`, with the command line unchanged. It carries no host.
+//! - [`main_with`] is a host's program: the toy's `patina-toy` is
+//!   `main_with(&[&ToyHost])`, Manifold's `patina-manifold` is
+//!   `main_with(&[&ManifoldHost])` in its own repository. It runs what needs no host
+//!   itself (`fmt`, `--version`'s first line), answers the front-end's `--describe`,
+//!   picks the host that claims the project ([`choose`]), and hands it the command
+//!   line. A host claims a project by its manifest: Manifold a folder with `mod.toml`,
+//!   the toy one whose `patina.toml` says `host = "toy"`. `--host <id>` overrides the
+//!   choice.
 //!
 //! Everything runs on a thread whose stack is the compiler's
 //! ([`patina_syntax::COMPILER_STACK`]), so what fits is the same on every platform.
 
 pub mod fmt;
+pub mod front;
+
+/// The version of the protocol between the front-end and a host's program
+/// (`patina-<id> --describe`'s `patina-host`): see `docs/hosts.md`, section 6.
+pub const HOST_PROTOCOL: u64 = 1;
 
 use std::path::Path;
 
@@ -34,6 +39,13 @@ pub trait HostFactory: Sync {
     /// What `--version` says of it: its bundle, its SDKs.
     fn version(&self) -> String {
         format!("host {}\n", self.id())
+    }
+
+    /// The manifest files it owns (`mod.toml`): a folder holding one is its project,
+    /// whatever else is there. None for a host found through `patina.toml`'s
+    /// `[package] host`, which is every host that keeps the core's convention.
+    fn manifests(&self) -> &[&str] {
+        &[]
     }
 
     /// Run command `cmd` with the arguments after it (`--host` taken out): the exit
@@ -92,8 +104,18 @@ fn ids(hosts: &[&dyn HostFactory]) -> String {
     hosts.iter().map(|h| h.id()).collect::<Vec<_>>().join(", ")
 }
 
-/// The command's name, as its binary is called (`patina`), for its messages.
+/// The command's name, for its messages: the one the person typed. The front-end
+/// says it in `PATINA_PROGRAM` (`patina`); a program run on its own is called as its
+/// binary is (`patina-toy`).
 fn program() -> String {
+    std::env::var("PATINA_PROGRAM")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(binary_name)
+}
+
+/// The running binary's name, without its extension (`patina-toy`).
+fn binary_name() -> String {
     std::env::args()
         .next()
         .as_deref()
@@ -101,6 +123,48 @@ fn program() -> String {
         .and_then(Path::file_stem)
         .and_then(|s| s.to_str())
         .map_or_else(|| "patina".into(), str::to_string)
+}
+
+/// What `--describe` prints for `host`: one line of JSON, the front-end's protocol
+/// (`docs/hosts.md`, section 6). `version` is the host's `--version` text, which may
+/// hold several lines; `usage` its commands, one an item.
+pub fn describe(host: &dyn HostFactory) -> String {
+    let text = |s: &str| serde_json::Value::from(s).to_string();
+    let list = |items: Vec<&str>| {
+        let items: Vec<String> = items.into_iter().map(text).collect();
+        format!("[{}]", items.join(","))
+    };
+    let usage = host.usage();
+    format!(
+        "{{\"patina-host\":{HOST_PROTOCOL},\"id\":{},\"version\":{},\"manifests\":{},\"usage\":{}}}",
+        text(host.id()),
+        text(host.version().trim_end()),
+        list(host.manifests().to_vec()),
+        list(usage.lines().filter(|l| !l.trim().is_empty()).collect()),
+    )
+}
+
+/// The host `--describe` describes: the one `--host` names, else the only one, else
+/// the one the binary is named for (`patina-toy` for `toy`).
+fn described<'h>(
+    hosts: &[&'h dyn HostFactory],
+    named: Option<&str>,
+) -> Result<&'h dyn HostFactory, String> {
+    if named.is_some() || hosts.len() == 1 {
+        return choose(hosts, named, &[]);
+    }
+    let binary = binary_name();
+    let id = binary.strip_prefix("patina-");
+    hosts
+        .iter()
+        .copied()
+        .find(|h| Some(h.id()) == id)
+        .ok_or_else(|| {
+            format!(
+                "this program carries several hosts ({}): describe one with `--host <id>`",
+                ids(hosts)
+            )
+        })
 }
 
 /// The usage message, for every host carried.
@@ -159,6 +223,10 @@ fn run(name: &str, hosts: &[&dyn HostFactory]) -> Result<i32, String> {
         Some("fmt") => {
             let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
             return Ok(fmt::run(&args[1..], &mut out, &mut err));
+        }
+        Some("--describe") => {
+            println!("{}", describe(described(hosts, named.as_deref())?));
+            return Ok(0);
         }
         Some(_) => {}
     }
