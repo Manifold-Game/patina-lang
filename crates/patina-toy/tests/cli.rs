@@ -56,6 +56,101 @@ fn the_counter_saves_its_count_between_runs() {
 }
 
 #[test]
+fn a_store_kept_when_only_whole_numbers_were_kept_still_loads() {
+    let dir = counter("old-store");
+    let d = dir.to_str().unwrap();
+    std::fs::create_dir_all(dir.join("target")).unwrap();
+    std::fs::write(
+        dir.join("target/store.txt"),
+        "Counter--version = 1\nCounter.count = 41\n",
+    )
+    .unwrap();
+    let (code, out, err) = toy(&["run", d, "Counter.total", "--ticks", "1"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "starting at 41\ntick 1: count 42\n= 42\nstore Counter--version = 1\nstore Counter.count = 42\n"
+    );
+    // A whole number is still kept as one.
+    let kept = std::fs::read_to_string(dir.join("target/store.txt")).unwrap();
+    assert_eq!(kept, "Counter--version = 1\nCounter.count = 42\n");
+}
+
+/// A project of the toy whose one script is `script`, in a folder of its own.
+fn project(name: &str, script: &str) -> PathBuf {
+    let dir = counter(name);
+    std::fs::write(dir.join("scripts/counter.pta"), script).unwrap();
+    dir
+}
+
+#[test]
+fn saved_vars_of_other_types_carry_between_runs_and_across_a_change_of_type() {
+    let first = "actor Ruler {
+    saved var height = 0cm
+    saved var ratio = 0.0
+    saved var name = \"nobody\"
+    saved var marks: [int] = []
+    saved var level = 0
+
+    on start {
+        print(\"{name} has {marks.count} marks\")
+        height = 175cm
+        ratio = 0.1 + 0.2
+        name = \"Ada\"
+        marks.add(marks.count)
+        level = 7
+    }
+}
+";
+    let dir = project("types", first);
+    let d = dir.to_str().unwrap();
+    let (code, out, err) = toy(&["run", d, "--ticks", "0"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("nobody has 0 marks\n"), "{out}");
+    let (_, out, _) = toy(&["run", d, "--ticks", "0"]);
+    assert!(out.starts_with("Ada has 1 marks\n"), "{out}");
+    assert!(out.contains("store Ruler.height = 1.75 m\n"), "{out}");
+    assert!(
+        out.contains("store Ruler.ratio = 0.30000000000000004\n"),
+        "{out}"
+    );
+    assert!(out.contains("store Ruler.name = \"Ada\"\n"), "{out}");
+    let kept = std::fs::read_to_string(dir.join("target/store.txt")).unwrap();
+    assert!(kept.contains("Ruler.level = 7\n"), "{kept}");
+    assert!(kept.contains("Ruler.name = bytes "), "{kept}");
+
+    // The next build makes `level` a float, which takes the whole number kept, and
+    // `name` a number, which can't take the text kept, so it starts again.
+    let second = "actor Ruler {
+    saved var height = 0cm
+    saved var ratio = 0.0
+    saved var name = 0
+    saved var marks: [int] = []
+    saved var level = 0.0
+
+    fn yes(b: bool) -> string {
+        if b {
+            return \"yes\"
+        }
+        return \"no\"
+    }
+
+    on start {
+        print(\"level {level}, name {name}, marks {marks.count}\")
+        print(\"height {yes(height == 175cm)}, exact ratio {yes(ratio == 0.1 + 0.2)}\")
+    }
+}
+";
+    std::fs::write(dir.join("scripts/counter.pta"), second).unwrap();
+    let (code, out, err) = toy(&["run", d, "--ticks", "0"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.starts_with("level 7.0, name 0, marks 2\nheight yes, exact ratio yes\n"),
+        "{out}"
+    );
+}
+
+#[test]
 fn check_build_and_a_mistake() {
     let dir = counter("check");
     let d = dir.to_str().unwrap();

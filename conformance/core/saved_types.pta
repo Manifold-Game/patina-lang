@@ -1,0 +1,85 @@
+// A `saved` var keeps a value of any plain type in the toy's store: a number, a
+// quantity, a bool, a string, an enum, a place, and structs, optionals and lists of
+// them.
+// The next release starts from what the store kept, as the game started again would,
+// and finds each value as it was: a float to its last bit.
+// run: ticks 1, release 1
+
+enum Mood { calm, cross }
+
+struct Size {
+    wide: distance
+    tall: distance
+}
+
+actor Kit {
+    saved var count = 0
+    saved var ratio = 0.0
+    saved var height = 0cm
+    saved var delay = 0s
+    saved var lit = false
+    saved var name = "nobody"
+    saved var mood: Mood = .calm
+    saved var size: Size? = none
+    saved var best: int? = none
+    saved var marks: [int] = []
+    saved var spot: Vec3? = none
+
+    on start {
+        count = 7
+        ratio = 0.1 + 0.2
+        height = 175cm
+        delay = 1.5s
+        lit = true
+        name = "Ada"
+        mood = .cross
+        size = Size(wide: 2m, tall: 3m)
+        best = 42
+        marks = [3, 1, 4]
+        spot = Vec3(x: 1m, y: 2m, z: 3m)
+    }
+}
+// next version
+enum Mood { calm, cross }
+
+struct Size {
+    wide: distance
+    tall: distance
+}
+
+actor Kit {
+    saved var count = 0
+    saved var ratio = 0.0
+    saved var height = 0cm
+    saved var delay = 0s
+    saved var lit = false
+    saved var name = "nobody"
+    saved var mood: Mood = .calm
+    saved var size: Size? = none
+    saved var best: int? = none
+    saved var marks: [int] = []
+    saved var spot: Vec3? = none
+
+    fn yes(b: bool) -> string {
+        if b {
+            return "yes"
+        }
+        return "no"
+    }
+
+    on start {
+        print("count {count}, exact ratio {yes(ratio == 0.1 + 0.2)}")
+        print("height {yes(height == 175cm)}, delay {yes(delay == 1.5s)}, lit {yes(lit)}, name {name}")
+        match mood {
+            .calm => print("calm")
+            .cross => print("cross")
+        }
+        if let s = size {
+            print("size {yes(s.wide == 2m && s.tall == 3m)}, best {best ?? 0}")
+        }
+        print("marks {marks.count}: {marks[0] ?? 0} {marks[1] ?? 0} {marks[2] ?? 0}")
+        if let p = spot {
+            print("spot {yes(p.x == 1m && p.y == 2m && p.z == 3m)}")
+        }
+    }
+}

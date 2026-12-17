@@ -43,6 +43,7 @@ pub mod interp;
 pub mod ledger;
 pub mod outbox;
 pub mod stage;
+pub mod store;
 pub mod values;
 pub mod wasm;
 
@@ -252,7 +253,7 @@ pub struct Transcript {
     /// it ran.
     pub fault: Option<String>,
     /// The store when the run ended.
-    pub store: BTreeMap<String, i64>,
+    pub store: crate::run::store::Store,
     /// The ledger's cells when the run ended: each that holds a stock.
     pub ledger: BTreeMap<String, i64>,
     /// The host refused to load the mods together, and nothing ran: why.
@@ -394,7 +395,7 @@ pub trait Tier {
     /// (one of wasm's own traps).
     fn take_fault(&mut self) -> Option<String>;
     /// The store as it is now.
-    fn store(&self) -> BTreeMap<String, i64>;
+    fn store(&self) -> crate::run::store::Store;
     /// The ledger's cells as they are now ([`ledger::Ledger::cells`]).
     fn ledger(&self) -> BTreeMap<String, i64>;
 }

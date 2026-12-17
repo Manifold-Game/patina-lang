@@ -1,0 +1,5 @@
+~ released
+level 7.0, mark was 3
+store Gauge--version = 2
+store Gauge.level = 7.0
+store Gauge.mark = "was 3"

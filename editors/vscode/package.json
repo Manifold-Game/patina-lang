@@ -1,8 +1,8 @@
 {
   "name": "patina",
   "displayName": "Patina",
-  "description": "The Patina language: syntax colouring, and errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from `patina lsp`.",
-  "version": "0.2.0",
+  "description": "The Patina language: syntax colouring; errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from `patina lsp`; and commands, buttons and tasks to check, run, build, watch and format a project, and to update `patina`.",
+  "version": "0.3.0",
   "publisher": "manifoldgames",
   "license": "MIT",
   "homepage": "https://patinalang.org/book/editor-setup.html",
@@ -31,7 +31,9 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:patina"
+    "onLanguage:patina",
+    "workspaceContains:**/patina.toml",
+    "workspaceContains:**/mod.toml"
   ],
   "contributes": {
     "languages": [
@@ -56,9 +58,259 @@
     ],
     "commands": [
       {
+        "command": "patina.check",
+        "title": "Check project",
+        "category": "Patina",
+        "icon": "$(check)"
+      },
+      {
+        "command": "patina.run",
+        "title": "Run project",
+        "category": "Patina",
+        "icon": "$(play)"
+      },
+      {
+        "command": "patina.runTicks",
+        "title": "Run project for N ticks…",
+        "category": "Patina"
+      },
+      {
+        "command": "patina.build",
+        "title": "Build mod",
+        "category": "Patina",
+        "icon": "$(package)"
+      },
+      {
+        "command": "patina.watch",
+        "title": "Watch mod",
+        "category": "Patina",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "patina.fmt",
+        "title": "Format project",
+        "category": "Patina"
+      },
+      {
+        "command": "patina.updateToy",
+        "title": "Update the toy patina",
+        "category": "Patina"
+      },
+      {
+        "command": "patina.updateManifold",
+        "title": "Update Manifold's patina",
+        "category": "Patina"
+      },
+      {
+        "command": "patina.showActions",
+        "title": "Show commands",
+        "category": "Patina"
+      },
+      {
         "command": "patina.restartServer",
         "title": "Restart language server",
         "category": "Patina"
+      },
+      {
+        "command": "patina.showOutput",
+        "title": "Show output",
+        "category": "Patina"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "patina.check",
+          "when": "resourceLangId == patina && patina.activeHas.check",
+          "group": "navigation@1"
+        },
+        {
+          "command": "patina.run",
+          "when": "resourceLangId == patina && patina.activeHas.run",
+          "group": "navigation@2"
+        },
+        {
+          "command": "patina.build",
+          "when": "resourceLangId == patina && patina.activeHas.build",
+          "group": "navigation@2"
+        },
+        {
+          "command": "patina.runTicks",
+          "when": "resourceLangId == patina && patina.activeHas.run",
+          "group": "patina@1"
+        },
+        {
+          "command": "patina.watch",
+          "when": "resourceLangId == patina && patina.activeHas.watch",
+          "group": "patina@2"
+        },
+        {
+          "command": "patina.fmt",
+          "when": "resourceLangId == patina && patina.activeHas.fmt",
+          "group": "patina@3"
+        },
+        {
+          "command": "patina.updateToy",
+          "when": "resourceLangId == patina && patina.activeHost == toy",
+          "group": "patina@4"
+        },
+        {
+          "command": "patina.updateManifold",
+          "when": "resourceLangId == patina && patina.activeHost == manifold",
+          "group": "patina@4"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "patina.check",
+          "when": "explorerResourceIsFolder && resourcePath in patina.folders.check || !explorerResourceIsFolder && resourceExtname == .pta && patina.has.check",
+          "group": "patina@1"
+        },
+        {
+          "command": "patina.run",
+          "when": "explorerResourceIsFolder && resourcePath in patina.folders.run || !explorerResourceIsFolder && resourceExtname == .pta && patina.has.run",
+          "group": "patina@2"
+        },
+        {
+          "command": "patina.runTicks",
+          "when": "explorerResourceIsFolder && resourcePath in patina.folders.run || !explorerResourceIsFolder && resourceExtname == .pta && patina.has.run",
+          "group": "patina@3"
+        },
+        {
+          "command": "patina.build",
+          "when": "explorerResourceIsFolder && resourcePath in patina.folders.build || !explorerResourceIsFolder && resourceExtname == .pta && patina.has.build",
+          "group": "patina@4"
+        },
+        {
+          "command": "patina.watch",
+          "when": "explorerResourceIsFolder && resourcePath in patina.folders.watch || !explorerResourceIsFolder && resourceExtname == .pta && patina.has.watch",
+          "group": "patina@5"
+        },
+        {
+          "command": "patina.fmt",
+          "when": "explorerResourceIsFolder && resourcePath in patina.folders.fmt || !explorerResourceIsFolder && resourceExtname == .pta && patina.has.fmt",
+          "group": "patina@6"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "patina.check",
+          "when": "patina.activeHas.check || !patina.activeHost && patina.has.check"
+        },
+        {
+          "command": "patina.run",
+          "when": "patina.activeHas.run || !patina.activeHost && patina.has.run"
+        },
+        {
+          "command": "patina.runTicks",
+          "when": "patina.activeHas.run || !patina.activeHost && patina.has.run"
+        },
+        {
+          "command": "patina.build",
+          "when": "patina.activeHas.build || !patina.activeHost && patina.has.build"
+        },
+        {
+          "command": "patina.watch",
+          "when": "patina.activeHas.watch || !patina.activeHost && patina.has.watch"
+        },
+        {
+          "command": "patina.fmt",
+          "when": "patina.activeHas.fmt || !patina.activeHost && patina.has.fmt"
+        }
+      ]
+    },
+    "taskDefinitions": [
+      {
+        "type": "patina",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "check",
+              "run",
+              "build",
+              "watch",
+              "fmt",
+              "update-toy",
+              "update-manifold"
+            ],
+            "enumDescriptions": [
+              "`patina check <project>`",
+              "`patina run <project>`: the toy",
+              "`patina build <project>`: a Manifold mod",
+              "`patina watch <project>`: a Manifold mod, rebuilt as you save",
+              "`patina fmt <project>`",
+              "`git pull --ff-only` and `cargo build -p patina-toy --bin patina` in the toy patina's checkout",
+              "Manifold's installer, run again"
+            ],
+            "description": "What to run."
+          },
+          "project": {
+            "type": "string",
+            "description": "The project's folder (with its patina.toml or mod.toml), from the workspace folder or absolute; `${workspaceFolder}` works. Unset: the active file's project."
+          },
+          "ticks": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "For `run`: how many ticks (`--ticks`)."
+          }
+        }
+      }
+    ],
+    "problemPatterns": [
+      {
+        "name": "patina",
+        "regexp": "^(\\S.*?):(\\d+):(\\d+) (P\\d+) (.*)$",
+        "file": 1,
+        "line": 2,
+        "column": 3,
+        "code": 4,
+        "message": 5
+      },
+      {
+        "name": "patina-manifold",
+        "patterns": [
+          {
+            "regexp": "^(error|warning)\\[(P\\d+)\\]: (.*)$",
+            "severity": 1,
+            "code": 2,
+            "message": 3
+          },
+          {
+            "regexp": "^\\s*--> (.+?):(\\d+):(\\d+)\\s*$",
+            "file": 1,
+            "line": 2,
+            "column": 3
+          }
+        ]
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "patina",
+        "label": "Patina diagnostics (the toy's one-line form)",
+        "owner": "patina-task",
+        "source": "patina task",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "severity": "error",
+        "pattern": "$patina"
+      },
+      {
+        "name": "patina-manifold",
+        "label": "Patina diagnostics (Manifold's form)",
+        "owner": "patina-task",
+        "source": "patina task",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": "$patina-manifold"
       }
     ],
     "configuration": {
@@ -108,7 +360,7 @@
     }
   },
   "scripts": {
-    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js && node tests/projects.js",
+    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js && node tests/projects.js && node tests/actions.js",
     "test:integration": "node tests/integration/run.js"
   },
   "dependencies": {

@@ -68,7 +68,7 @@ below shows.
 ### Install the extension
 
 The Patina extension isn't on the Visual Studio Marketplace yet. You install it from
-its file, `patina-0.2.0.vsix`. Manifold's installer adds it for you when VS Code is on
+its file, `patina-0.3.0.vsix`. Manifold's installer adds it for you when VS Code is on
 your computer. To build the file yourself from a patina-lang checkout, you need
 [Node.js](https://nodejs.org/):
 
@@ -82,7 +82,7 @@ script prints the path of the `.vsix` it wrote.
 Install it from a terminal:
 
 ```sh
-code --install-extension patina-0.2.0.vsix
+code --install-extension patina-0.3.0.vsix
 ```
 
 Or, in VS Code, open the Extensions view (Ctrl+Shift+X, or Cmd+Shift+X on macOS),
@@ -99,8 +99,10 @@ instead: open the settings (Ctrl+, or Cmd+, on macOS), search for `patina.path`,
 enter the full path, such as `C:\src\patina-lang\target\debug\patina.exe`. The
 extension restarts the server when you change it.
 
-After you rebuild `patina`, run **Patina: Restart language server** from the Command
-Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) to start the new one.
+After you rebuild `patina` yourself, run **Patina: Restart language server** from the
+Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) to start the new one.
+**Patina: Update the toy patina** pulls, rebuilds and restarts it for you; see
+[Commands and buttons](#commands-and-buttons).
 
 ### A workspace with more than one host
 
@@ -139,9 +141,10 @@ one `patina`, it goes to none: move it into a project's folder to check it.
 The status bar shows which `patina` serves the file you are editing: `Patina: toy`
 for a toy project's file, `Patina: manifold` for a mod's, and `Patina: no project`
 for a file in no project. Hover over it to see the binary and the project's folder;
-click it to open the **Patina** output panel. A warning sign beside it means the
-file has no server (click it to open `patina.hosts`), and an error sign means its
-server didn't start.
+click it for a menu of the Patina commands, with **Show output** for the **Patina**
+output panel. A warning sign beside it means the file has no server (the menu then
+starts with an item that opens `patina.hosts`), and an error sign means its server
+didn't start.
 
 If `patina.hosts` has no `toy` entry and `patina.path` is Manifold's `patina`, the
 extension doesn't send toy files to Manifold's server, which can't check them. It
@@ -150,6 +153,91 @@ says once, when you open the first toy file, that toy projects need the toy's
 `patina.hosts.toy`, toy files are coloured, but have no errors, completion or
 formatting. A project for any other host with no entry of its own is treated the same
 way.
+
+### Commands and buttons
+
+You can check, run, build and format a project without typing `patina` in a terminal.
+Each command is in the Command Palette as **Patina: …**, and works on the project of
+the file you are editing. With no project file open, it asks which project when the
+workspace has more than one.
+
+| Command | What it does |
+|---|---|
+| **Check project** | `patina check` on the project |
+| **Run project** | `patina run` on a toy project |
+| **Run project for N ticks…** | asks how many, then `patina run --ticks <n>` |
+| **Build mod** | `patina build` on a Manifold mod |
+| **Watch mod** | `patina watch` on a Manifold mod: it rebuilds the mod each time you save, in a terminal that stays open until you press Ctrl+C in it or close it |
+| **Format project** | `patina fmt` on every script in the project |
+| **Update the toy patina** | pulls and rebuilds your patina-lang checkout, then restarts the toy's language server |
+| **Update Manifold's patina** | runs Manifold's installer again, then restarts Manifold's language server |
+| **Restart language server** | starts every server again, reading the settings again |
+| **Show output** | opens the **Patina** output panel |
+
+Each command runs the same `patina` as the language server for that project, and
+shows its output in a terminal.
+
+A `.pta` file's editor title has two buttons: a check mark for **Check project**, and
+a play button for **Run project** in a toy project, or a package for **Build mod** in a
+mod. The other commands are in the editor's **…** menu, and in the Explorer when you
+right-click a project's folder or a `.pta` file. Clicking `Patina: toy` or
+`Patina: manifold` in the status bar opens a menu of them all.
+
+Check, build and run put each error in the **Problems** panel. Their entries say
+`patina task`, and the language server's say `patina`, so a file you have open can
+list the same error twice, once from each. The next check, build or run replaces the
+entries of the last.
+
+The commands are tasks too, of type `patina`: **Terminal → Run Task…** lists them, and
+**Run Build Task** (Ctrl+Shift+B, or Cmd+Shift+B on macOS) offers check and build. To
+give one a key, open **Preferences: Open Keyboard Shortcuts**, search for "Patina",
+and bind the command, or add it to `keybindings.json`:
+
+```json
+{ "key": "ctrl+alt+c", "command": "patina.check" }
+```
+
+A `tasks.json` can name a task, for a project that isn't the active file's:
+
+```json
+{
+    "label": "check my mod",
+    "type": "patina",
+    "action": "check",
+    "project": "mods/my-mod"
+}
+```
+
+`action` is `check`, `run`, `build`, `watch`, `fmt`, `update-toy` or
+`update-manifold`; `project` is the project's folder, from the workspace folder;
+`ticks` sets how many ticks `run` runs.
+
+#### Updating `patina`
+
+**Patina: Update the toy patina** finds your patina-lang checkout from the toy's
+`patina` (`patina.hosts.toy`, or `patina.path`): the nearest folder above the binary
+with a `Cargo.toml` and a `.git`. In it, it runs `git pull --ff-only`, then
+`cargo build -p patina-toy --bin patina`. The toy's language server stops while cargo
+builds and starts again when it is done. If you have local changes that stop the pull,
+it says so and builds nothing: commit or stash them and run it again. It never forces
+a pull. If the binary isn't in a checkout, it says so, with a button to the setting.
+
+**Patina: Update Manifold's patina** runs Manifold's installer again in a terminal.
+On Windows that is:
+
+```text
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://docs.manifold.quest/patina/install.ps1 | iex"
+```
+
+and on Linux and macOS:
+
+```sh
+curl -fsSL https://docs.manifold.quest/patina/install.sh | sh
+```
+
+When it is done, Manifold's language server starts again with the new `patina`. The
+first time you install it, the installer adds its folder to your `PATH`, which VS Code
+reads only when it starts, so the extension asks you to restart VS Code.
 
 ### Format on save
 

@@ -22,7 +22,7 @@
 //! - the core's `print(…)` writes through the member `guest.print` names;
 //! - a var a persist modifier marks is loaded through `guest.persist.load` when its
 //!   frame is made and saved through `guest.persist.save` after each run, under its
-//!   key (`Counter.best`): [`guest`];
+//!   key (`Counter.best`), as bytes the host keeps: [`persist`];
 //! - what `emit` raises is heard after the run, by every handler of the event, in
 //!   the order raised;
 //! - a call that can fail, and fails, is undone: the frames it changed are put
@@ -91,6 +91,7 @@ mod marks;
 mod members;
 pub mod paused;
 mod payload;
+pub mod persist;
 pub mod releases;
 mod remote;
 pub mod sites;
@@ -316,9 +317,10 @@ pub(super) struct Declared<'a> {
 /// carrier's event, unless it carries answers (the event's run signals it). Finding every carrier of a unit without
 /// `guest.find.all`, and by distance without `guest.find.near`; `random` without
 /// `guest.random`. Code that pauses on a host with no `guest.tasks`, and `print` on
-/// one with no `guest.print`. A persisted var is kept only of the type
-/// `guest.persist` loads, and none without it. Calls into another mod without
-/// `guest.mods.call`, `if mod` without `guest.mods.loaded`, finding what offers a
+/// one with no `guest.print`. A persisted var is kept only of a type a store keeps
+/// ([`patina_sema::limits::kept_in_store`]), and none without `guest.persist`.
+/// Calls into another mod without `guest.mods.call`, `if mod` without
+/// `guest.mods.loaded`, finding what offers a
 /// trait without `guest.mods.things`, hearing another mod's event without
 /// `guest.mods.raise`, and calling another mod's function that waits, or waiting
 /// for another mod's event, without `guest.tasks.signals` (the latter also without
@@ -383,7 +385,7 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
     let persisted = match (&d.calls.persist, d.releases) {
         (_, true) => Persisted::Any,
         (None, false) => Persisted::Nothing,
-        (Some(p), false) => Persisted::Only(p.ty),
+        (Some(_), false) => Persisted::Values,
     };
     Limits {
         lacks,
@@ -424,18 +426,11 @@ impl HostBackend for GenericBackend {
     }
 
     fn part_kinds(&self, holder: &UnitSig, part: &SavedPart, prelude: &HostPrelude) -> PartKinds {
-        let copies = matches!(self.releasing(), releases::Releasing::Copies);
         PartKinds {
             kinds: part
                 .members
                 .iter()
-                .map(|&i| {
-                    let ty = part.member(holder, i).1;
-                    match copies {
-                        true => releases::copy_kind(ty, prelude),
-                        false => releases::kind(ty),
-                    }
-                })
+                .map(|&i| releases::copy_kind(part.member(holder, i).1, prelude))
                 .collect(),
         }
     }

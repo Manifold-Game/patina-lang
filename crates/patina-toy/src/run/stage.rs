@@ -56,15 +56,11 @@ pub fn near(place: [f64; 3], within: f64) -> Vec<u64> {
 /// `store.spend(key, count)`: `count` taken from the number kept under `key`,
 /// giving what is left; refused, with the toy's reason, when it keeps less (a key
 /// kept nowhere keeps 0). The toy's member that `refuses` (`host.json`).
-pub fn spend(
-    store: &mut std::collections::BTreeMap<String, i64>,
-    key: &str,
-    count: i64,
-) -> Result<i64, String> {
-    let have = store.get(key).copied().unwrap_or(0);
+pub fn spend(store: &mut super::store::Store, key: &str, count: i64) -> Result<i64, String> {
+    let have = super::store::get(store, key).unwrap_or(0);
     if have < count {
         return Err(format!("`{key}` keeps {have}, less than {count}"));
     }
-    store.insert(key.to_string(), have - count);
+    super::store::set(store, key, have - count);
     Ok(have - count)
 }

@@ -1,0 +1,28 @@
+// A release that changes a `saved` var's type reads what the store kept as a swap
+// carries a var: a whole number widens into a `float`, and a value it can't take
+// leaves the var at its starting value, where `upgrade(old)` may carry it over by
+// its old type.
+// run: ticks 1, release 1
+
+actor Gauge {
+    saved var level = 0
+    saved var mark = 0
+
+    on start {
+        level = 7
+        mark = 3
+    }
+}
+// next version
+actor Gauge {
+    saved var level = 0.0
+    saved var mark = ""
+
+    upgrade(old) {
+        mark = "was {old.mark ?? 0}"
+    }
+
+    on start {
+        print("level {level}, mark {mark}")
+    }
+}

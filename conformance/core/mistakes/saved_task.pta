@@ -1,0 +1,7 @@
+// The toy's store keeps plain values, which mean the same when the toy starts
+// again. A task is a call paused in this run, so a `saved` var of one is refused at
+// the var.
+
+actor Waiter {
+    saved var job: Task? = none
+}

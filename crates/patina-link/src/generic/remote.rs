@@ -57,7 +57,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::frame::FrameLayout;
 use patina_ir::lower::{HANDLER_PREFIX, START_TASK, task_rt};
 use patina_ir::{
     BinOp, Callee, Expr, Function, Inst, Local, MemTy, Module, Operand, ValTy, runtime,
@@ -76,12 +75,11 @@ const BULK: &str = "patina.bulk.";
 /// The core task runtime's entries: code that calls one waits.
 const TASK_RT: &str = "patina.task.";
 
-/// What the entries are made from: where state is kept, the mod's units and their
-/// frames, its paused calls, and the function that makes a run's frames.
+/// What the entries are made from: where state is kept, the mod's units, its
+/// paused calls, and the function that makes a run's frames.
 pub(super) struct Reach<'a> {
     pub keeping: &'a Keeping<'a>,
     pub units: &'a [UnitSig],
-    pub layouts: &'a [FrameLayout],
     pub paused: Option<&'a Paused<'a>>,
     /// The function that makes a run's frame table, fresh.
     pub frames: &'a str,
@@ -317,7 +315,6 @@ fn remote_entry(
         ctx,
         handle: &handle,
         units: r.units,
-        layouts: r.layouts,
         paused: r.paused,
         tasks: Tasks::Kept,
     };

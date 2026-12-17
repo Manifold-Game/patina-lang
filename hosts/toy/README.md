@@ -26,7 +26,9 @@ package. The toy's is `toy:host@0.1.0`:
   where and why, just before it traps: the site is a number the module's site table
   (its debug section) turns into a file and line;
 - `store.get(key: string) -> option<s64>` and `store.set(key: string, value: s64)` keep
-  numbers past the run; `store.spend(key: string, count: s64) -> result<s64, string>`
+  numbers past the run, for a script that keeps its own;
+  `store.load(key: string) -> option<list<u8>>` and `store.save(key: string, value: list<u8>)`
+  keep the bytes of a `saved` var (section 5); `store.spend(key: string, count: s64) -> result<s64, string>`
   takes from one, and the toy refuses it, with its reason, when the key keeps less
   (`host.json` says the member `refuses`): the run ends at the call's line
   (`conformance/core/refused.pta`);
@@ -130,11 +132,22 @@ actor Counter {
 }
 ```
 
-The generic backend loads it through `guest.persist.load` (`Store.get("Counter.count")`)
+The generic backend loads it through `guest.persist.load` (`store.load("Counter.count")`)
 when the actor's frame is made, and saves it through `guest.persist.save` after every
-run. The key is `<unit>.<var>`. The load member must give an option of the var's type
-and the save member take it; a var of another type marked `saved` is refused where it is
-declared (P0987).
+run. The key is `<unit>.<var>`, and the value is the var's bytes: one record of the
+unit-state format, the var's name, its type and its value, so a value of any plain type
+round-trips exactly, a float to its last bit. The store keeps numbers, quantities,
+bools, strings and enums, and structs, optionals, lists and maps of them. A var marked
+`saved` whose type means something only while the mod runs (a `Task`, a handle, a
+thing, a `sole` value, a function) is refused where it is declared (P0987).
+
+The toy keeps its store in `target/store.txt`, one key a line. A whole number is
+written as its digits (`Counter.count = 3`), so a store from before the toy kept other
+types still loads; any other value is written as `bytes` and its hex. A release that
+changes a saved var's type reads the kept value as a swap carries a var: an `int` kept
+for a `float` var widens, and a value the new type can't take starts the var again at
+its starting value (P0971), unless `upgrade(old)` sets it
+(`conformance/core/saved_types.pta`, `conformance/core/saved_changed_type.pta`).
 
 Beside each unit's saved vars the store keeps the release they were kept at
 (`Counter--version`). A unit that writes `upgrade(old)` runs it on the mod's first run
