@@ -58,12 +58,16 @@ test('the toy has check, run and fmt; Manifold check, build, watch and fmt', () 
   assert.match(A.whyNot('toy', 'build'), /for Manifold mods/);
 });
 
-test('check, build and run are read by the problem matchers; watch and fmt are not', () => {
+test("check, build and run are read by their host's problem matcher; watch and fmt are not", () => {
   for (const a of ['check', 'build', 'run']) {
-    assert.deepStrictEqual(A.problemMatchersFor(a), ['$patina', '$patina-manifold']);
+    assert.deepStrictEqual(A.problemMatchersFor(a, 'toy'), ['$patina']);
+    assert.deepStrictEqual(A.problemMatchersFor(a, 'manifold'), ['$patina-manifold']);
+    // Another host, or one not known yet: both forms.
+    assert.deepStrictEqual(A.problemMatchersFor(a, 'bevy'), ['$patina', '$patina-manifold']);
+    assert.deepStrictEqual(A.problemMatchersFor(a, undefined), ['$patina', '$patina-manifold']);
   }
   for (const a of ['watch', 'fmt', 'update-toy', 'update-manifold']) {
-    assert.deepStrictEqual(A.problemMatchersFor(a), []);
+    assert.deepStrictEqual(A.problemMatchersFor(a, 'toy'), []);
   }
 });
 
@@ -113,6 +117,21 @@ test('updating the toy pulls fast-forward only, then builds the toy patina', () 
     { command: 'cargo', args: ['build', '-p', 'patina-toy', '--bin', 'patina-toy'] },
   ]);
   assert.strictEqual(A.updateToySteps({ cargo: '/tmp/fake-cargo' })[1].command, '/tmp/fake-cargo');
+});
+
+test("the toy's build in its checkout, and when to offer to link it", () => {
+  const checkout = path.join('C:', 'src', 'patina-lang');
+  assert.strictEqual(A.builtToy(checkout, 'win32'), path.join(checkout, 'target', 'debug', 'patina-toy.exe'));
+  assert.strictEqual(A.builtToy(checkout, 'linux'), path.join(checkout, 'target', 'debug', 'patina-toy'));
+  const built = A.builtToy(checkout, 'win32');
+  const there = () => true;
+  const missing = () => false;
+  const onPath = { found: 'path', program: path.join('C:', 'cargo', 'bin', 'patina-toy.exe') };
+  assert.ok(A.offersLink(onPath, built, there), 'found on the PATH, and the build is elsewhere');
+  assert.ok(!A.offersLink(onPath, built, missing), 'no build to link');
+  assert.ok(!A.offersLink({ found: 'link', program: onPath.program }, built, there), 'already linked');
+  assert.ok(!A.offersLink({ found: 'sibling', program: built }, built, there), 'already the build');
+  assert.ok(!A.offersLink(undefined, built, there));
 });
 
 test("Manifold's installer: PowerShell on Windows, curl and sh elsewhere", () => {

@@ -1,9 +1,11 @@
-// The extension in a real VS Code, against a `patina lsp` (the toy's or Manifold's), in
-// a workspace of that host's projects alone: it starts one server, for every Patina
-// file, with no error, the status bar names the host, the server's diagnostics, hover
-// and formatting reach the editor,
-// `patina.trace.server` traces, and each way the server can fail to start says what
-// went wrong. tests/integration/run.js opens the workspace and sets `patina.path`.
+// The extension in a real VS Code, with `patina.path` set to the front-end and one host
+// program beside it (the toy's or Manifold's), in a workspace of that host's projects
+// alone: it asks the front-end which host serves the project, starts one server,
+// `patina --host <id> lsp`, for every Patina file, with no error; the status bar names
+// the host, its program and how it was found, and the project; the server's
+// diagnostics, hover and formatting reach the editor; `patina.trace.server` traces;
+// and each way the front-end or the server can fail says what went wrong.
+// tests/integration/run.js makes the bin folder and opens the workspace.
 
 'use strict';
 
@@ -11,7 +13,10 @@ const assert = require('assert');
 const path = require('path');
 const vscode = require('vscode');
 
-const BIN = process.env.PATINA_TEST_BIN;
+/** The front-end, as `patina.path` names it. */
+const FRONT = process.env.PATINA_TEST_FRONT;
+/** The host's program beside it. */
+const PROGRAM = process.env.PATINA_TEST_PROGRAM;
 /** The host of the project the suite opens: `toy` or `manifold`. */
 const HOST = process.env.PATINA_TEST_HOST;
 const OLD = process.env.PATINA_TEST_OLD;
@@ -34,6 +39,10 @@ vscode.window.showWarningMessage = (message) => {
 };
 
 /** Waits until `check` returns something truthy, and returns it. */
+function same(a, b) {
+  return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+}
+
 async function waitFor(what, check, ms = 60 * 1000) {
   const end = Date.now() + ms;
   for (;;) {
@@ -71,13 +80,19 @@ describe('Patina in VS Code', function () {
   }
 
   before(async function () {
-    assert.ok(BIN, 'PATINA_TEST_BIN is set (run tests/integration/run.js)');
+    assert.ok(FRONT && PROGRAM, 'PATINA_TEST_FRONT is set (run tests/integration/run.js)');
     const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
     doc = await vscode.workspace.openTextDocument(path.join(folder, 'scripts', 'hello.pta'));
     await vscode.window.showTextDocument(doc);
     const ext = vscode.extensions.getExtension('manifoldgames.patina');
     assert.ok(ext, 'the extension under development is loaded');
     api = await ext.activate();
+    // The extension may have started with the workspace, before the file opened: the
+    // opening asks the front-end, then starts the server.
+    await waitFor('a client', async () => {
+      await api.settled();
+      return api.client;
+    });
   });
 
   it('activates and starts the server, with no error shown', async function () {
@@ -91,19 +106,39 @@ describe('Patina in VS Code', function () {
     assert.deepStrictEqual(warnings, []);
   });
 
-  it('runs one server, for every Patina file, as before there were hosts', async function () {
+  it("runs one server through the front-end, `patina --host <id> lsp`, for every Patina file", async function () {
     await api.settled();
     const servers = api.servers;
     assert.strictEqual(servers.length, 1, JSON.stringify(servers.map((s) => s.command)));
     assert.strictEqual(servers[0].client, api.client);
+    assert.strictEqual(servers[0].host, HOST);
+    assert.ok(same(servers[0].command, FRONT), servers[0].command);
+    assert.deepStrictEqual(servers[0].args, ['--host', HOST, 'lsp']);
+    assert.ok(same(servers[0].program, PROGRAM), servers[0].program);
+    assert.strictEqual(servers[0].found, 'sibling');
     assert.ok(servers[0].catchAll, 'its document selector takes every Patina file');
     assert.deepStrictEqual(api.client.clientOptions.documentSelector, [
       { scheme: 'file', language: 'patina' },
       { scheme: 'untitled', language: 'patina' },
     ]);
-    assert.strictEqual(api.route(doc.uri).host, HOST);
+    const route = api.route(doc.uri);
+    assert.strictEqual(route.host, HOST);
+    assert.ok(same(route.root, vscode.workspace.workspaceFolders[0].uri.fsPath), route.root);
     assert.strictEqual(api.status.text, `Patina: ${HOST}`);
-    assert.match(api.status.tooltip, /served by .*patina/i);
+  });
+
+  it('says in the status tooltip the host, its program and how it was found, and the project', async function () {
+    const tooltip = api.status.tooltip;
+    assert.match(tooltip, new RegExp(`^Host: ${HOST}$`, 'm'), tooltip);
+    const program = /^Program: (.*) \(beside patina\)$/m.exec(tooltip);
+    assert.ok(program && same(program[1], PROGRAM), tooltip);
+    const project = /^Project: (.*)$/m.exec(tooltip);
+    assert.ok(project && same(project[1], vscode.workspace.workspaceFolders[0].uri.fsPath), tooltip);
+    assert.match(tooltip, /^Server: patina --host \S+ lsp, running$/m, tooltip);
+    // What the front-end answered, as the extension keeps it.
+    const answer = await api.which(vscode.workspace.workspaceFolders[0].uri.fsPath);
+    assert.strictEqual(answer.ok, true);
+    assert.strictEqual(answer.host, HOST);
   });
 
   it('shows P0208 for a misspelt name', async function () {
@@ -179,33 +214,50 @@ describe('Patina in VS Code', function () {
     assert.deepStrictEqual(errors, []);
   });
 
-  it('says no patina was found when patina.path names no file, without throwing', async function () {
-    const missing = path.join(path.dirname(BIN), 'no-such-dir', 'patina');
+  it('says no front-end was found when patina.path names no file, without throwing', async function () {
+    const missing = path.join(path.dirname(FRONT), 'no-such-dir', 'patina');
     await set('path', missing);
-    await shown(/no `.*no-such-dir.*` command was found/);
+    const message = await shown(/no `.*no-such-dir.*` command was found/);
+    assert.match(message, /cargo install --path crates\/patina-cli/);
     await api.settled();
     assert.strictEqual(api.client, undefined);
+    assert.strictEqual(api.servers.length, 0);
+    assert.strictEqual(api.route(doc.uri).failure, 'no-front-end');
+    assert.match(api.status.text, /warning/);
     errors.length = 0;
     await vscode.commands.executeCommand('patina.restartServer');
     await shown(/command was found/);
   });
 
-  it('says a patina has no `lsp` only when it says so', async function () {
+  it('says a patina from before the front-end is too old', async function () {
     errors.length = 0;
     await set('path', OLD);
-    const message = await shown(/has no `lsp` command/);
-    assert.match(message, /built before editor support/);
+    const message = await shown(/from before the front-end/);
+    assert.match(message, /doesn't know `patina which`/);
     await api.settled();
+    assert.strictEqual(api.client, undefined);
+    assert.strictEqual(api.route(doc.uri).failure, 'old-front-end');
+  });
+
+  it("shows what went wrong when a host's server fails to start", async function () {
+    await set('server.extraArgs', { [HOST]: [BAD_ARG, 'x'] });
+    errors.length = 0;
+    await set('path', FRONT);
+    const message = await shown({ test: (m) => m.includes(REFUSED), toString: () => REFUSED });
+    assert.doesNotMatch(message, /built before editor support|has no `lsp`/);
+    assert.match(message, new RegExp(`--host ${HOST} lsp`));
     assert.strictEqual(api.client, undefined);
   });
 
-  it('shows what went wrong when a patina with `lsp` fails to start', async function () {
-    await set('server.extraArgs', [BAD_ARG, 'x']);
+  it("gives another host's extra arguments to none of this host's server", async function () {
     errors.length = 0;
-    await set('path', BIN);
-    const message = await shown({ test: (m) => m.includes(REFUSED), toString: () => REFUSED });
-    assert.doesNotMatch(message, /built before editor support|has no `lsp`/);
-    assert.strictEqual(api.client, undefined);
+    await set('server.extraArgs', { [HOST === 'toy' ? 'manifold' : 'toy']: [BAD_ARG, 'x'] });
+    await waitFor('the server running again', async () => {
+      await api.settled();
+      return api.client && api.client.isRunning();
+    });
+    assert.deepStrictEqual(api.servers[0].args, ['--host', HOST, 'lsp']);
+    assert.deepStrictEqual(errors, []);
   });
 
   it('starts again once the settings are right', async function () {

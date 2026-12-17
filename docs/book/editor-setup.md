@@ -31,44 +31,43 @@ alone.
 
 ## Which `patina` to use
 
-The language server is a command of each host's program, and both have one:
+Every editor runs one command, `patina`: the front-end that comes with Patina. It
+works out which host a project is for and runs that host's own program, so the same
+`patina lsp` serves a toy project from this book and a Manifold mod. You need `patina`
+and the program of each host you use:
 
 - **The toy's program, `patina-toy`**, which this book uses. It checks toy projects:
-  folders with a `patina.toml`. You build it from the patina-lang repository, as
-  [Getting started](getting-started.md#build-the-toolchain-from-source) shows. The
-  binary is `~/.cargo/bin/patina-toy` once installed, or `target/debug/patina-toy`
-  (`patina-toy.exe` on Windows) in your checkout.
-- **Manifold's `patina`**, for Manifold mods: folders with a `mod.toml`. Manifold's
-  installer puts it on your computer. See
+  folders whose `patina.toml` says `host = "toy"`. [Getting
+  started](getting-started.md#build-the-toolchain-from-source) installs it and `patina`
+  from the patina-lang repository.
+- **Manifold's program, `patina-manifold`**, for Manifold mods: folders with a
+  `mod.toml`. Manifold's installer puts it beside its own `patina`. See
   [Manifold's documentation](https://docs.manifold.quest/).
 
-Check that yours has the server. Run it with no arguments, and `lsp` is among the
-commands it lists:
+`patina which` shows which host and program serve a folder, and how `patina` found the
+program:
 
 ```text
-$ patina-toy
-usage: patina-toy fmt [--check] [paths]
-       patina-toy --version
-       patina-toy check [<dir>]
-       patina-toy build [<dir>]
-       patina-toy run [<dir>] [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
-       patina-toy interface check <file> [--mod <id>]
-       patina-toy lsp
+$ patina which hosts/toy/examples/counter
+host      toy
+program   /home/you/.cargo/bin/patina-toy (sibling)
+project   /home/you/patina-lang/hosts/toy/examples/counter
+manifest  /home/you/patina-lang/hosts/toy/examples/counter/patina.toml
 ```
 
-A `patina` built before editor support has no `lsp` command. Pull the repository and
-build it again.
+A host's program built before editor support has no `lsp` command. Pull the repository
+and build it again.
 
 Your editor starts `patina` itself, so it has to find it. Either put the folder that
-holds it on your `PATH`, or give your editor the binary's full path, as each section
-below shows.
+holds it on your `PATH`, or give your editor its full path, as each section below
+shows.
 
 ## Visual Studio Code
 
 ### Install the extension
 
 The Patina extension isn't on the Visual Studio Marketplace yet. You install it from
-its file, `patina-0.3.0.vsix`. Manifold's installer adds it for you when VS Code is on
+its file, `patina-0.4.0.vsix`. Manifold's installer adds it for you when VS Code is on
 your computer. To build the file yourself from a patina-lang checkout, you need
 [Node.js](https://nodejs.org/):
 
@@ -82,7 +81,7 @@ script prints the path of the `.vsix` it wrote.
 Install it from a terminal:
 
 ```sh
-code --install-extension patina-0.3.0.vsix
+code --install-extension patina-0.4.0.vsix
 ```
 
 Or, in VS Code, open the Extensions view (Ctrl+Shift+X, or Cmd+Shift+X on macOS),
@@ -91,68 +90,84 @@ choose **…** at the top of the view, then **Install from VSIX…**, and pick t
 Open a `.pta` file. It is coloured, and after a moment its mistakes are underlined.
 Hover over an underline to read the error, and choose the light bulb to apply a fix.
 
-### Point it at `patina`
+### Install the patina command
 
-The extension runs `patina lsp`, finding `patina` on your `PATH`. If it isn't there,
-the extension says so, with a link to this page. Set `patina.path` to the binary
-instead: open the settings (Ctrl+, or Cmd+, on macOS), search for `patina.path`, and
-enter the full path, such as `C:\src\patina-lang\target\debug\patina-toy.exe`. The
-extension restarts the server when you change it.
+The extension runs `patina`, finding it on your `PATH`. Install it the way [Getting
+started](getting-started.md#build-the-toolchain-from-source) shows (`cargo install
+--path crates/patina-cli` and `cargo install --path crates/patina-toy` in a patina-lang
+checkout), or with Manifold's installer, which installs `patina` with Manifold's host.
+VS Code reads your `PATH` when it starts, so restart it after installing.
 
-After you rebuild `patina` yourself, run **Patina: Restart language server** from the
-Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on macOS) to start the new one.
-**Patina: Update the toy patina** pulls, rebuilds and restarts it for you; see
-[Commands and buttons](#commands-and-buttons).
+If the extension finds no `patina`, or finds one from before the front-end (such as
+Manifold's preview.5 `patina`, which doesn't know `patina which`), it says so, with a
+button to this section and one to the settings. To use a `patina` that isn't on your
+`PATH`, open the settings (Ctrl+, or Cmd+, on macOS), search for `patina.path`, and
+enter its full path, such as `C:\src\patina-lang\target\debug\patina.exe`. It is the
+extension's one setting for which program to run.
 
-### A workspace with more than one host
+### One patina for every host
 
 A workspace can hold projects for different hosts, such as a Manifold mod beside a
-toy project from this book. Each needs its own host's `patina`, so the extension
-starts one for each. It finds a file's host the way the server finds its project:
-the nearest folder above the file with a `mod.toml` is a Manifold mod, and the
-nearest with a `patina.toml` is a project for the host its `host = "…"` line names,
-or the toy when it names none.
+toy project from this book. The extension asks `patina` which host each project is
+for: for each folder with a `patina.toml` or a `mod.toml`, and each open file's folder,
+it runs `patina which <folder> --json`, the same answer a terminal gets. It asks again
+when a `patina.toml` or `mod.toml` is added, changed or removed.
 
-`patina.hosts` names the binary for each host. A host with no entry uses
-`patina.path`, and so does an untitled file. Manifold's installer puts its
-`patina` on your `PATH`, so for a workspace of mods and toy projects you set the
-toy's alone. Open your settings as JSON and add:
+It starts one language server for each host, `patina --host <host> lsp`, when you open
+the first file of that host's projects, and each checks only its own host's projects:
+the mod's files go to Manifold's, the toy project's to the toy's. **Patina: Restart
+language server** asks `patina` again and restarts them all.
 
-```json
-"patina.hosts": {
-    "toy": "C:\\src\\patina-lang\\target\\debug\\patina-toy.exe"
-}
+A saved `.pta` file in no project goes to the one server while every project in the
+workspace is one host's. In a workspace whose projects have more than one host, it
+goes to none: move it into a project's folder to check it.
+
+#### A host you build yourself
+
+`patina` finds a host's program beside itself, then on your `PATH`. To run a build of
+your own instead, such as the toy from your patina-lang checkout, link it in a terminal:
+
+```sh
+patina hosts link toy C:\src\patina-lang\target\debug\patina-toy.exe
 ```
 
-JSON writes each backslash twice. In the Settings editor (search for `patina.hosts`,
-then **Add Item**), the item is `toy` and the value is the path as you'd type it
-anywhere else, with one backslash between folders:
-`C:\src\patina-lang\target\debug\patina-toy.exe`. Forward slashes work too.
+A link is kept until `patina hosts unlink toy`, and always runs whatever `cargo build`
+last wrote to that file. The terminal and the editor both use it: the extension
+notices the link while VS Code is open and restarts only the toy's server. `patina
+hosts` lists every host `patina` can find, and how it found each.
 
-Each `patina` starts when you open the first file it serves, and checks only its own
-host's projects: the mod's files go to Manifold's, the toy project's to the toy's.
-Changing `patina.hosts` restarts only the server whose binary changed, and **Patina:
-Restart language server** restarts them all.
+#### The status bar
 
-A saved `.pta` file in no project goes to the `patina.path` server while that one
-serves every project in the workspace, as before. In a workspace that uses more than
-one `patina`, it goes to none: move it into a project's folder to check it.
+The status bar shows the host of the file you are editing: `Patina: toy` for a toy
+project's file, `Patina: manifold` for a mod's, and `Patina: no project` for a file in
+no project. Hover over it to see:
 
-The status bar shows which `patina` serves the file you are editing: `Patina: toy`
-for a toy project's file, `Patina: manifold` for a mod's, and `Patina: no project`
-for a file in no project. Hover over it to see the binary and the project's folder;
-click it for a menu of the Patina commands, with **Show output** for the **Patina**
-output panel. A warning sign beside it means the file has no server (the menu then
-starts with an item that opens `patina.hosts`), and an error sign means its server
-didn't start.
+- **Host**: the host the project is for;
+- **Program**: the host's program, and how `patina` found it: *linked with `patina
+  hosts link`*, *beside patina*, or *on the PATH*;
+- **Project**: the project's folder;
+- **Server**: the command it runs, and whether it is running.
 
-If `patina.hosts` has no `toy` entry and `patina.path` is Manifold's `patina`, the
-extension doesn't send toy files to Manifold's server, which can't check them. It
-says once, when you open the first toy file, that toy projects need the toy's
-`patina`, with buttons to open the setting and this page. Until you set
-`patina.hosts.toy`, toy files are coloured, but have no errors, completion or
-formatting. A project for any other host with no entry of its own is treated the same
-way.
+Click it for a menu of the Patina commands, with **Show output** for the **Patina**
+output panel. A warning sign beside it means the file has no server, and the tooltip
+says why; an error sign means its server didn't start.
+
+#### When a host is missing
+
+If a project's host isn't installed, the extension shows what `patina` says, such as
+`this is a project for the "toy" host, and no patina-toy is installed`, once a session,
+with two buttons:
+
+- **Link a build…** picks a built program, such as your checkout's
+  `target/debug/patina-toy.exe`, and runs `patina hosts link toy` on it. The toy's server
+  starts, and the other hosts' servers keep running.
+- **Open editor setup** opens this page.
+
+Until then the toy's files are coloured, but have no errors, completion or formatting,
+and none of them is sent to another host's server. A link to a file that is gone, or to
+a program that doesn't answer as a host, gets the same message and buttons. A
+`patina.toml` that names no host gets a button that opens it: add `host = "toy"` under
+`[package]`.
 
 ### Commands and buttons
 
@@ -174,8 +189,8 @@ workspace has more than one.
 | **Restart language server** | starts every server again, reading the settings again |
 | **Show output** | opens the **Patina** output panel |
 
-Each command runs the same `patina` as the language server for that project, and
-shows its output in a terminal.
+Each command runs `patina` on the project's folder, as you would in a terminal, and
+`patina` runs the project's host. It shows its output in a terminal.
 
 A `.pta` file's editor title has two buttons: a check mark for **Check project**, and
 a play button for **Run project** in a toy project, or a package for **Build mod** in a
@@ -186,7 +201,8 @@ right-click a project's folder or a `.pta` file. Clicking `Patina: toy` or
 Check, build and run put each error in the **Problems** panel. Their entries say
 `patina task`, and the language server's say `patina`, so a file you have open can
 list the same error twice, once from each. The next check, build or run replaces the
-entries of the last.
+entries of the last. Each host prints errors in its own form, and the task reads the
+one its project's host prints.
 
 The commands are tasks too, of type `patina`: **Terminal → Run Task…** lists them, and
 **Run Build Task** (Ctrl+Shift+B, or Cmd+Shift+B on macOS) offers check and build. To
@@ -214,13 +230,18 @@ A `tasks.json` can name a task, for a project that isn't the active file's:
 
 #### Updating `patina`
 
-**Patina: Update the toy patina** finds your patina-lang checkout from the toy's
-`patina-toy` (`patina.hosts.toy`, or `patina.path`): the nearest folder above the binary
-with a `Cargo.toml` and a `.git`. In it, it runs `git pull --ff-only`, then
-`cargo build -p patina-toy --bin patina-toy`. The toy's language server stops while cargo
-builds and starts again when it is done. If you have local changes that stop the pull,
-it says so and builds nothing: commit or stash them and run it again. It never forces
-a pull. If the binary isn't in a checkout, it says so, with a button to the setting.
+**Patina: Update the toy patina** asks `patina` which program runs the toy, and finds
+your patina-lang checkout from it: the nearest folder above the program with a
+`Cargo.toml` and a `.git`. In it, it runs `git pull --ff-only`, then
+`cargo build -p patina-toy --bin patina-toy`; `patina` itself needs no rebuild. The toy's
+language server stops while cargo builds and starts again when it is done. If you have
+local changes that stop the pull, it says so and builds nothing: commit or stash them
+and run it again. It never forces a pull.
+
+If the toy's program isn't in a checkout, such as one installed with `cargo install`,
+it says so, with **Link a build…** to link the `patina-toy` you build in your checkout
+instead. And if `patina` runs a toy that isn't the build it just made, and isn't a link,
+it offers to link the build, so that the terminal and the editor run it from then on.
 
 **Patina: Update Manifold's patina** runs Manifold's installer again in a terminal.
 On Windows that is:
@@ -235,9 +256,10 @@ and on Linux and macOS:
 curl -fsSL https://docs.manifold.quest/patina/install.sh | sh
 ```
 
-When it is done, Manifold's language server starts again with the new `patina`. The
-first time you install it, the installer adds its folder to your `PATH`, which VS Code
-reads only when it starts, so the extension asks you to restart VS Code.
+When it is done, Manifold's language server starts again with the new
+`patina-manifold`. The first time you install it, the installer adds its folder to your
+`PATH`, which VS Code reads only when it starts, so the extension asks you to restart
+VS Code.
 
 ### Format on save
 
@@ -258,13 +280,13 @@ file with a syntax error is left as it is until the error is fixed.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `patina.path` | `patina` | the `patina` binary: a name on your `PATH`, or a path, which may start with `~` or `${workspaceFolder}`. It serves Manifold mods, every host `patina.hosts` doesn't name, and files in no project |
-| `patina.hosts` | none | the `patina` for each host's projects, by host: `toy`, `manifold`, or another host's name. Paths are read as `patina.path` reads them |
-| `patina.server.extraArgs` | none | arguments added after `patina lsp` for the `patina.path` server, such as Manifold's `--engine <checkout>`; a `patina.hosts` server gets none |
+| `patina.path` | `patina` | the `patina` front-end: a name on your `PATH`, or a path, which may start with `~` or `${workspaceFolder}` |
+| `patina.server.extraArgs` | none | arguments added after `lsp` for a host's server, by host, such as `{ "manifold": ["--engine", "<checkout>"] }` for Manifold's `--engine` |
 | `patina.trace.server` | `off` | `messages` or `verbose` logs what VS Code and the server say to each other |
 
-If the server doesn't start, the **Patina** output panel (**View → Output**, then
-**Patina**) shows what it printed.
+Which program runs each host is `patina`'s to decide, through its links (`patina hosts
+link`), not a setting. If a server doesn't start, the **Patina** output panel (**View →
+Output**, then **Patina**) shows what it printed, and each answer `patina which` gave.
 
 ## Neovim
 

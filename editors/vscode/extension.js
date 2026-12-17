@@ -1,46 +1,53 @@
-// The Patina extension: the `.pta` language, and the language servers (`patina lsp`)
-// started for it. Plain JavaScript, so the extension needs no build step.
+// The Patina extension: the `.pta` language, and the language servers started for it.
+// Plain JavaScript, so the extension needs no build step.
 //
-// Each file is served by its project's host's `patina`: the nearest folder above the
-// file with a `mod.toml` (Manifold) or a `patina.toml` (its `host`, else the toy)
-// names the host, `patina.hosts` names that host's binary, and a host with no entry
-// uses `patina.path`. One language client runs per distinct command line, started
-// when the first file it serves opens, with a document selector limited to its
-// projects' folders, so a file goes to exactly one server. When every project goes to
-// `patina.path`'s server, that one client takes every Patina file, as it did before
-// there were hosts; otherwise a saved file in no project goes to none (see `plan`).
+// The extension runs one program, the `patina` front-end that `patina.path` names, and
+// asks it everything about hosts. For each folder that holds a project manifest, and
+// each open file's folder, it runs `patina which <folder> --json` (front.js), which
+// names the project's host, that host's program and the project's folder; the answers
+// are kept until a manifest is added, changed or removed, the front-end's links
+// (`patina hosts link`) change, a setting changes, or the servers restart.
+//
+// One language client runs per host, `patina --host <id> lsp`, started when the first
+// file of that host's projects opens, with a document selector limited to those
+// projects' folders, so a file goes to exactly one server. When every project in the
+// workspace has the same host, that one client takes every Patina file, as it did
+// before there were hosts; otherwise a saved file in no project goes to none (see
+// `plan`). A project whose host the front-end can't run (no program installed, a
+// broken link) gets no server, and the front-end's own message says why, once a
+// session, with buttons to fix it.
 //
 // The commands and tasks that check, run, build, watch and format a project, and
-// update `patina`, are in commands.js; what they run is in actions.js.
+// update the toy's or Manifold's patina, are in commands.js; what they run is in
+// actions.js.
 
 'use strict';
 
-const cp = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const vscode = require('vscode');
 const { LanguageClient, State, ErrorAction, CloseAction } = require('vscode-languageclient/node');
-const { MANIFOLD, TOY, projectAt, projectOf, isManifoldVersion, pathKey } = require('./projects');
+const F = require('./front');
 const { contextKeys } = require('./actions');
 const commands = require('./commands');
 
-const SETUP_URL = 'https://patinalang.org/book/editor-setup.html';
-const HOSTS_URL = `${SETUP_URL}#a-workspace-with-more-than-one-host`;
+const { SETUP_URL, HOSTS_URL, INSTALL_URL } = F;
 const OPEN_SETUP = 'Open editor setup';
 const OPEN_SETTINGS = 'Open settings';
-const OPEN_SETTING = 'Open setting';
 const SHOW_OUTPUT = 'Show output';
+const LINK_BUILD = 'Link a build…';
+const HOW_TO_INSTALL = 'How to install patina';
 
-/** A start that fails sooner than this, saying it has no `lsp`, is an old patina. */
+/** A start that fails sooner than this, saying it has no `lsp`, is a host program from before editor support. */
 const QUICK_EXIT_MS = 10 * 1000;
 /** How many of the server's last stderr lines a start failure keeps. */
 const STDERR_KEPT = 20;
-/** How long `patina --version` may take before its answer is taken as it stands. */
-const VERSION_MS = 5 * 1000;
 /** What a client's file watcher reports. */
 const WATCHED = '**/{*.pta,patina.toml,mod.toml}';
+/** How many `patina which` runs go at once. */
+const WHICH_AT_ONCE = 6;
 
 /** The one output panel, a log channel, kept across restarts. */
 let output;
@@ -53,114 +60,111 @@ let queue = Promise.resolve();
 /** Whether a `reconcile` is queued and not yet begun: another would do nothing more. */
 let pending = false;
 
-/** Each running server by its key: its command line (see `plan`). */
+/** Each running server by its key (see `plan`). */
 const servers = new Map();
-/** Each project known, found in the workspace or above an open file, by its folder's `pathKey`. */
-const projects = new Map();
-/** The keys of servers that failed to start: not started again until the command line changes or a restart. */
+/** `patina which`'s answer for each folder asked about, by the folder's `pathKey`: a promise. */
+const answers = new Map();
+/** The folders holding a `patina.toml` or `mod.toml` in the workspace, by `pathKey`. */
+const candidates = new Map();
+/** The projects the last `reconcile` knew, by their folder's `pathKey`: `{ root, host, ok, program, found, manifest }`. */
+let known = new Map();
+/** The keys of servers that failed to start: not started again until their key changes or a restart. */
 const failed = new Set();
-/** What `patina --version` printed, by command. */
-const versions = new Map();
-/** The hosts the user has been told need their own `patina`, this session. */
+/** What the user has been told about this session (see `front.warningKey`). */
 const warned = new Set();
 /** Where each open Patina file went in the last `reconcile`, by URI. */
 let routes = new Map();
-/** The binaries being replaced (see `pauseServers`), by `pathKey`: no server runs them until they are back. */
+/** The hosts whose program is being rebuilt (see `pauseHost`): no server runs for them until they are back. */
 const paused = new Set();
 /** The context keys last set, by name (see `updateContext`). */
 const contextSet = new Map();
+/** The front-end `patina.path` names, worked out once until the settings or the servers restart. */
+let frontCache;
+/** Whether the output panel has said `patina.server.extraArgs` is in its old form. */
+let extraArgsTold = false;
 
-/** `p` with `~` and `${workspaceFolder}` filled in. */
-function expand(p) {
-  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  let out = p.trim();
-  if (out === '~' || out.startsWith('~/') || out.startsWith('~\\')) {
-    out = path.join(os.homedir(), out.slice(1));
-  }
-  if (folder) {
-    out = out.replace(/\$\{workspaceFolder\}/g, folder);
-  }
-  return out;
+/** The first workspace folder's path, if any. */
+function firstFolder() {
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 }
 
-/** Whether `file` is a file this process may run. */
-function runnable(file) {
-  try {
-    if (!fs.statSync(file).isFile()) {
-      return false;
-    }
-    if (process.platform !== 'win32') {
-      fs.accessSync(file, fs.constants.X_OK);
-    }
-    return true;
-  } catch {
-    return false;
+/** The front-end: as `patina.path` names it (`configured`), and its absolute path (`command`), if found. */
+function frontEnd() {
+  if (!frontCache) {
+    const configured = vscode.workspace.getConfiguration('patina').get('path') || 'patina';
+    frontCache = { configured, command: F.findProgram(configured, { folder: firstFolder() }) };
   }
+  return frontCache;
 }
 
-/** `file` itself, or on Windows with one of `PATHEXT`'s extensions: the first that runs. */
-function withExtensions(file) {
-  const candidates = [file];
-  if (process.platform === 'win32' && !path.extname(file)) {
-    const exts = (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';');
-    for (const ext of exts) {
-      if (ext) {
-        candidates.push(file + ext.toLowerCase());
-      }
-    }
-  }
-  return candidates.find(runnable);
-}
+/** `patina which` runs waiting for a turn, and how many run now. */
+const waiting = [];
+let running = 0;
 
-/**
- * The binary `configured` names, as an absolute path: a bare name is looked up on
- * the `PATH`, a relative path is read from the first workspace folder. Undefined
- * when there is none.
- */
-function findBinary(configured) {
-  const given = expand(configured || 'patina');
-  const bare = !given.includes('/') && !given.includes('\\');
-  if (bare) {
-    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
-      if (dir) {
-        const found = withExtensions(path.join(dir, given));
-        if (found) {
-          return found;
-        }
-      }
-    }
-    return undefined;
-  }
-  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  const full = path.isAbsolute(given) || !folder ? given : path.join(folder, given);
-  return withExtensions(full);
-}
-
-/** `s` as one argument of a `cmd.exe` command line. */
-function cmdQuote(s) {
-  return /^[\w\-.:\\/=@+,]+$/.test(s) ? s : `"${s.replace(/"/g, '""')}"`;
-}
-
-/**
- * How to run `command` with `args`. Node runs a Windows `.cmd` or `.bat` only through
- * a shell, which reads the command line itself: it is given whole, quoted here.
- */
-function executable(command, args) {
-  const options = { env: process.env };
-  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)) {
-    return {
-      command: [command, ...args].map(cmdQuote).join(' '),
-      args: [],
-      options: { ...options, shell: true },
+/** Run `job` when fewer than `WHICH_AT_ONCE` others run. */
+function inTurn(job) {
+  return new Promise((resolve, reject) => {
+    const go = () => {
+      running++;
+      job()
+        .then(resolve, reject)
+        .finally(() => {
+          running--;
+          const next = waiting.shift();
+          if (next) {
+            next();
+          }
+        });
     };
-  }
-  return { command, args, options };
+    if (running < WHICH_AT_ONCE) {
+      go();
+    } else {
+      waiting.push(go);
+    }
+  });
 }
 
+/** What `patina which` says of `dir`, asked once until the answers are forgotten (`forget`). */
+function answerFor(dir) {
+  const key = F.pathKey(dir);
+  let got = answers.get(key);
+  if (!got) {
+    const front = frontEnd();
+    got = inTurn(() => F.which(front.command, dir, { configured: front.configured })).then((answer) => {
+      if (answer.ok) {
+        output.info(`${dir}: the ${answer.host} project ${answer.project}, run by ${answer.program} (${answer.found})`);
+      } else {
+        output.info(`${dir}: ${answer.error} (${answer.kind})`);
+      }
+      return answer;
+    });
+    answers.set(key, got);
+  }
+  return got;
+}
+
+/** What `patina which` says of the folder of `p`, a file or a folder. */
+function answerForPath(p) {
+  let dir = p;
+  try {
+    if (!fs.statSync(p).isDirectory()) {
+      dir = path.dirname(p);
+    }
+  } catch {
+    dir = path.dirname(p);
+  }
+  return answerFor(dir);
+}
+
+/** Forget every answer and the front-end's path: they are asked again. */
+function forget() {
+  answers.clear();
+  frontCache = undefined;
+}
 
 /**
- * Say that a server can't start, with the ways to fix it: `setting` is the setting
- * that names its binary. Doesn't wait for an answer.
+ * Say that something stops a server starting, with the ways to fix it: `setting` is
+ * the setting to open. Doesn't wait for an answer.
  */
 function explain(message, setting = 'patina.path') {
   vscode.window.showErrorMessage(message, OPEN_SETUP, OPEN_SETTINGS, SHOW_OUTPUT).then(
@@ -168,7 +172,7 @@ function explain(message, setting = 'patina.path') {
       if (choice === OPEN_SETUP) {
         await vscode.env.openExternal(vscode.Uri.parse(SETUP_URL));
       } else if (choice === OPEN_SETTINGS) {
-        await vscode.commands.executeCommand('workbench.action.openSettings', settingQuery(setting));
+        await vscode.commands.executeCommand('workbench.action.openSettings', setting);
       } else if (choice === SHOW_OUTPUT) {
         output.show(true);
       }
@@ -177,11 +181,115 @@ function explain(message, setting = 'patina.path') {
   );
 }
 
-/** What to search the Settings editor for to show `setting`: an entry of `patina.hosts` shows as the whole object. */
-function settingQuery(setting) {
-  return setting.startsWith('patina.hosts.') ? 'patina.hosts' : setting;
+/** The label of each button `front.remedies` names, for `answer`. */
+function buttonOf(remedy, answer) {
+  switch (remedy) {
+    case 'link':
+      return LINK_BUILD;
+    case 'manifest':
+      return `Open ${path.basename(answer.manifest)}`;
+    case 'setup':
+      return OPEN_SETUP;
+    case 'install':
+      return HOW_TO_INSTALL;
+    case 'settings':
+      return OPEN_SETTINGS;
+    default:
+      return SHOW_OUTPUT;
+  }
 }
 
+/** Do what the button `remedy` offers, for `answer`. */
+async function remedy(which, answer) {
+  switch (which) {
+    case 'link':
+      return linkBuild(answer.host);
+    case 'manifest':
+      return vscode.window.showTextDocument(vscode.Uri.file(answer.manifest));
+    case 'setup':
+      return vscode.env.openExternal(vscode.Uri.parse(answer.host ? HOSTS_URL : SETUP_URL));
+    case 'install':
+      return vscode.env.openExternal(vscode.Uri.parse(INSTALL_URL));
+    case 'settings':
+      return vscode.commands.executeCommand('workbench.action.openSettings', 'patina.path');
+    default:
+      return output.show(true);
+  }
+}
+
+/**
+ * Show a failed `which` answer: the front-end's message and hint, with the buttons
+ * that fix it. With `once`, only the first time this session for its host (or its
+ * kind, when it names none). A missing or old front-end is an error, since nothing
+ * works; a project's host that can't run is a warning. Resolves when it is answered.
+ */
+function tell(answer, { once = false } = {}) {
+  const key = F.warningKey(answer);
+  if (once && warned.has(key)) {
+    return Promise.resolve(undefined);
+  }
+  warned.add(key);
+  const text = F.message(answer);
+  output.warn(answer.said ? `${text} It said: ${answer.said}` : text);
+  const remedies = F.remedies(answer);
+  const labels = remedies.map((r) => buttonOf(r, answer));
+  const show = F.isFrontEndFailure(answer) ? vscode.window.showErrorMessage : vscode.window.showWarningMessage;
+  return Promise.resolve(show(text, ...labels)).then(
+    (choice) => {
+      const i = labels.indexOf(choice);
+      return i >= 0 ? remedy(remedies[i], answer) : undefined;
+    },
+    () => undefined
+  );
+}
+
+/**
+ * Link host `id` to a program (`patina hosts link <id> <file>`): `file`, else one the
+ * user picks. Then the answers are asked again and that host's server starts; the
+ * others are left running. Resolves to whether it linked.
+ */
+async function linkBuild(id, file) {
+  const front = frontEnd();
+  if (!front.command) {
+    tell(F.readWhich({}, { configured: front.configured }));
+    return false;
+  }
+  if (!file) {
+    const picked = await vscode.window.showOpenDialog({
+      title: `Patina: the ${id} host's program to link (patina-${id})`,
+      openLabel: 'Link',
+      canSelectFiles: true,
+      canSelectFolders: false,
+      canSelectMany: false,
+      filters: process.platform === 'win32' ? { Programs: ['exe', 'cmd', 'bat'], 'All files': ['*'] } : undefined,
+    });
+    if (!picked || !picked.length) {
+      return false;
+    }
+    file = picked[0].fsPath;
+  }
+  output.info(`Running ${front.command} hosts link ${id} ${file}`);
+  const result = await F.link(front.command, id, file);
+  if (!result.ok) {
+    output.error(result.message);
+    vscode.window.showErrorMessage(`Patina: \`patina hosts link ${id}\` failed: ${result.message}`, SHOW_OUTPUT).then(
+      (choice) => (choice === SHOW_OUTPUT ? output.show(true) : undefined),
+      () => {}
+    );
+    return false;
+  }
+  output.info(result.message);
+  vscode.window.showInformationMessage(`Patina: ${result.message}.`);
+  await linksChanged();
+  return true;
+}
+
+/** The front-end's links changed: ask it again, and start what can start now. */
+function linksChanged() {
+  forget();
+  failed.clear();
+  return schedule();
+}
 
 /**
  * The client's trace channel: the Patina log channel, with `patina.trace.server`
@@ -252,7 +360,7 @@ class PatinaClient extends LanguageClient {
  * The client's error handler: restart a server that stops, unless it never started
  * or stops four times in three minutes, and then say so instead of failing silently.
  */
-function errorHandler(command, setting) {
+function errorHandler(line) {
   const stops = [];
   let started = false;
   return {
@@ -274,8 +382,7 @@ function errorHandler(command, setting) {
       }
       if (stops.length >= 4) {
         explain(
-          `Patina: the language server (\`${command} lsp\`) stopped ${stops.length} times in three minutes, so it is not started again. The Patina output panel shows what it said; run "Patina: Restart language server" to try again.`,
-          setting
+          `Patina: the language server (\`${line}\`) stopped ${stops.length} times in three minutes, so it is not started again. The Patina output panel shows what it said; run "Patina: Restart language server" to try again.`
         );
         return { action: CloseAction.DoNotRestart, handled: true };
       }
@@ -324,8 +431,8 @@ function listener() {
 }
 
 /**
- * Whether what a server printed before it stopped says it is a patina with no `lsp`
- * command: it named `lsp` as a command it doesn't know, or printed a usage that
+ * Whether what a server printed before it stopped says its host's program has no
+ * `lsp` command: it named `lsp` as a command it doesn't know, or printed a usage that
  * doesn't list `lsp`.
  */
 function hasNoLsp(stderr) {
@@ -333,59 +440,38 @@ function hasNoLsp(stderr) {
   if (/\b(no|unknown|unrecognized|invalid)\s+(sub)?command\b\W{0,3}lsp\b/i.test(text)) {
     return true;
   }
-  return /^\s*usage:\s*patina\b/im.test(text) && !/\blsp\b/.test(text);
+  return /^\s*usage:\s*patina\S*\b/im.test(text) && !/\blsp\b/.test(text);
 }
 
-
-/** What `command --version` prints (stdout and stderr), asked once per command until a restart. */
-function versionOf(command) {
-  let answer = versions.get(command);
-  if (!answer) {
-    answer = new Promise((resolve) => {
-      const run = executable(command, ['--version']);
-      let text = '';
-      let child;
-      try {
-        child = cp.spawn(run.command, run.args, { ...run.options, windowsHide: true });
-      } catch {
-        resolve('');
-        return;
-      }
-      const timer = setTimeout(() => {
-        child.kill();
-        resolve(text);
-      }, VERSION_MS);
-      const done = () => {
-        clearTimeout(timer);
-        resolve(text);
-      };
-      child.stdout.on('data', (d) => (text += d));
-      child.stderr.on('data', (d) => (text += d));
-      child.on('error', done);
-      child.on('close', done);
-    });
-    versions.set(command, answer);
-  }
-  return answer;
+/** `command` and `args` as one line to show. */
+function display(command, args) {
+  return [command, ...args].map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(' ');
 }
 
 /**
- * The binary that serves `host`'s projects (undefined: files in no project), as the
- * settings name it: `patina.hosts`'s entry for the host, else `patina.path` with
- * `patina.server.extraArgs`. `own` says it came from `patina.hosts`.
+ * `patina.server.extraArgs`: the arguments added after `lsp`, by host id. The old form,
+ * one list for every server, is not used, and the output panel says so once.
  */
-function binaryFor(config, host) {
-  const hosts = config.get('hosts') || {};
-  const entry = host !== undefined && Object.prototype.hasOwnProperty.call(hosts, host) ? hosts[host] : undefined;
-  if (typeof entry === 'string' && entry.trim()) {
-    return { configured: entry, setting: `patina.hosts.${host}`, args: ['lsp'], own: true };
+function extraArgs(config) {
+  const value = config.get('server.extraArgs');
+  if (Array.isArray(value)) {
+    if (value.length && !extraArgsTold) {
+      extraArgsTold = true;
+      output.warn(
+        '"patina.server.extraArgs" is a list, which it no longer is: it is the arguments for each host by its id, such as { "manifold": ["--engine", "<checkout>"] }. The list is not used.'
+      );
+    }
+    return {};
   }
-  return {
-    configured: config.get('path') || 'patina',
-    setting: 'patina.path',
-    args: ['lsp', ...(config.get('server.extraArgs') || [])],
-    own: false,
-  };
+  const out = {};
+  if (value && typeof value === 'object') {
+    for (const [host, args] of Object.entries(value)) {
+      if (Array.isArray(args)) {
+        out[host] = args.map(String);
+      }
+    }
+  }
+  return out;
 }
 
 /** A document filter for the Patina files under `dir`. */
@@ -395,21 +481,13 @@ function under(dir) {
 
 /** The documents a server takes (see `plan`). */
 function selectorOf(spec) {
-  const untitled = { scheme: 'untitled', language: 'patina' };
   if (spec.catchAll) {
-    return [{ scheme: 'file', language: 'patina' }, untitled];
+    return [
+      { scheme: 'file', language: 'patina' },
+      { scheme: 'untitled', language: 'patina' },
+    ];
   }
-  const selector = [...spec.roots.values()].sort().map(under);
-  if (spec.isDefault) {
-    selector.push(untitled);
-  }
-  return selector;
-}
-
-/** `project`, remembered as a known project. */
-function remember(project) {
-  projects.set(pathKey(project.root), project);
-  return project;
+  return [...spec.roots.values()].sort().map(under);
 }
 
 /** The open Patina documents a server could take: saved files and untitled ones. */
@@ -420,120 +498,132 @@ function patinaDocuments() {
 }
 
 /**
- * The servers the settings and projects call for, by key, and where each open Patina
- * file goes. A server's key is its command line. Each takes the projects whose host
- * it serves (`roots`); the one `patina.path` names (`isDefault`) takes untitled files
- * too, and every file (`catchAll`) when every project goes to it. A server is
- * `needed` when an open file goes to it. A host other than Manifold with no
- * `patina.hosts` entry, whose fallback `patina.path` is Manifold's, is `refused`: its
- * files go nowhere.
+ * The servers the projects call for, by key, where each open Patina file goes, the
+ * projects known, and the failures the open files met.
  *
- * A saved file in no project goes to `patina.path`'s server only when that server
- * takes every file. Otherwise it goes to none (`loose`): the servers' selectors name
- * folders, and naming each such file would restart a server for it. Such files are
- * mostly a server's own (a host's prelude or a dependency's surface, which a
- * definition opens from a temporary folder), and the other host's server must not
- * be sent those.
+ * Every folder holding a manifest, and every open file's folder, is asked about
+ * (`answerFor`). A project is the folder an answer names; it is `ok` when the
+ * front-end can run its host. One server runs per host with an `ok` project,
+ * `patina --host <id> lsp` plus `patina.server.extraArgs[<id>]`, and takes that host's
+ * projects (`roots`). Its key holds the front-end, the host, the host's program and
+ * the arguments, so a link to another program, or other arguments, restart it. A
+ * server is `needed` when an open file goes to it.
  *
- * A project inside another project's folder that a different server takes would be
- * matched by both selectors; the two servers would both see its files.
+ * When every project in the workspace is one host's, and each can run, that host's
+ * server takes every file (`catchAll`): untitled files, and saved files in no
+ * project, which are mostly a server's own (a host's prelude or a dependency's
+ * surface, which a definition opens from a temporary folder). Otherwise such a file
+ * goes to none (`loose`): the servers' selectors name folders, and naming each such
+ * file would restart a server for it; and the other host's server must not be sent
+ * those.
+ *
+ * A project inside another project's folder whose host differs would be matched by
+ * both selectors; the two servers would both see its files.
  */
 async function plan() {
+  const front = frontEnd();
   const config = vscode.workspace.getConfiguration('patina');
-  const specs = new Map();
-  const byHost = new Map();
-  async function serverFor(host) {
-    const id = host === undefined ? '' : `:${host}`;
-    if (byHost.has(id)) {
-      return byHost.get(id);
-    }
-    const binary = binaryFor(config, host);
-    const command = findBinary(binary.configured);
-    let got;
-    if (
-      host !== undefined &&
-      host !== MANIFOLD &&
-      !binary.own &&
-      command &&
-      isManifoldVersion(await versionOf(command))
-    ) {
-      got = { refused: command };
-    } else {
-      const key = command
-        ? [pathKey(command), ...binary.args].join('\0')
-        : ['missing', binary.configured, ...binary.args].join('\0');
-      let spec = specs.get(key);
-      if (!spec) {
-        spec = {
-          key,
-          command,
-          configured: binary.configured,
-          setting: binary.setting,
-          args: binary.args,
-          hosts: new Set(),
-          roots: new Map(),
-          isDefault: false,
-          needed: false,
-        };
-        specs.set(key, spec);
-      }
-      if (host === undefined) {
-        spec.isDefault = true;
-      } else {
-        spec.hosts.add(host);
-      }
-      got = { spec };
-    }
-    byHost.set(id, got);
-    return got;
-  }
-
-  const fallback = (await serverFor(undefined)).spec;
-  const docs = patinaDocuments().map((doc) => ({
-    doc,
-    project: doc.uri.scheme === 'file' ? projectOf(doc.uri.fsPath) : undefined,
-  }));
-  for (const { project } of docs) {
-    if (project) {
-      remember(project);
+  const docs = patinaDocuments();
+  const dirs = new Map(candidates);
+  for (const doc of docs) {
+    if (doc.uri.scheme === 'file') {
+      const dir = path.dirname(doc.uri.fsPath);
+      dirs.set(F.pathKey(dir), dir);
     }
   }
-  let allDefault = true;
-  for (const project of projects.values()) {
-    const got = await serverFor(project.host);
-    if (got.spec) {
-      got.spec.roots.set(pathKey(project.root), project.root);
-    }
-    if (got.spec !== fallback) {
-      allDefault = false;
-    }
-  }
-  const next = new Map();
-  const refused = new Map();
-  for (const { doc, project } of docs) {
-    if (!project && doc.uri.scheme === 'file' && !allDefault) {
-      next.set(doc.uri.toString(), { host: undefined, root: undefined, key: undefined, loose: true });
+  const got = new Map();
+  await Promise.all(
+    [...dirs].map(async ([key, dir]) => {
+      got.set(key, await answerFor(dir));
+    })
+  );
+  const projects = new Map();
+  let problems = false;
+  for (const answer of got.values()) {
+    if (!answer.project) {
       continue;
     }
-    const got = await serverFor(project?.host);
-    if (got.spec) {
-      got.spec.needed = true;
-    } else if (!refused.has(project.host)) {
-      refused.set(project.host, { command: got.refused, root: project.root });
+    if (!answer.ok) {
+      problems = true;
     }
-    next.set(doc.uri.toString(), {
-      host: project?.host,
-      root: project?.root,
-      key: got.spec?.key,
-      refused: got.refused,
-    });
+    if (!answer.host) {
+      continue;
+    }
+    const key = F.pathKey(answer.project);
+    const was = projects.get(key);
+    if (!was || (answer.ok && !was.ok)) {
+      projects.set(key, {
+        root: answer.project,
+        host: answer.host,
+        ok: answer.ok,
+        program: answer.program,
+        found: answer.found,
+        manifest: answer.manifest,
+        answer,
+      });
+    }
+  }
+  const extra = extraArgs(config);
+  const specs = new Map();
+  const byHost = new Map();
+  for (const project of projects.values()) {
+    if (!project.ok) {
+      continue;
+    }
+    let spec = byHost.get(project.host);
+    if (!spec) {
+      const args = ['--host', project.host, 'lsp', ...(extra[project.host] || [])];
+      spec = {
+        key: [F.pathKey(front.command), project.host, F.pathKey(project.program), ...args].join('\0'),
+        host: project.host,
+        command: front.command,
+        program: project.program,
+        found: project.found,
+        args,
+        roots: new Map(),
+        needed: false,
+      };
+      byHost.set(project.host, spec);
+      specs.set(spec.key, spec);
+    }
+    spec.roots.set(F.pathKey(project.root), project.root);
+  }
+  const hosts = new Set([...projects.values()].map((p) => p.host));
+  const only = hosts.size === 1 && !problems ? byHost.get([...hosts][0]) : undefined;
+  const next = new Map();
+  const failures = [];
+  for (const doc of docs) {
+    const uri = doc.uri.toString();
+    const answer = doc.uri.scheme === 'file' ? got.get(F.pathKey(path.dirname(doc.uri.fsPath))) : undefined;
+    if (answer && answer.ok && answer.project) {
+      const spec = byHost.get(answer.host);
+      spec.needed = true;
+      next.set(uri, {
+        host: answer.host,
+        root: answer.project,
+        program: answer.program,
+        found: answer.found,
+        key: spec.key,
+      });
+    } else if (!answer || answer.kind === 'no-project') {
+      // An untitled file, or a saved one in no project.
+      if (only) {
+        only.needed = true;
+        next.set(uri, { host: undefined, root: undefined, program: only.program, found: only.found, key: only.key });
+      } else {
+        next.set(uri, { loose: true, answer });
+      }
+    } else {
+      failures.push(answer);
+      next.set(uri, { host: answer.host, root: answer.project, failure: answer });
+    }
   }
   for (const spec of specs.values()) {
-    spec.catchAll = spec === fallback && allDefault;
+    spec.catchAll = spec === only;
     spec.selector = selectorOf(spec);
     spec.signature = JSON.stringify(spec.selector);
   }
-  return { specs, routes: next, refused };
+  return { specs, routes: next, failures, projects };
 }
 
 /** What a server serves, for the output panel. */
@@ -541,36 +631,15 @@ function describe(spec) {
   if (spec.catchAll) {
     return 'every Patina file';
   }
-  const parts = [];
-  const hosts = [...spec.hosts].sort().join(', ');
-  if (spec.roots.size) {
-    parts.push(`${hosts || 'the'} projects in ${[...spec.roots.values()].sort().join(', ')}`);
-  }
-  if (spec.isDefault) {
-    parts.push('untitled files');
-  }
-  return parts.join('; ');
+  return `the ${spec.host} projects in ${[...spec.roots.values()].sort().join(', ')}`;
 }
 
 /** Start the server `spec` describes. Says why when it can't. */
 async function startServer(spec) {
-  const { command, configured, setting, args } = spec;
-  if (!command) {
-    const where = configured.includes('/') || configured.includes('\\') ? '' : ' on the PATH';
-    output.warn(`No \`${configured}\` found${where}.`);
-    const fix =
-      setting === 'patina.path'
-        ? 'Install Patina or build it from patina-lang, then put it on your PATH or set "patina.path" to the binary.'
-        : `Set "${setting}" to the binary.`;
-    explain(
-      `Patina: no \`${configured}\` command was found, so errors, completion and formatting are off. ${fix}`,
-      setting
-    );
-    failed.add(spec.key);
-    return;
-  }
-  const run = executable(command, args);
-  const handler = errorHandler(command, setting);
+  const { command, args } = spec;
+  const line = display(path.basename(command), args);
+  const run = F.executable(command, args);
+  const handler = errorHandler(line);
   const heard = listener();
   const files = spec.catchAll
     ? [vscode.workspace.createFileSystemWatcher(WATCHED)]
@@ -578,10 +647,9 @@ async function startServer(spec) {
         vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root), WATCHED))
       );
   const server = { ...spec, client: undefined, watchers: files, sent: new Set() };
-  const hosts = [...spec.hosts].sort().join(', ');
   const next = new PatinaClient(
     'patina',
-    spec.isDefault || !hosts ? 'Patina' : `Patina (${hosts})`,
+    `Patina (${spec.host})`,
     { run, debug: run },
     {
       documentSelector: spec.selector,
@@ -598,7 +666,7 @@ async function startServer(spec) {
       },
     }
   );
-  output.info(`Starting ${command} ${args.join(' ')} for ${describe(spec)}`);
+  output.info(`Starting ${display(command, args)} for ${describe(spec)}: the ${spec.host} host's program is ${spec.program} (${spec.found})`);
   const began = Date.now();
   next.starting = true;
   try {
@@ -622,14 +690,13 @@ async function startServer(spec) {
     output.error(`The server did not start: ${reason}`);
     if (Date.now() - began < QUICK_EXIT_MS && hasNoLsp(heard.stderr)) {
       explain(
-        `Patina: \`${command}\` has no \`lsp\` command, so it was built before editor support. Update it, or point "${setting}" at a patina that has \`lsp\`.`,
-        setting
+        `Patina: the ${spec.host} host's program (${spec.program}) has no \`lsp\` command, so it was built before editor support. Update it.`
       );
     } else {
       const said = heard.stderr.filter((l) => l.trim()).slice(-3).join(' / ');
       explain(
-        `Patina: \`${command} ${args.join(' ')}\` did not start: ${said || reason}. The Patina output panel shows the details.`,
-        setting
+        `Patina: \`${line}\` did not start: ${said || reason}. The Patina output panel shows the details.`,
+        'patina.server.extraArgs'
       );
     }
   } finally {
@@ -640,10 +707,10 @@ async function startServer(spec) {
 /** Stop `server`'s client and its file watchers. */
 async function stopServer(server) {
   servers.delete(server.key);
-  const running = server.client;
-  if (running && running.state !== State.Stopped) {
+  const client = server.client;
+  if (client && client.state !== State.Stopped) {
     try {
-      await running.stop();
+      await client.stop();
     } catch {
       // Already gone.
     }
@@ -653,58 +720,35 @@ async function stopServer(server) {
   }
 }
 
-/** Tell the user, once a session, that `host`'s files go to no server, and how to fix it. */
-function warnRefused(host, command) {
-  if (warned.has(host)) {
-    return;
-  }
-  warned.add(host);
-  const message =
-    host === TOY
-      ? `Patina: toy projects need the toy \`patina\`, and "patina.path" is Manifold's (\`${command}\`), so toy files aren't checked. Build the toy's \`patina\` from patina-lang and set "patina.hosts.toy" to it.`
-      : `Patina: projects for the host \`${host}\` need that host's \`patina\`, and "patina.path" is Manifold's (\`${command}\`), so their files aren't checked. Set "patina.hosts.${host}" to that host's \`patina\`.`;
-  output.warn(message);
-  vscode.window.showWarningMessage(message, OPEN_SETTING, OPEN_SETUP).then(
-    async (choice) => {
-      if (choice === OPEN_SETTING) {
-        await vscode.commands.executeCommand('workbench.action.openSettings', 'patina.hosts');
-      } else if (choice === OPEN_SETUP) {
-        await vscode.env.openExternal(vscode.Uri.parse(HOSTS_URL));
-      }
-    },
-    () => {}
-  );
-}
-
 /**
  * Bring the running servers in line with the settings, the projects and the open
  * files: stop each server no longer called for, restart each whose documents changed,
- * start each an open file needs, and say once which hosts have no server.
+ * start each an open file needs, and say once a session what stops the others.
  */
 async function reconcile() {
-  const { specs, routes: next, refused } = await plan();
+  const { specs, routes: next, failures, projects } = await plan();
   const restart = new Set();
   for (const server of [...servers.values()]) {
     const spec = specs.get(server.key);
     if (!spec || spec.signature !== server.signature) {
       if (spec) {
         restart.add(spec.key);
-        output.info(`Restarting ${server.command} for the projects it serves now.`);
+        output.info(`Restarting the ${server.host} server for the projects it serves now.`);
       } else {
-        output.info(`Stopping ${server.command}: no project needs it now.`);
+        output.info(`Stopping the ${server.host} server: no open file needs it as it was.`);
       }
       await stopServer(server);
     }
   }
   routes = next;
+  known = projects;
   for (const spec of specs.values()) {
-    const held = spec.command && paused.has(pathKey(spec.command));
-    if ((spec.needed || restart.has(spec.key)) && !servers.has(spec.key) && !failed.has(spec.key) && !held) {
+    if ((spec.needed || restart.has(spec.key)) && !servers.has(spec.key) && !failed.has(spec.key) && !paused.has(spec.host)) {
       await startServer(spec);
     }
   }
-  for (const [host, { command }] of refused) {
-    warnRefused(host, command);
+  for (const answer of failures) {
+    tell(answer, { once: true });
   }
   updateStatus();
 }
@@ -726,7 +770,7 @@ function schedule() {
   return queue;
 }
 
-/** Stop every server and start what the open files need again, reading the settings and binaries afresh. */
+/** Stop every server and start what the open files need again, asking the front-end afresh. */
 function restartAll() {
   queue = queue
     .then(async () => {
@@ -734,7 +778,13 @@ function restartAll() {
         await stopServer(server);
       }
       failed.clear();
-      versions.clear();
+      forget();
+      // A missing or old front-end is said again: the restart asks for it.
+      for (const key of [...warned]) {
+        if (key.startsWith(`kind:${F.NO_FRONT_END}`) || key.startsWith(`kind:${F.OLD_FRONT_END}`)) {
+          warned.delete(key);
+        }
+      }
       await reconcile();
     })
     .catch((e) => {
@@ -744,19 +794,18 @@ function restartAll() {
 }
 
 /**
- * Stop each server running `command`, and start none until `resumeServers(command)`:
- * for a command about to be replaced, which Windows can't do while it runs. Resolves
+ * Stop the server of host `id`, and start none for it until `resumeHost(id)`: for a
+ * host program about to be replaced, which Windows can't do while it runs. Resolves
  * to how many it stopped.
  */
-function pauseServers(command) {
-  const key = pathKey(command);
-  paused.add(key);
+function pauseHost(id) {
+  paused.add(id);
   let stopped = 0;
   queue = queue
     .then(async () => {
       for (const server of [...servers.values()]) {
-        if (server.command && pathKey(server.command) === key) {
-          output.info(`Stopping ${server.command} while it is replaced.`);
+        if (server.host === id) {
+          output.info(`Stopping the ${id} server while its program is replaced.`);
           await stopServer(server);
           stopped++;
         }
@@ -769,31 +818,23 @@ function pauseServers(command) {
   return queue.then(() => stopped);
 }
 
-/** Start what the open files need of `command` again, reading it afresh (see `pauseServers`). */
-function resumeServers(command) {
-  const key = pathKey(command);
-  paused.delete(key);
+/** Start what the open files need of host `id` again, asking the front-end afresh (see `pauseHost`). */
+function resumeHost(id) {
+  paused.delete(id);
   for (const k of [...failed]) {
-    if (k.split('\0')[0] === key) {
+    if (k.split('\0')[1] === id) {
       failed.delete(k);
     }
   }
-  versions.delete(command);
+  forget();
   return schedule();
-}
-
-/** The `patina` for `host`'s projects, as the settings name it, and where it is (`command`), if found. */
-function binaryOf(host) {
-  const binary = binaryFor(vscode.workspace.getConfiguration('patina'), host);
-  return { ...binary, command: findBinary(binary.configured) };
 }
 
 /** Set the context keys the menus read: the active file's host and the projects' actions. */
 function updateContext() {
   const doc = vscode.window.activeTextEditor?.document;
-  const active =
-    doc && doc.languageId === 'patina' && doc.uri.scheme === 'file' ? projectOf(doc.uri.fsPath) : undefined;
-  const keys = contextKeys(projects.values(), active?.host);
+  const route = doc && doc.languageId === 'patina' ? routes.get(doc.uri.toString()) : undefined;
+  const keys = contextKeys(known.values(), route?.host);
   for (const [name, value] of Object.entries(keys)) {
     const was = contextSet.get(name);
     if (JSON.stringify(was) !== JSON.stringify(value)) {
@@ -809,7 +850,20 @@ function serverOf(uri) {
   return route && route.key !== undefined ? servers.get(route.key) : undefined;
 }
 
-/** Show which `patina` serves the active file, in the status bar. */
+/** The lines of the status item's tooltip that say where a file's server comes from. */
+function where(route) {
+  const lines = [];
+  if (route.host) {
+    lines.push(`Host: ${route.host}`);
+  }
+  if (route.program) {
+    lines.push(`Program: ${route.program} (${F.foundText(route.found)})`);
+  }
+  lines.push(route.root ? `Project: ${route.root}` : 'Project: none; the file is in no project');
+  return lines;
+}
+
+/** Show which host serves the active file, in the status bar. */
 function updateStatus() {
   if (!status) {
     return;
@@ -822,33 +876,39 @@ function updateStatus() {
   }
   const route = routes.get(doc.uri.toString());
   const label = route ? route.host || 'no project' : '…';
-  const where = route && route.root ? `The ${route.host} project in ${route.root}` : 'A file in no project';
   const server = serverOf(doc.uri);
   status.command = 'patina.showActions';
-  if (route && route.loose) {
+  let lines;
+  if (!route) {
+    status.text = `$(sync~spin) Patina: ${label}`;
+    lines = ['Asking patina which host serves this file.'];
+  } else if (route.loose) {
     status.text = `$(circle-slash) Patina: ${label}`;
-    status.tooltip = `${where}: not checked. In a workspace whose projects use more than one \`patina\`, a file outside every project goes to none; move it into a project's folder.`;
-  } else if (route && route.refused) {
+    lines = [
+      ...where(route),
+      "Not checked: in a workspace whose projects aren't all one host's, a file outside every project goes to no server. Move it into a project's folder.",
+    ];
+  } else if (route.failure) {
     status.text = `$(warning) Patina: ${label}`;
-    status.tooltip = `${where}. No server: "patina.path" is Manifold's \`patina\`; set "patina.hosts.${route.host}" to the ${route.host}'s \`patina\`.`;
+    lines = [...where(route), `No server: ${F.message(route.failure).replace(/^Patina: /, '')}`];
   } else if (server && server.client && server.client.isRunning()) {
     status.text = `Patina: ${label}`;
-    status.tooltip = `${where}, served by ${server.command} ${server.args.join(' ')}`;
-  } else if (route && route.key !== undefined && paused.has(route.key.split('\0')[0])) {
+    lines = [...where(route), `Server: ${display('patina', server.args)}, running`];
+  } else if (route.host && paused.has(route.host)) {
     status.text = `$(sync~spin) Patina: ${label}`;
-    status.tooltip = `${where}. Its \`patina\` is being replaced; its server starts again when that is done.`;
-  } else if (route && route.key !== undefined && failed.has(route.key)) {
+    lines = [...where(route), "Server: stopped while the host's program is rebuilt; it starts again when that is done."];
+  } else if (route.key !== undefined && failed.has(route.key)) {
     status.text = `$(error) Patina: ${label}`;
-    status.tooltip = `${where}. Its server did not start: the Patina output panel says why.`;
+    lines = [...where(route), "Server: it did not start; the Patina output panel says why."];
   } else {
     status.text = `$(sync~spin) Patina: ${label}`;
-    status.tooltip = `${where}. Its server is starting.`;
+    lines = [...where(route), 'Server: starting.'];
   }
-  status.tooltip += '\n\nClick for the Patina commands.';
+  status.tooltip = `${lines.join('\n')}\n\nClick for the Patina commands.`;
   status.show();
 }
 
-/** Every project in the workspace's folders, found once at the start. */
+/** Every folder in the workspace holding a manifest, found once at the start. */
 async function scan() {
   const manifests = await vscode.workspace.findFiles(
     '**/{mod.toml,patina.toml}',
@@ -856,23 +916,50 @@ async function scan() {
     5000
   );
   for (const uri of manifests) {
-    const project = projectAt(path.dirname(uri.fsPath));
-    if (project) {
-      remember(project);
-    }
+    const dir = path.dirname(uri.fsPath);
+    candidates.set(F.pathKey(dir), dir);
   }
 }
 
-/** A manifest made, changed or removed: the project in its folder, as it is now. */
+/** A manifest made, changed or removed: every answer is asked again, since any may be its. */
 function manifestChanged(uri) {
   const dir = path.dirname(uri.fsPath);
-  const project = projectAt(dir);
-  if (project) {
-    remember(project);
+  const key = F.pathKey(dir);
+  const held = ['mod.toml', 'patina.toml'].some((name) => {
+    try {
+      return fs.statSync(path.join(dir, name)).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (held) {
+    candidates.set(key, dir);
   } else {
-    projects.delete(pathKey(dir));
+    candidates.delete(key);
   }
+  forget();
   schedule();
+}
+
+/** Watch the front-end's links file (`hosts.toml`), which a terminal's `patina hosts link` changes. */
+function watchLinks() {
+  const dir = F.configDir(process.env);
+  if (!dir) {
+    return { dispose() {} };
+  }
+  const file = path.join(dir, 'hosts.toml');
+  const changed = (now, before) => {
+    if (now.mtimeMs !== before.mtimeMs || now.size !== before.size) {
+      output.info(`${file} changed: asking patina again which program runs each host.`);
+      linksChanged();
+    }
+  };
+  fs.watchFile(file, { interval: 1000, persistent: false }, changed);
+  return {
+    dispose() {
+      fs.unwatchFile(file, changed);
+    },
+  };
 }
 
 async function activate(context) {
@@ -889,14 +976,14 @@ async function activate(context) {
     manifests.onDidCreate(manifestChanged),
     manifests.onDidChange(manifestChanged),
     manifests.onDidDelete(manifestChanged),
+    watchLinks(),
     vscode.commands.registerCommand('patina.restartServer', restartAll),
     vscode.commands.registerCommand('patina.showOutput', () => output.show(true)),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (
-        e.affectsConfiguration('patina.path') ||
-        e.affectsConfiguration('patina.server') ||
-        e.affectsConfiguration('patina.hosts')
-      ) {
+      if (e.affectsConfiguration('patina.path')) {
+        forget();
+        schedule();
+      } else if (e.affectsConfiguration('patina.server')) {
         schedule();
       }
     }),
@@ -910,20 +997,24 @@ async function activate(context) {
   const actions = commands.register(context, {
     output,
     settled: () => queue,
-    projects: () => [...projects.values()],
-    binary: binaryOf,
-    versionOf,
-    pause: pauseServers,
-    resume: resumeServers,
+    projects: () => [...known.values()],
+    resolve: answerForPath,
+    whichHost: (id) => {
+      const front = frontEnd();
+      return F.which(front.command, os.homedir(), { configured: front.configured, host: id });
+    },
+    front: frontEnd,
+    pause: pauseHost,
+    resume: resumeHost,
+    tell,
+    linkBuild,
     explain,
-    executable,
+    executable: F.executable,
     routeOf: (uri) => routes.get(uri.toString()),
   });
-  queue = queue
-    .then(scan)
-    .catch((e) => {
-      output.warn(`Looking for projects failed: ${e && e.message ? e.message : e}`);
-    });
+  queue = queue.then(scan).catch((e) => {
+    output.warn(`Looking for projects failed: ${e && e.message ? e.message : e}`);
+  });
   await schedule();
   // What the integration tests look at.
   return {
@@ -932,12 +1023,14 @@ async function activate(context) {
       const doc = vscode.window.activeTextEditor?.document;
       return doc ? serverOf(doc.uri)?.client : undefined;
     },
-    /** Each running server: its command line, hosts, folders, client, and the files sent to it. */
+    /** Each running server: its host, command line, host program, folders, client, and the files sent to it. */
     get servers() {
       return [...servers.values()].map((s) => ({
+        host: s.host,
         command: s.command,
         args: s.args,
-        hosts: [...s.hosts],
+        program: s.program,
+        found: s.found,
         roots: [...s.roots.values()],
         catchAll: s.catchAll,
         client: s.client,
@@ -945,8 +1038,9 @@ async function activate(context) {
       }));
     },
     /**
-     * Where `uri`'s file went: its host and project folder, its server's command, or
-     * that it went to none, its host refused or the file in no project.
+     * Where `uri`'s file went: its host, project folder and host program, the
+     * front-end that runs its server (`command`), or why it went to none (`failure`,
+     * the kind of `which`'s answer, or `loose`: in no project).
      */
     route(uri) {
       const route = routes.get(uri.toString());
@@ -956,12 +1050,16 @@ async function activate(context) {
       return {
         host: route.host,
         root: route.root,
-        refused: !!route.refused,
+        program: route.program,
+        found: route.found,
+        failure: route.failure ? route.failure.kind : undefined,
         loose: !!route.loose,
         command: serverOf(uri)?.command,
       };
     },
-    /** The status bar item's text, and whether it shows. */
+    /** What `patina which` answered for a folder (asked now if it wasn't). */
+    which: answerFor,
+    /** The status bar item's text, tooltip and command. */
     get status() {
       return { text: status.text, tooltip: status.tooltip, command: status.command };
     },
@@ -988,4 +1086,4 @@ async function deactivate() {
   }
 }
 
-module.exports = { activate, deactivate, findBinary, hasNoLsp };
+module.exports = { activate, deactivate, hasNoLsp };

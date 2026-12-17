@@ -21,7 +21,15 @@ what this page left open:
 - `patina which --json` prints its failures as JSON on standard output, with a `kind`,
   and exits 2, as every front-end failure does.
 
-Still to do: patina-manifold's rename and its `patina` binary, and the extension's 0.4.0.
+The extension's 0.4.0 is built (branch `feat/vscode-front`): `patina.path` is the
+front-end and `patina.hosts` is gone; each folder's host comes from `patina which
+--json`; one server per host, `patina --host <id> lsp`; a host that can't run gets the
+front-end's message with "Link a build…" (`patina hosts link`); the extension watches
+`hosts.toml`, so a link made in a terminal restarts that host's server alone. Its
+integration tests run Manifold through a stand-in `patina-manifold` until the real one
+ships.
+
+Still to do: patina-manifold's rename and its `patina` binary.
 
 **Goal:** a person types `patina run`, `patina check` or `patina build` in any project and
 the right host does it, whichever hosts they have installed. The terminal and the editor

@@ -1,8 +1,8 @@
 {
   "name": "patina",
   "displayName": "Patina",
-  "description": "The Patina language: syntax colouring; errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from `patina lsp`; and commands, buttons and tasks to check, run, build, watch and format a project, and to update `patina`.",
-  "version": "0.3.0",
+  "description": "The Patina language: syntax colouring; errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from each host's language server, started through the `patina` command; and commands, buttons and tasks to check, run, build, watch and format a project, and to update `patina`.",
+  "version": "0.4.0",
   "publisher": "manifoldgames",
   "license": "MIT",
   "homepage": "https://patinalang.org/book/editor-setup.html",
@@ -243,7 +243,7 @@
               "`patina build <project>`: a Manifold mod",
               "`patina watch <project>`: a Manifold mod, rebuilt as you save",
               "`patina fmt <project>`",
-              "`git pull --ff-only` and `cargo build -p patina-toy --bin patina-toy` in the toy patina's checkout",
+              "`git pull --ff-only` and `cargo build -p patina-toy --bin patina-toy` in the checkout the toy's program was built in",
               "Manifold's installer, run again"
             ],
             "description": "What to run."
@@ -319,25 +319,19 @@
         "patina.path": {
           "type": "string",
           "default": "patina",
-          "markdownDescription": "The `patina` command that serves the language server (`patina lsp`), for Manifold mods, for every host `#patina.hosts#` has no entry for, and for files in no project (while it serves every project in the workspace). A bare name is looked up on your `PATH`; a path may start with `~` or `${workspaceFolder}`, and a relative path is read from the first workspace folder.",
-          "scope": "machine-overridable"
-        },
-        "patina.hosts": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "default": {},
-          "markdownDescription": "The `patina` for each host's projects, by host: `toy` for a project whose `patina.toml` says `host = \"toy\"` (or names no host), `manifold` for a mod with a `mod.toml`, or another host's name. A file is served by the `patina` of the nearest project above it. A host with no entry uses `#patina.path#`. Paths are read as `#patina.path#` reads them. In the Settings editor, add an item `toy` whose value is the path as you would type it anywhere: `C:\\src\\patina-lang\\target\\debug\\patina-toy.exe` (one backslash between folders, or use `/`). In `settings.json`, JSON writes each backslash twice: `\"patina.hosts\": { \"toy\": \"C:\\\\src\\\\patina-lang\\\\target\\\\debug\\\\patina-toy.exe\" }`.",
+          "markdownDescription": "The `patina` command, the front-end that runs each project's host. The extension asks it which host serves each project (`patina which`), starts each host's language server through it (`patina --host <id> lsp`), and runs the commands and tasks through it. A bare name is looked up on your `PATH`; a path may start with `~` or `${workspaceFolder}`, and a relative path is read from the first workspace folder. To use a development build of a host, link it in a terminal: `patina hosts link toy <path to patina-toy>`.",
           "scope": "machine-overridable"
         },
         "patina.server.extraArgs": {
-          "type": "array",
-          "items": {
-            "type": "string"
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
-          "default": [],
-          "markdownDescription": "Arguments added after `patina lsp` for the `#patina.path#` server, such as Manifold's `--engine <checkout>`. A `#patina.hosts#` entry's server gets none.",
+          "default": {},
+          "markdownDescription": "Arguments added after `lsp` for each host's language server, by host id, such as Manifold's `--engine <checkout>`: `{ \"manifold\": [\"--engine\", \"C:/src/manifold\"] }`. A host with no entry gets none.",
           "scope": "machine-overridable"
         },
         "patina.trace.server": {
@@ -360,7 +354,7 @@
     }
   },
   "scripts": {
-    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js && node tests/projects.js && node tests/actions.js",
+    "test": "vscode-tmgrammar-test \"tests/grammar/*.pta.test\" && node tests/scan.js && node tests/front.js && node tests/actions.js",
     "test:integration": "node tests/integration/run.js"
   },
   "dependencies": {
