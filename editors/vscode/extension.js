@@ -17,8 +17,8 @@
 // broken link) gets no server, and the front-end's own message says why, once a
 // session, with buttons to fix it.
 //
-// The commands and tasks that check, run, build, watch and format a project, and
-// update the toy's or Manifold's patina, are in commands.js; what they run is in
+// The commands and tasks that make, check, run, build, watch and format a project,
+// and update the toy's or Manifold's patina, are in commands.js; what they run is in
 // actions.js.
 
 'use strict';
@@ -207,7 +207,9 @@ async function remedy(which, answer) {
     case 'manifest':
       return vscode.window.showTextDocument(vscode.Uri.file(answer.manifest));
     case 'setup':
-      return vscode.env.openExternal(vscode.Uri.parse(answer.host ? HOSTS_URL : SETUP_URL));
+      return vscode.env.openExternal(
+        vscode.Uri.parse(answer.host || ['no-hosts', 'no-maker'].includes(answer.kind) ? HOSTS_URL : SETUP_URL)
+      );
     case 'install':
       return vscode.env.openExternal(vscode.Uri.parse(INSTALL_URL));
     case 'settings':
@@ -1012,6 +1014,8 @@ async function activate(context) {
     executable: F.executable,
     routeOf: (uri) => routes.get(uri.toString()),
   });
+  // A project "New project…" made, opened in this window: show its script.
+  const made = commands.showMade(context).catch(() => undefined);
   queue = queue.then(scan).catch((e) => {
     output.warn(`Looking for projects failed: ${e && e.message ? e.message : e}`);
   });
@@ -1077,6 +1081,16 @@ async function activate(context) {
     },
     /** The task the command for `action` would run, on `project` (`{ root, host }`). */
     taskFor: actions.taskFor,
+    /** "New project…", resolving to what it made (`{ folder, host, file, opened }`), if anything. */
+    newProject: actions.newProject,
+    /** The script a project just made leaves for the window that opens it to show, if any. */
+    get madePending() {
+      return context.globalState.get(commands.MADE_KEY);
+    },
+    /** Resolves to the script this window showed at its start, of a project just made, if any. */
+    made() {
+      return made;
+    },
   };
 }
 

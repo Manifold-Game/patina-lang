@@ -12,8 +12,8 @@ for each project's host, which gives you:
 - rename;
 - formatting, the same as `patina fmt`.
 
-It also has commands and buttons to check, run, build, watch and format a project, and
-to update `patina`, so everyday work needs no terminal (see
+It also has commands and buttons to make a new project, to check, run, build, watch and
+format one, and to update `patina`, so everyday work needs no terminal (see
 [Commands and buttons](#commands-and-buttons)).
 
 ## Requirements
@@ -54,7 +54,7 @@ has a **Link a build…** button that does the same, from a file you pick.
 The extension isn't on the Marketplace yet. Install it from its `.vsix` file:
 
 ```sh
-code --install-extension patina-0.4.0.vsix
+code --install-extension patina-0.5.0.vsix
 ```
 
 or, in VS Code, open the Extensions view, choose **…** at its top, then
@@ -144,6 +144,7 @@ no project file active, it asks which project when the workspace has more than o
 
 | Command | What it does |
 |---|---|
+| **New project…** | `patina new <folder> --host <id>`: the host picked from those `patina hosts --json` lists that make projects (no pick when there is one), the folder from a save dialog; then the folder opened here, in a new window, or added to the workspace, with its first script shown |
 | **Check project** | `patina check <project>` |
 | **Run project** | `patina run <project>`, for toy projects |
 | **Run project for N ticks…** | asks how many, then `patina run <project> --ticks <n>` |
@@ -158,6 +159,13 @@ no project file active, it asks which project when the workspace has more than o
 Each command runs `patina` itself, as you would in a terminal, and `patina` runs the
 project's host. `patina.server.extraArgs` is for the language server alone. The output
 goes to a terminal.
+
+**New project.** The command is also the Explorer's **New Patina Project** in a window
+with no folder open, and in the status bar's menu. A host makes projects when a line of
+its usage starts with `new` (docs/hosts.md, section 6). If `patina` finds no host, none
+that makes projects, or is too old to list them (`patina hosts --json`), it says so with
+the same buttons as the other messages. A project opened in this window or a new one
+shows its script once the extension starts there.
 
 **Buttons.** A `.pta` file's editor title has two: a check mark for **Check project**,
 and a play button for **Run project** on a toy project's file, or a package for
@@ -225,7 +233,8 @@ it is done. If there was no `patina` before, the installer put its folder on you
 
 - `npm test` checks the grammar (its unit tests, and every `.pta` script and Patina
   example in the repository tokenized) and runs the unit tests of `front.js`, which
-  runs `patina` and reads `patina which --json`'s answers and failures, and of
+  runs `patina` and reads `patina which --json`'s and `patina hosts --json`'s answers
+  and failures and `patina new`'s, and of
   `actions.js`: each command's command line, each host's problem matcher, finding the
   toy's checkout and when to offer to link its build, the installer's command line, and
   which menus show which command.
@@ -253,6 +262,12 @@ it is done. If there was no `patina` before, the installer put its folder on you
     restarting Manifold's.
   - `no-front-end`: `patina.path` names no file: the install message, its button, and
     the server once `patina.path` is set.
+  - `new-project` and `new-project-two`: **New project…** in a workspace with no
+    project, with the toy beside `patina`, and in the second with `patina-other` too, a
+    stand-in host the runner writes: with one host no pick, the project made, added to
+    the workspace, its script shown and checked by the toy's server; a new window
+    opened with the script left for it; a folder that holds files refused in the host's
+    words; with two, the quick pick, and the host picked makes the project.
   - `toy-commands` and `manifold-commands`: the commands, buttons, menus and tasks on
     each host. On the toy, **Update the toy patina** runs against a throwaway git
     repository in the system's temporary folder with a fake cargo, never against

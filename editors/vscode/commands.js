@@ -1,5 +1,12 @@
-// The extension's commands and tasks: check, run, build, watch and format a project,
-// and update the toy's or Manifold's `patina`, so that everyday work needs no terminal.
+// The extension's commands and tasks: make a project, check, run, build, watch and
+// format one, and update the toy's or Manifold's `patina`, so that everyday work needs
+// no terminal.
+//
+// "New project…" asks the front-end for its hosts (`patina hosts --json`), offers
+// those that make projects (skipping the pick when there is one), asks for the new
+// folder, and runs `patina new <folder> --host <id>`; then it opens the folder, here,
+// in a new window or added to the workspace, and shows the script the host made. A
+// window the folder opens in shows it when the extension starts there (`showMade`).
 //
 // Each command runs a task of type `patina` (`action`, `project`, `ticks` in its
 // definition), which the task provider also lists under Terminal → Run Task and a
@@ -19,6 +26,7 @@
 'use strict';
 
 const cp = require('child_process');
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
@@ -220,6 +228,66 @@ function newRecord(definition, root) {
 /** A button that links a host's program, and one that opens the editor setup page. */
 const LINK_BUILD = 'Link a build…';
 const OPEN_SETUP = 'Open editor setup';
+const SHOW_OUTPUT = 'Show output';
+
+/** Where a project just made is opened: the buttons "New project…" offers. */
+const OPEN_HERE = 'Open in this window';
+const OPEN_NEW_WINDOW = 'Open in new window';
+const ADD_TO_WORKSPACE = 'Add to workspace';
+
+/**
+ * The key, in the extension's global state, of the script to show once a project
+ * just made opens in a window (`{ folder, file, at }`), and how long it waits for one.
+ */
+const MADE_KEY = 'patina.newProject.show';
+const MADE_MS = 10 * 60 * 1000;
+
+/**
+ * Show the script of a project "New project…" just made, if this window opened its
+ * folder: what the window it was made in left in `context.globalState`. Resolves to
+ * the file shown, if any.
+ */
+async function showMade(context) {
+  const made = context.globalState.get(MADE_KEY);
+  if (!made || !made.folder || !made.file) {
+    return undefined;
+  }
+  if (Date.now() - (made.at || 0) > MADE_MS) {
+    await context.globalState.update(MADE_KEY, undefined);
+    return undefined;
+  }
+  const folders = vscode.workspace.workspaceFolders || [];
+  if (!folders.some((f) => F.samePath(f.uri.fsPath, made.folder))) {
+    return undefined;
+  }
+  await context.globalState.update(MADE_KEY, undefined);
+  try {
+    await vscode.window.showTextDocument(vscode.Uri.file(made.file));
+    return made.file;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Where "New project…" first offers to put a project: inside the first workspace
+ * folder, or beside it when that folder is itself a project; else the home folder.
+ * A name that isn't taken there, `my-project` or `my-project-2` and on.
+ */
+function newProjectPlace() {
+  const first = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  let base = os.homedir();
+  if (first) {
+    const isProject = ['patina.toml', 'mod.toml'].some((m) => fs.existsSync(path.join(first, m)));
+    base = isProject ? path.dirname(first) : first;
+  }
+  for (let n = 1; ; n++) {
+    const candidate = path.join(base, n === 1 ? 'my-project' : `my-project-${n}`);
+    if (!fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+}
 
 /**
  * Register the commands, the task provider and the status bar's quick pick. `host`
@@ -642,6 +710,120 @@ function register(context, host) {
     return vscode.tasks.executeTask(updateTask('update-manifold'));
   }
 
+  /**
+   * "New project…": the host (picked when several make projects), the folder, then
+   * `patina new <folder> --host <id>`, then where to open it. Resolves to
+   * `{ folder, host, file, opened }` once made, else undefined, having said why.
+   */
+  async function newProject() {
+    const front = host.front();
+    if (!front.command) {
+      host.tell(F.readWhich({}, { configured: front.configured }));
+      return undefined;
+    }
+    const found = await F.hosts(front.command, { configured: front.configured });
+    if (!found.ok) {
+      host.tell(found);
+      return undefined;
+    }
+    for (const h of found.hosts.filter((x) => x.error)) {
+      host.output.info(`patina hosts: ${h.program} (${h.id}) can't be run: ${h.error}`);
+    }
+    const makers = found.hosts.filter(F.makesProjects);
+    if (!makers.length) {
+      host.tell(F.noMaker(found.hosts));
+      return undefined;
+    }
+    let chosen = makers[0];
+    if (makers.length > 1) {
+      const picked = await vscode.window.showQuickPick(
+        makers.map((h) => ({
+          label: h.id,
+          description: (h.version || '').split(/\r?\n/)[0],
+          detail: `${h.program} (${F.foundText(h.found)})`,
+          host: h,
+        })),
+        { title: 'Patina: New project', placeHolder: 'Which host is the project for?' }
+      );
+      if (!picked) {
+        return undefined;
+      }
+      chosen = picked.host;
+    }
+    const uri = await vscode.window.showSaveDialog({
+      title: `Patina: New ${chosen.id} project: the new project's folder`,
+      saveLabel: 'Create project',
+      defaultUri: vscode.Uri.file(newProjectPlace()),
+    });
+    if (!uri) {
+      return undefined;
+    }
+    const folder = uri.fsPath;
+    host.output.info(`Running ${front.command} new ${folder} --host ${chosen.id}`);
+    const made = await F.newProject(front.command, folder, chosen.id);
+    if (made.output) {
+      host.output.info(made.output);
+    }
+    if (!made.ok) {
+      const choice = await Promise.resolve(
+        vscode.window.showErrorMessage(`Patina: \`patina new\` made no project: ${made.said}`, SHOW_OUTPUT)
+      ).then(
+        (c) => c,
+        () => undefined
+      );
+      if (choice === SHOW_OUTPUT) {
+        host.output.show(true);
+      }
+      return undefined;
+    }
+    const file = F.madeScript(folder);
+    const opened = await openMade(folder, file, chosen.id);
+    return { folder, host: chosen.id, file, opened };
+  }
+
+  /**
+   * Offer where to open the project just made at `folder`, and open it: here or in a
+   * new window (which shows `file` once its extension starts, see `showMade`), or added
+   * to the workspace, `file` shown at once. Resolves to the choice, if any.
+   */
+  async function openMade(folder, file, id) {
+    const folders = vscode.workspace.workspaceFolders || [];
+    const choices = folders.length ? [OPEN_HERE, OPEN_NEW_WINDOW, ADD_TO_WORKSPACE] : [OPEN_HERE, OPEN_NEW_WINDOW];
+    const choice = await Promise.resolve(
+      vscode.window.showInformationMessage(
+        `Patina made the ${id} project ${path.basename(folder)}. Open it?`,
+        { modal: true, detail: folder },
+        ...choices
+      )
+    ).then(
+      (c) => c,
+      () => undefined
+    );
+    const uri = vscode.Uri.file(folder);
+    if (choice && file) {
+      // For the window that opens it: a new one, this one reloaded, or this one's
+      // extensions restarted to add a folder to a window of one.
+      await context.globalState.update(MADE_KEY, { folder, file, at: Date.now() });
+    }
+    if (choice === OPEN_HERE || choice === OPEN_NEW_WINDOW) {
+      await vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: choice === OPEN_NEW_WINDOW });
+    } else if (choice === ADD_TO_WORKSPACE) {
+      if (!folders.some((f) => F.samePath(f.uri.fsPath, folder))) {
+        const added = new Promise((resolve) => {
+          const sub = vscode.workspace.onDidChangeWorkspaceFolders(() => {
+            sub.dispose();
+            resolve();
+          });
+          setTimeout(resolve, 10 * 1000);
+        });
+        vscode.workspace.updateWorkspaceFolders(folders.length, 0, { uri });
+        await added;
+      }
+      await showMade(context);
+    }
+    return choice;
+  }
+
   /** The status bar's menu: the actions on the active file's project, and the rest. */
   async function showActions() {
     const uri = activeFile();
@@ -681,6 +863,7 @@ function register(context, host) {
         items.push({ label: `$(cloud-download) ${u.title}`, command: u.command });
       }
     }
+    items.push({ label: '$(new-folder) New project…', command: 'patina.newProject' });
     items.push({ label: '$(debug-restart) Restart language server', command: 'patina.restartServer' });
     items.push({ label: '$(output) Show output', command: 'patina.showOutput' });
     const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Patina' });
@@ -733,11 +916,14 @@ function register(context, host) {
     vscode.commands.registerCommand('patina.fmt', (arg) => runAction('fmt', arg)),
     vscode.commands.registerCommand('patina.updateToy', updateToy),
     vscode.commands.registerCommand('patina.updateManifold', updateManifold),
+    vscode.commands.registerCommand('patina.newProject', newProject),
     vscode.commands.registerCommand('patina.showActions', showActions)
   );
 
   return {
     runs,
+    /** "New project…" itself, resolving to what it made: for the tests. */
+    newProject,
     /** The task `action` would run, on `project` when it takes one: for the tests. */
     taskFor(action, project) {
       return A.UPDATE_ACTIONS[action] ? updateTask(action) : projectTask(action, project);
@@ -745,4 +931,4 @@ function register(context, host) {
   };
 }
 
-module.exports = { register, runs };
+module.exports = { register, runs, showMade, MADE_KEY };

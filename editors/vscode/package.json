@@ -1,8 +1,8 @@
 {
   "name": "patina",
   "displayName": "Patina",
-  "description": "The Patina language: syntax colouring; errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from each host's language server, started through the `patina` command; and commands, buttons and tasks to check, run, build, watch and format a project, and to update `patina`.",
-  "version": "0.4.0",
+  "description": "The Patina language: syntax colouring; errors as you type, quick fixes, completion, hover, go to definition, rename and formatting from each host's language server, started through the `patina` command; and commands, buttons and tasks to make a new project, and to check, run, build, watch and format one, and to update `patina`.",
+  "version": "0.5.0",
   "publisher": "manifoldgames",
   "license": "MIT",
   "homepage": "https://patinalang.org/book/editor-setup.html",
@@ -57,6 +57,12 @@
       }
     ],
     "commands": [
+      {
+        "command": "patina.newProject",
+        "title": "New project…",
+        "category": "Patina",
+        "icon": "$(new-folder)"
+      },
       {
         "command": "patina.check",
         "title": "Check project",
@@ -219,6 +225,13 @@
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "explorer",
+        "contents": "Start a Patina game project: its folder, manifest and a first script, made by the host you pick.\n[New Patina Project](command:patina.newProject)",
+        "when": "workbenchState == empty"
+      }
+    ],
     "taskDefinitions": [
       {
         "type": "patina",

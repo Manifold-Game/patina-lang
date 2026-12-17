@@ -181,6 +181,113 @@ test('runs a real program and reads what it printed', async () => {
   assert.strictEqual(F.readWhich(missing, { program: 'x', configured: 'x' }).kind, F.NO_FRONT_END);
 });
 
+test("hosts --json's list, as docs/hosts.md shows it, and which hosts make projects", () => {
+  const stdout =
+    '[{"error":null,"found":"sibling","id":"toy","manifests":[],"program":"C:\\\\src\\\\patina-toy.exe","usage":["new <path> [--name <name>]","check [<dir>]"],"version":"host toy (contract 0.1.0)"},' +
+    '{"error":null,"found":"path","id":"manifold","manifests":["mod.toml"],"program":"/b/patina-manifold","usage":["build <dir>"],"version":"manifold 1\\nsdk 0.2"},' +
+    '{"error":"it gave no answer","found":"path","id":"broken","manifests":[],"program":"/b/patina-broken","usage":[],"version":null}]\n';
+  const answer = F.readHosts({ code: 0, stdout, stderr: '' }, { program });
+  assert.strictEqual(answer.ok, true);
+  assert.deepStrictEqual(
+    answer.hosts.map((h) => h.id),
+    ['toy', 'manifold', 'broken']
+  );
+  assert.deepStrictEqual(answer.hosts[0], {
+    id: 'toy',
+    version: 'host toy (contract 0.1.0)',
+    program: 'C:\\src\\patina-toy.exe',
+    found: 'sibling',
+    manifests: [],
+    usage: ['new <path> [--name <name>]', 'check [<dir>]'],
+    error: undefined,
+  });
+  assert.strictEqual(answer.hosts[2].error, 'it gave no answer');
+  assert.strictEqual(answer.hosts[2].version, undefined);
+  assert.deepStrictEqual(
+    answer.hosts.filter(F.makesProjects).map((h) => h.id),
+    ['toy']
+  );
+  // `new` is a command only as a line's first word.
+  assert.ok(!F.makesProjects({ usage: ['renew <x>', 'check new'] }));
+  assert.ok(F.makesProjects({ usage: ['  new <path>'] }));
+  assert.ok(!F.makesProjects({ usage: ['new <path>'], error: 'gone' }));
+  assert.deepStrictEqual(F.readHosts({ code: 0, stdout: '[]\n' }, { program }), { ok: true, hosts: [] });
+});
+
+test('a front-end from before `patina hosts --json`, and none at all', () => {
+  const old = F.readHosts(
+    { code: 2, stdout: '', stderr: 'patina: usage: patina hosts [link <id> <path> | unlink <id>]\n' },
+    { configured: 'patina', program }
+  );
+  assert.strictEqual(old.ok, false);
+  assert.strictEqual(old.kind, F.OLD_FRONT_END);
+  assert.match(old.error, /doesn't know `patina hosts --json`/);
+  assert.match(old.said, /usage: patina hosts/);
+  assert.deepStrictEqual(F.remedies(old), ['install', 'settings']);
+  const none = F.readHosts({}, { configured: 'patina' });
+  assert.strictEqual(none.kind, F.NO_FRONT_END);
+  assert.deepStrictEqual(F.remedies(none), ['install', 'settings']);
+});
+
+test('why there is no host to make a project with', () => {
+  const none = F.noMaker([{ id: 'broken', usage: [], error: 'gone' }]);
+  assert.strictEqual(none.kind, 'no-hosts');
+  assert.match(F.message(none), /^Patina: patina found no host to make a project with\. Install one: /);
+  assert.deepStrictEqual(F.remedies(none), ['setup']);
+  const old = F.noMaker([{ id: 'toy', usage: ['check [<dir>]'] }, { id: 'manifold', usage: [] }]);
+  assert.strictEqual(old.kind, 'no-maker');
+  assert.match(old.error, /none of the hosts patina found \(toy, manifold\) can make projects/);
+});
+
+test('the script to show in a project just made', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'patina-made-'));
+  try {
+    const main = path.join(root, 'toy', 'scripts', 'main.pta');
+    fs.mkdirSync(path.dirname(main), { recursive: true });
+    fs.writeFileSync(path.join(root, 'toy', 'scripts', 'a.pta'), '');
+    fs.writeFileSync(main, '');
+    assert.strictEqual(F.madeScript(path.join(root, 'toy')), main);
+    const other = path.join(root, 'other');
+    fs.mkdirSync(path.join(other, 'src', 'b'), { recursive: true });
+    fs.writeFileSync(path.join(other, 'src', 'b', 'z.pta'), '');
+    fs.writeFileSync(path.join(other, 'src', 'y.pta'), '');
+    fs.writeFileSync(path.join(other, 'mod.toml'), '');
+    assert.strictEqual(F.madeScript(other), path.join(other, 'src', 'b', 'z.pta'));
+    const bare = path.join(root, 'bare');
+    fs.mkdirSync(bare);
+    fs.writeFileSync(path.join(bare, 'mod.toml'), '');
+    assert.strictEqual(F.madeScript(bare), path.join(bare, 'mod.toml'));
+    assert.strictEqual(F.madeScript(path.join(root, 'nothing')), undefined);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("patina new's command line, and what it said", () => {
+  const folder = path.join(os.tmpdir(), 'games', 'garden');
+  assert.deepStrictEqual(F.newArgs(folder, 'toy'), ['new', folder, '--host', 'toy']);
+  const made = F.readNew({
+    code: 0,
+    stdout: 'made the toy project "garden" in garden\n  garden/patina.toml\nnext: `patina run garden`\n',
+    stderr: '',
+  });
+  assert.strictEqual(made.ok, true);
+  assert.match(made.output, /^made the toy project "garden"[\s\S]*next: `patina run garden`$/);
+  const refused = F.readNew({
+    code: 2,
+    stdout: '',
+    stderr: 'patina: garden is a folder that already holds files: `new` makes a project only in a new or empty folder\n',
+  });
+  assert.strictEqual(refused.ok, false);
+  assert.strictEqual(
+    refused.said,
+    'garden is a folder that already holds files: `new` makes a project only in a new or empty folder'
+  );
+  const gone = F.readNew({ code: undefined, stdout: '', stderr: '', error: new Error('spawn ENOENT') });
+  assert.strictEqual(gone.ok, false);
+  assert.strictEqual(gone.said, 'spawn ENOENT');
+});
+
 (async () => {
   let failures = 0;
   for (const { name, body } of tests) {

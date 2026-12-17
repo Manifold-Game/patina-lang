@@ -1,6 +1,6 @@
 // The `patina` front-end, as the extension runs it: finding the program `patina.path`
 // names, running it, and reading its answers (`patina which --json`, `patina hosts
-// link`). The front-end decides which host a project is and which program runs that
+// --json`, `patina hosts link`, `patina new`). The front-end decides which host a project is and which program runs that
 // host; the extension asks it and never works either out itself. Plain Node, with no
 // `vscode`, so tests/front.js runs it directly.
 //
@@ -20,6 +20,8 @@ const INSTALL_URL = `${SETUP_URL}#install-the-patina-command`;
 
 /** How long one run of the front-end (`which`, `hosts link`) may take. */
 const RUN_MS = 20 * 1000;
+/** How long `patina new` may take: a host may do more than write two files. */
+const NEW_MS = 120 * 1000;
 
 /** The kinds of answer that mean `patina.path` is no front-end: none there, or one from before `which`. */
 const NO_FRONT_END = 'no-front-end';
@@ -233,12 +235,6 @@ function readWhich(run, { configured, program }) {
       notes: Array.isArray(json.notes) ? json.notes : [],
     };
   }
-  const said = String(run.stderr || run.stdout || '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, 2)
-    .join(' / ');
   return {
     configured: name,
     ...failure(
@@ -246,8 +242,190 @@ function readWhich(run, { configured, program }) {
       `\`${name}\` doesn't know \`patina which\`: it is a patina from before the front-end, so the editor can't ask it which host serves a project`,
       'install the patina front-end: Manifold\'s installer puts it on your PATH, or run `cargo install --path crates/patina-cli` in a patina-lang checkout; or set "patina.path" to it'
     ),
-    said,
+    said: said(run),
   };
+}
+
+/** The last line of `text` that is a JSON list, parsed; undefined when none is. */
+function lastJsonList(text) {
+  const lines = String(text || '').split(/\r?\n/).reverse();
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith('[')) {
+      try {
+        const value = JSON.parse(t);
+        if (Array.isArray(value)) {
+          return value;
+        }
+      } catch {
+        // Not JSON.
+      }
+    }
+  }
+  return undefined;
+}
+
+/** The first two non-empty lines a run printed (stderr, else stdout), for a message. */
+function said(run) {
+  return String(run.stderr || run.stdout || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(' / ');
+}
+
+/**
+ * The hosts `patina hosts --json` found, from what the front-end `program` (as
+ * `configured` names it) printed: `{ ok: true, hosts }`, each host `{ id, version,
+ * program, found, manifests, usage, error }` (docs/hosts.md, section 6), `error` set
+ * for a program found that can't be run; or a failure as `readWhich` gives one: no
+ * front-end, or one from before `patina hosts --json` (`old-front-end`).
+ */
+function readHosts(run, { configured, program }) {
+  const name = program || configured || 'patina';
+  if (!program) {
+    return noFrontEnd(configured, undefined);
+  }
+  if (run.error && run.code === undefined) {
+    if (run.error.code === 'ENOENT' || run.error.code === 'EACCES') {
+      return noFrontEnd(configured, run.error.message);
+    }
+    return failure('io', `\`${name} hosts --json\` failed: ${run.error.message}`);
+  }
+  const list = run.code === 0 ? lastJsonList(run.stdout) : undefined;
+  if (list) {
+    const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+    const found = list
+      .filter((h) => h && typeof h === 'object' && typeof h.id === 'string')
+      .map((h) => ({
+        id: h.id,
+        version: typeof h.version === 'string' ? h.version : undefined,
+        program: typeof h.program === 'string' ? h.program : undefined,
+        found: h.found,
+        manifests: strings(h.manifests),
+        usage: strings(h.usage),
+        error: typeof h.error === 'string' && h.error ? h.error : undefined,
+      }));
+    return { ok: true, hosts: found };
+  }
+  return {
+    configured: name,
+    ...failure(
+      OLD_FRONT_END,
+      `\`${name}\` doesn't know \`patina hosts --json\`: it is a patina from before \`patina new\`, so the editor can't ask it which hosts make projects`,
+      'update the patina front-end: Manifold\'s installer puts it on your PATH, or run `cargo install --path crates/patina-cli` in a patina-lang checkout; or set "patina.path" to it'
+    ),
+    said: said(run),
+  };
+}
+
+/** Ask the front-end `program` which hosts it can find (`patina hosts --json`): see `readHosts`. */
+async function hosts(program, { configured, env } = {}) {
+  if (!program) {
+    return noFrontEnd(configured, undefined);
+  }
+  const run = await runFront(program, ['hosts', '--json'], { env });
+  return readHosts(run, { configured, program });
+}
+
+/** Whether `host` (one of `hosts`'s) makes projects: it runs, and a line of its usage starts with `new`. */
+function makesProjects(host) {
+  return !!host && !host.error && host.usage.some((line) => line.trim().split(/\s+/)[0] === 'new');
+}
+
+/**
+ * Why there is no host to make a project with, among `found` (`hosts`'s list): a
+ * failure as `readWhich` gives one, of kind `no-hosts` (none found that runs) or
+ * `no-maker` (none of them has `new`).
+ */
+function noMaker(found) {
+  const running = found.filter((h) => !h.error);
+  if (!running.length) {
+    return failure(
+      'no-hosts',
+      'patina found no host to make a project with',
+      'install one: the toy with `cargo install --path crates/patina-toy` in a patina-lang checkout, or Manifold\'s with its installer; or name a built one with `patina hosts link <id> <path>`'
+    );
+  }
+  const ids = running.map((h) => h.id).join(', ');
+  return failure(
+    'no-maker',
+    `none of the hosts patina found (${ids}) can make projects: none has a \`new\` command`,
+    'update them: a host built before `patina new` has none'
+  );
+}
+
+/** The front-end's command line that makes a project in `folder` with host `id`. */
+function newArgs(folder, id) {
+  return ['new', folder, '--host', id];
+}
+
+/**
+ * What `patina new` did, from its run: `{ ok, code, output, said }`, `output`
+ * everything it printed and `said` its first lines (what went wrong, when it failed),
+ * for a message.
+ */
+function readNew(run) {
+  const output = `${run.stdout || ''}${run.stderr || ''}`.trim() || (run.error ? run.error.message : '');
+  return {
+    ok: run.code === 0,
+    code: run.code,
+    output,
+    said: (said(run) || output).replace(/^patina: /, ''),
+  };
+}
+
+/**
+ * Make a project in `folder` with host `id` (`patina new <folder> --host <id>`, run in
+ * the folder's parent): see `readNew`.
+ */
+async function newProject(program, folder, id, { env, ms = NEW_MS } = {}) {
+  return readNew(await runFront(program, newArgs(folder, id), { cwd: path.dirname(folder), env, ms }));
+}
+
+/** Whether `file` is a file that is there. */
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The file to show in a project just made at `folder`: its `scripts/main.pta`, else
+ * the first `.pta` file under it (by path), else its manifest; undefined when none is
+ * there.
+ */
+function madeScript(folder) {
+  const main = path.join(folder, 'scripts', 'main.pta');
+  if (isFile(main)) {
+    return main;
+  }
+  const found = [];
+  const walk = (dir, depth) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory() && depth < 4 && !['target', 'node_modules', '.git'].includes(e.name)) {
+        walk(full, depth + 1);
+      } else if (e.isFile() && e.name.endsWith('.pta')) {
+        found.push(full);
+      }
+    }
+  };
+  walk(folder, 0);
+  if (found.length) {
+    return found[0];
+  }
+  return ['patina.toml', 'mod.toml'].map((m) => path.join(folder, m)).find(isFile);
 }
 
 /** The answer when `configured` names no program that runs. */
@@ -310,6 +488,9 @@ function remedies(answer) {
     case 'bad-host-id':
     case 'ambiguous':
       return answer.manifest ? ['manifest', 'setup'] : ['setup'];
+    case 'no-hosts':
+    case 'no-maker':
+      return ['setup'];
     case NO_FRONT_END:
     case OLD_FRONT_END:
       return ['install', 'settings'];
@@ -388,6 +569,14 @@ module.exports = {
   lastJson,
   readWhich,
   which,
+  readHosts,
+  hosts,
+  makesProjects,
+  noMaker,
+  newArgs,
+  readNew,
+  newProject,
+  madeScript,
   link,
   remedies,
   isFrontEndFailure,

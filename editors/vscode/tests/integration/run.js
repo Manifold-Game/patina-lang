@@ -23,6 +23,12 @@
 //   patina-lang itself) with a fake cargo, the toy linked to the throwaway checkout's
 //   `patina-toy` with `patina hosts link`.
 // - manifold-commands: the mod, for commands.test.js on a Manifold mod.
+// - new-project: a folder holding no project, with the front-end and `patina-toy` side
+//   by side: "New project…" makes a toy project with no pick of host. Runs
+//   newproject.test.js.
+// - new-project-two: the same with `patina-other` beside them too, a stand-in host
+//   that makes projects of its own: "New project…" asks which host. Runs
+//   newproject.test.js.
 //
 // The programs: the front-end is PATINA_FRONT_BIN, else the repository's
 // target/debug/patina; the toy's is PATINA_BIN, else target/debug/patina-toy (build
@@ -74,6 +80,71 @@ const MANIFOLD_OLD = path.resolve(process.env.PATINA_MANIFOLD_PREVIEW || MANIFOL
 
 /** What the stand-in says to `--describe`. */
 const STAND_IN_DESCRIBE = '{"patina-host":1,"id":"manifold","version":"stand-in","manifests":["mod.toml"],"usage":[]}';
+
+/** What the stand-in second host, `patina-other`, says to `--describe`. */
+const OTHER_DESCRIBE =
+  '{"patina-host":1,"id":"other","version":"other 1","manifests":["other.toml"],"usage":["new PATH","check DIR"]}';
+
+/**
+ * Write `patina-other` into `dir`: a stand-in host that makes projects. `new <folder>`
+ * makes the folder with `other.toml` and `src/start.pta`, and refuses one that is there.
+ * The program's path.
+ */
+function otherProgram(dir) {
+  const file = path.join(dir, `patina-other${SCRIPT}`);
+  if (WINDOWS) {
+    fs.writeFileSync(
+      file,
+      [
+        '@echo off',
+        'if "%~1"=="--describe" (',
+        `  echo ${OTHER_DESCRIBE}`,
+        '  exit /b 0',
+        ')',
+        'if not "%~1"=="new" (',
+        '  echo patina: the other host has no command %1 1>&2',
+        '  exit /b 2',
+        ')',
+        'if exist "%~2" (',
+        '  echo patina: %~2 is there already 1>&2',
+        '  exit /b 2',
+        ')',
+        'mkdir "%~2\\src" || exit /b 1',
+        'echo [package]> "%~2\\other.toml"',
+        'echo // The first script of the other host.> "%~2\\src\\start.pta"',
+        'echo made the other project in %~2',
+        'exit /b 0',
+        '',
+      ].join('\r\n')
+    );
+  } else {
+    fs.writeFileSync(
+      file,
+      [
+        '#!/bin/sh',
+        'if [ "$1" = "--describe" ]; then',
+        `  echo '${OTHER_DESCRIBE}'`,
+        '  exit 0',
+        'fi',
+        'if [ "$1" != "new" ]; then',
+        '  echo "patina: the other host has no command $1" >&2',
+        '  exit 2',
+        'fi',
+        'if [ -e "$2" ]; then',
+        '  echo "patina: $2 is there already" >&2',
+        '  exit 2',
+        'fi',
+        'mkdir -p "$2/src" || exit 1',
+        'echo "[package]" > "$2/other.toml"',
+        'echo "// The other host\'s first script." > "$2/src/start.pta"',
+        'echo "made the other project in $2"',
+        '',
+      ].join('\n')
+    );
+    fs.chmodSync(file, 0o755);
+  }
+  return file;
+}
 
 /** A minimal Manifold mod in `dir`: a `mod.toml` and one clean script. Returns `dir`. */
 function minimalMod(dir) {
@@ -163,7 +234,7 @@ function manifoldProgram(dir) {
  * host programs asked for: `toy` (a copy of `patina-toy`) and `manifold` (see
  * `manifoldProgram`). Each found as the front-end's sibling. The front-end's path.
  */
-function binFolder(dir, { toy = false, manifold = false } = {}) {
+function binFolder(dir, { toy = false, manifold = false, other = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const front = path.join(dir, `patina${EXE}`);
   fs.copyFileSync(FRONT_BIN, front);
@@ -172,6 +243,9 @@ function binFolder(dir, { toy = false, manifold = false } = {}) {
   }
   if (manifold) {
     manifoldProgram(dir);
+  }
+  if (other) {
+    otherProgram(dir);
   }
   return front;
 }
@@ -223,6 +297,23 @@ function configurations() {
         PATINA_TEST_MANIFOLD_PROGRAM: path.join(run, 'bin', `patina-manifold${SCRIPT}`),
       });
       return mixedWorkspace(path.join(run, 'project'), { front, toyProject, manifoldMod });
+    },
+  });
+  const newProject = (name, other) => ({
+    name,
+    suite: 'newproject.test.js',
+    needs: programNeeds,
+    required: true,
+    setup(run, env) {
+      const front = binFolder(path.join(run, 'bin'), { toy: true, other });
+      const made = path.join(run, 'made');
+      fs.mkdirSync(made, { recursive: true });
+      Object.assign(env, {
+        PATINA_TEST_FRONT: front,
+        PATINA_TEST_HOSTS: other ? 'other,toy' : 'toy',
+        PATINA_TEST_MADE: made,
+      });
+      return emptyWorkspace(path.join(run, 'project'), front);
     },
   });
   return [
@@ -312,7 +403,27 @@ function configurations() {
         return workspace(path.join(run, 'project'), { front, project: manifoldMod, script: script('component') });
       },
     },
+    newProject('new-project', false),
+    newProject('new-project-two', true),
   ];
+}
+
+/**
+ * A workspace of one folder, `dir`, holding no project, with `patina.path` set to
+ * `front`: the .code-workspace file to open. A workspace file, not the folder, so that
+ * adding a folder to it doesn't restart the extension host the tests run in (a window
+ * of one folder enters a new workspace to add one).
+ */
+function emptyWorkspace(dir, front) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, 'folder'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'folder', 'README.md'), 'A folder for new Patina projects.\n');
+  const file = path.join(dir, 'new.code-workspace');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ folders: [{ path: 'folder' }], settings: { 'patina.path': front } }, null, 2) + '\n'
+  );
+  return file;
 }
 
 /**
