@@ -194,7 +194,7 @@ scripts that need it, and the link says why.
 | `world` | `"pkg:name/world"` | the WIT world the component is built for |
 | `entry` | `"run"` | the export that runs a body: `func(entry: string) -> s64`, or with `handle: u64` on a host of instances |
 | `print` | a member key | where the core's `print(…)` goes: a member that takes one `string`; a warning's line starts `warning: ` and an error's `error: ` |
-| `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`, and each unit's release beside them, keyed `<unit>--version` ([Releases and upgrades](#releases-and-upgrades)); the load gives an option of the var's type |
+| `persist` | `{ "load": key, "save": key }` | the members that load and save a var a `persist` modifier marks, keyed `<unit>.<var>`, and each unit's release beside them, keyed `<unit>--version` ([Releases and upgrades](#releases-and-upgrades)); each a WIT function, `load: func(key: string) -> option<list<u8>>` and `save: func(key: string, value: list<u8>)`, whose bytes are one record of the unit-state format |
 | `instances` | `{ "load": fn, "save": fn, "gone"?: bool, "upgrade"?: export }` | one copy of each unit per handle ([Instances](#instances)); `upgrade`, the export a release calls for each carrier ([Releases and upgrades](#releases-and-upgrades)) |
 | `find` | `{ "all"?: fn, "near"?: fn }` | which handles carry a unit, and which of them are near a place ([Finding carriers](#finding-carriers)) |
 | `random` | fn | the host's seeded draw `random(…)` takes its numbers from ([Random numbers](#random-numbers)) |
@@ -729,7 +729,8 @@ kept at, under `<unit>--version` (`Counter--version`, a key no var has).
 A unit that writes `upgrade(old)` reads a copy an older release kept: on a module's
 first run, after the persisted vars are loaded by name, the upgrade runs once when the
 store keeps an older version than the build's. `old.best` is what the store keeps under
-`Counter.best`; an old field of a type the store doesn't keep reads as none. A store
+`Counter.best`; an old field that isn't a number, a quantity, a bool or text (a struct,
+an enum, a list) reads as none. A store
 that keeps no version has no older copy, so a new game doesn't run it.
 
 A host of **instances** keeps every var of a copy in the copy's bytes, so a release
@@ -1012,7 +1013,8 @@ script that checks links:
 - pause code without `guest.tasks`, or call a function that waits onto another
   carrier's unit, or one that starts a task or emits, without `guest.mods.call` and
   `guest.tasks.signals` (P0980, P0984), print without `guest.print` (P0988), or
-  persist a var of a type `guest.persist` doesn't keep (P0987).
+  persist a var of a type the store can't keep: a task, a handle, a thing, a unique
+  value or a function (P0987).
 
 The generic backend fills these in the prelude it gives the checker
 (`GenericBackend::limits`, `patina_sema::limits`); a front end that checks for it takes

@@ -703,7 +703,7 @@ toy host's `decisions` test checks every one.
   starting value, with a warning before publishing [O5; decided under the owner's
   delegation, 2026-11-11]. A data-only host runs it when its store keeps a unit's
   persisted vars and an older release they were kept at [stage 19, decided under the
-  owner's delegation, 2026-12-08]. <!-- proof: error P0986; error P0966; conformance conformance/core/release_upgrade.pta -->
+  owner's delegation, 2026-12-08]. <!-- proof: error P0986; error P0966; conformance conformance/core/release_upgrade.pta; conformance conformance/core/saved_changed_type.pta -->
 - A host of instances releases over the copies it keeps when it names the export it
   calls (`guest.instances.upgrade`): every var of a copy crosses, the copy's bytes say
   the version they were kept at, and the host calls the module's `upgrade(handle)` for

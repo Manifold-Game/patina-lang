@@ -245,19 +245,14 @@ impl Project {
         self.dir.join("target/store.txt")
     }
 
-    /// The store a run starts from: `key = value` lines.
-    fn store(&self) -> BTreeMap<String, i64> {
+    /// The store a run starts from: `key = value` lines ([`crate::run::store::read`]).
+    fn store(&self) -> crate::run::store::Store {
         let text = std::fs::read_to_string(self.store_path()).unwrap_or_default();
-        text.lines()
-            .filter_map(|l| {
-                let (k, v) = l.split_once('=')?;
-                Some((k.trim().to_string(), v.trim().parse().ok()?))
-            })
-            .collect()
+        crate::run::store::read(&text)
     }
 
-    fn keep(&self, store: &BTreeMap<String, i64>) -> Result<(), String> {
-        let text: String = store.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+    fn keep(&self, store: &crate::run::store::Store) -> Result<(), String> {
+        let text = crate::run::store::write(store);
         let path = self.store_path();
         let target = self.dir.join("target");
         std::fs::create_dir_all(&target).map_err(|e| failed(&target, &e))?;

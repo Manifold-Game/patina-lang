@@ -8,7 +8,10 @@
 //! `Store.set`, `Clock.now`, `Task.cancel`) and does itself what the backend's link
 //! adds: a `saved` var's load and save, hearing what a body raised and what the
 //! host fires, waking the paused calls that wait for it, and resuming paused calls
-//! (the world's tasks, resumed as the backend's pass resumes them).
+//! (the world's tasks, resumed as the backend's pass resumes them). A `saved` var's
+//! value crosses to the store as the link's codec writes it, whose functions this
+//! tier adds to the module ([`add_persist_codecs`]): the store's bytes are the
+//! format's, and the built tiers' must match them.
 //! It shares no code with [`super::wasm`] past the front end, so where they
 //! disagree one is wrong. It has no instance to save: a reload keeps its world,
 //! and the other tiers show that their saved bytes carry the same run. A swap
@@ -36,6 +39,7 @@ use patina_interp::{Memory, Trap, Val};
 use patina_sema::{Assets, Diagnostic, Ty, UnitSig};
 
 use super::ledger::Ledger;
+use super::store::{self, Store};
 use super::{Stop, Tier};
 use crate::ToyHost;
 
@@ -102,7 +106,25 @@ pub fn compile_reading(
     c.module.functions.extend(waiting);
     let decoders = patina_link::generic::event_decoders(&c.module, &c.units, &[], &c.prelude);
     c.module.functions.extend(decoders);
+    add_persist_codecs(&mut c);
     Ok(c)
+}
+
+/// Each `saved` var's encoder and decoder ([`patina_link::generic::persist`]), and
+/// the codecs' own functions the module doesn't have yet: what this tier writes a
+/// var to the store with, and reads it back with.
+pub fn add_persist_codecs(c: &mut Compiled) {
+    use patina_link::generic::persist;
+    let mut fs = persist::codec_fns(&c.units, &c.layouts, &c.prelude);
+    if fs.is_empty() {
+        return;
+    }
+    fs.extend(patina_link::state::runtime_fns());
+    for f in fs {
+        if !c.module.functions.iter().any(|g| g.name == f.name) {
+            c.module.functions.push(f);
+        }
+    }
 }
 
 /// What one of a host's members does on this tier, which answers it in Rust as the
@@ -111,9 +133,9 @@ pub fn compile_reading(
 pub enum Member {
     /// Writes its text as a line of the transcript (`console.print`, `log.line`).
     Line,
-    /// Reads the store: an `int` kept under its text, if any.
+    /// Reads the store: a whole number kept under its text, if any.
     StoreGet,
-    /// Keeps an `int` in the store under its text.
+    /// Keeps a whole number in the store under its text.
     StoreSet,
     /// Takes an `int` from what the store keeps under its text, giving what is
     /// left; refused when it keeps less ([`super::stage::spend`]).
@@ -159,7 +181,7 @@ struct Host {
     /// Why the last run faulted, and where (`scripts/main.pta:9: …`), as the built
     /// tiers' modules say it through `guest.fault`.
     fault: Option<String>,
-    store: BTreeMap<String, i64>,
+    store: Store,
     now: i64,
     /// The tasks `Task.cancel` was given since a world last took them, each with
     /// the index of the mod whose world it is ([`mods`]).
@@ -365,29 +387,112 @@ fn text(mem: &Memory, p: Val, n: Val) -> String {
     }
 }
 
+/// An upgrade's old field of type `ty` (whose saved type is `saved`), read from what
+/// the store keeps for it (`bytes`): whether it is there, then its flat values, as
+/// the generic backend's `patina.upgrade.old.<Unit>.<name>` gives them. It is there
+/// when the store keeps a value of that type: a number, a bool or text, its text
+/// put on the heap. Read here from the bytes, apart from the link's own reading.
+fn old_field(
+    bytes: Option<&[u8]>,
+    ty: Ty,
+    saved: &str,
+    mem: &mut Memory,
+    heap: &mut u32,
+) -> Result<Vec<Val>, Trap> {
+    use patina_ir::frame::{Stored, stored};
+    let none = || {
+        std::iter::once(Val::I32(0))
+            .chain(patina_ir::lower::flat(ty).into_iter().map(Val::zero))
+            .collect()
+    };
+    let Some((kept, value)) = bytes.and_then(patina_link::generic::persist::value_of) else {
+        return Ok(none());
+    };
+    if kept != patina_link::carry::key(saved) || !patina_link::generic::releases::old_readable(ty) {
+        return Ok(none());
+    }
+    let Some((u, used)) = varint(value) else {
+        return Ok(none());
+    };
+    let vals = match stored(ty) {
+        Stored::I64 => vec![Val::I64(((u >> 1) as i64) ^ -((u & 1) as i64))],
+        Stored::F64 => match <[u8; 8]>::try_from(value) {
+            Ok(b) => vec![Val::F64(f64::from_le_bytes(b))],
+            Err(_) => return Ok(none()),
+        },
+        Stored::I32 => vec![Val::I32(u as i32)],
+        _ => {
+            let Some(text) = value.get(used..used + u as usize) else {
+                return Ok(none());
+            };
+            let at = patina_interp::world::alloc(heap, mem, (text.len() as u32).max(1), 1);
+            mem.write(at, text)?;
+            vec![Val::I32(at as i32), Val::I32(text.len() as i32)]
+        }
+    };
+    Ok(std::iter::once(Val::I32(1)).chain(vals).collect())
+}
+
+/// The unsigned varint `bytes` start with, and how many bytes it takes.
+fn varint(bytes: &[u8]) -> Option<(u64, usize)> {
+    let mut v = 0u64;
+    for (i, b) in bytes.iter().enumerate().take(10) {
+        v |= u64::from(b & 0x7f) << (7 * i);
+        if b & 0x80 == 0 {
+            return Some((v, i + 1));
+        }
+    }
+    None
+}
+
 impl<'c> Interp<'c> {
     /// The script `c`, with the store as `store` holds it: its persisted vars read
     /// from it.
-    pub fn new(c: &'c Compiled, store: BTreeMap<String, i64>) -> Interp<'c> {
+    pub fn new(c: &'c Compiled, store: Store) -> Interp<'c> {
         let mut me = Interp::fresh(c, store);
         me.load_saved();
         me
     }
 
-    /// Its persisted vars read from the store.
+    /// Its persisted vars read from the store: each one's bytes on the heap, read
+    /// into its unit's frame by its decoder. A var the store keeps nothing for, or
+    /// keeps a value of a type it doesn't take, keeps its starting value.
     fn load_saved(&mut self) {
+        use patina_link::generic::persist;
         for (unit, var, key) in self.saved.clone() {
-            let kept = self.host.borrow().store.get(&key).copied();
-            if let Some(v) = kept {
-                self.world.set_var(&unit, &var, &[Val::I64(v)]);
+            let kept = store::load(&self.host.borrow().store, &key);
+            let Some(bytes) = kept else { continue };
+            let frame = self.world.m.host.frames[self.world.mod_.unit(&unit)].0;
+            let m = &mut self.world.m;
+            let at = m.host.alloc_bytes(&mut m.mem, &bytes);
+            let args = [
+                Val::I32(at as i32),
+                Val::I32(bytes.len() as i32),
+                Val::I32(frame as i32),
+            ];
+            if let Err(t) = m.call(&persist::decoder_name(&unit, &var), &args) {
+                self.host.borrow_mut().fault = Some(format!("`{key}` read from the store: {t:?}"));
             }
         }
+    }
+
+    /// Persisted var `var` of unit `unit`, as its encoder writes it for the store.
+    fn saved_bytes(&mut self, unit: &str, var: &str) -> Result<Vec<u8>, Trap> {
+        let frame = self.world.m.host.frames[self.world.mod_.unit(unit)].0;
+        let name = patina_link::generic::persist::encoder_name(unit, var);
+        let r = self.world.m.call(&name, &[Val::I32(frame as i32)])?;
+        let bytes = self
+            .world
+            .m
+            .mem
+            .read(r[0].i32() as u32, r[1].i32() as u32)?;
+        Ok(bytes.to_vec())
     }
 
     /// The first of `versions` (a program's versions, compiled), with the store as
     /// `store` holds it; each swap takes up the next. Each version's persisted vars
     /// are kept at the first version, as a build against no shape ledger keeps them.
-    pub fn versions(versions: &'c [Compiled], store: BTreeMap<String, i64>) -> Interp<'c> {
+    pub fn versions(versions: &'c [Compiled], store: Store) -> Interp<'c> {
         let kept = versions.iter().map(first_kept).collect();
         let mut me = Interp::fresh(&versions[0], store);
         me.load_saved();
@@ -403,7 +508,7 @@ impl<'c> Interp<'c> {
     pub fn released(
         versions: &'c [Compiled],
         mut kept_at: Vec<Vec<u16>>,
-        store: BTreeMap<String, i64>,
+        store: Store,
     ) -> Result<Interp<'c>, String> {
         let mut me = Interp::fresh(&versions[0], store);
         if !kept_at.is_empty() {
@@ -425,7 +530,7 @@ impl<'c> Interp<'c> {
                 continue;
             }
             let key = patina_link::generic::releases::version_key(u);
-            let kept = self.host.borrow().store.get(&key).copied();
+            let kept = store::get(&self.host.borrow().store, &key);
             if kept.is_some_and(|v| v < i64::from(now)) {
                 let body = format!("{}.upgrade", u.name);
                 self.world
@@ -437,7 +542,7 @@ impl<'c> Interp<'c> {
     }
 
     /// The script `c`, every var at its starting value.
-    fn fresh(c: &'c Compiled, store: BTreeMap<String, i64>) -> Interp<'c> {
+    fn fresh(c: &'c Compiled, store: Store) -> Interp<'c> {
         let host = Rc::new(RefCell::new(Host {
             store,
             ..Host::default()
@@ -539,12 +644,14 @@ impl<'c> Interp<'c> {
                     h.lines.push(text(mem, args[0], args[1]));
                     Some(vec![])
                 }
-                Member::StoreGet => Some(match h.store.get(&text(mem, args[0], args[1])) {
-                    Some(v) => vec![Val::I32(1), Val::I64(*v)],
-                    None => vec![Val::I32(0), Val::I64(0)],
-                }),
+                Member::StoreGet => {
+                    Some(match store::get(&h.store, &text(mem, args[0], args[1])) {
+                        Some(v) => vec![Val::I32(1), Val::I64(v)],
+                        None => vec![Val::I32(0), Val::I64(0)],
+                    })
+                }
                 Member::StoreSet => {
-                    h.store.insert(text(mem, args[0], args[1]), args[2].i64());
+                    store::set(&mut h.store, &text(mem, args[0], args[1]), args[2].i64());
                     Some(vec![])
                 }
                 // Refused already, by the refusals hook, when it keeps less.
@@ -595,12 +702,22 @@ impl<'c> Interp<'c> {
         // An upgrade's `old.…`: what the store kept under the var's key, as the
         // generic backend's `patina.upgrade.old.<Unit>.<name>` reads it.
         let h = host.clone();
+        let olds: BTreeMap<String, (Ty, String)> = (c.units.iter())
+            .filter_map(|u| u.upgrade.as_ref().map(|up| (u, up)))
+            .flat_map(|(u, up)| {
+                up.old_fields.iter().map(|(name, ty)| {
+                    let saved = patina_link::carry::saved_type(*ty, &c.prelude);
+                    (format!("{}.{name}", u.name), (*ty, saved))
+                })
+            })
+            .collect();
         world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
             match name.strip_prefix(UPGRADE_OLD) {
-                Some(key) => Some(Ok(match h.borrow().store.get(key) {
-                    Some(v) => vec![Val::I32(1), Val::I64(*v)],
-                    None => vec![Val::I32(0), Val::I64(0)],
-                })),
+                Some(key) => {
+                    let (ty, saved) = olds.get(key)?;
+                    let bytes = store::load(&h.borrow().store, key);
+                    Some(old_field(bytes.as_deref(), *ty, saved, mem, heap))
+                }
                 None => find(name, args, mem, heap),
             }
         }));
@@ -854,15 +971,17 @@ impl<'c> Interp<'c> {
             self.host.borrow_mut().fault = Some(why.into());
             return Err(Stop::Fault);
         }
-        for (unit, var, key) in &self.saved {
-            let v = self.world.int(unit, var);
-            self.host.borrow_mut().store.insert(key.clone(), v);
+        for (unit, var, key) in self.saved.clone() {
+            let bytes = self
+                .saved_bytes(&unit, &var)
+                .map_err(|t| Stop::Broken(format!("`{key}` written for the store: {t:?}")))?;
+            store::save(&mut self.host.borrow_mut().store, &key, bytes);
         }
         // Beside them, the version they are kept at.
         for (ci, u) in self.units.iter().enumerate() {
             if let Some(&v) = self.kept_at.get(ci).filter(|v| **v > 0) {
                 let key = patina_link::generic::releases::version_key(u);
-                self.host.borrow_mut().store.insert(key, i64::from(v));
+                store::set(&mut self.host.borrow_mut().store, &key, i64::from(v));
             }
         }
         Ok(())
@@ -1138,7 +1257,7 @@ impl Tier for Interp<'_> {
         self.host.borrow_mut().fault.take()
     }
 
-    fn store(&self) -> BTreeMap<String, i64> {
+    fn store(&self) -> Store {
         self.host.borrow().store.clone()
     }
 

@@ -1,0 +1,19 @@
+~ released
+count 7, exact ratio yes
+height yes, delay yes, lit yes, name Ada
+cross
+size yes, best 42
+marks 3: 3 1 4
+spot yes
+store Kit--version = 1
+store Kit.best = 42
+store Kit.count = 7
+store Kit.delay = 1.5 s
+store Kit.height = 1.75 m
+store Kit.lit = true
+store Kit.marks = <32 bytes>
+store Kit.mood = <40 bytes>
+store Kit.name = "Ada"
+store Kit.ratio = 0.30000000000000004
+store Kit.size = <89 bytes>
+store Kit.spot = <53 bytes>

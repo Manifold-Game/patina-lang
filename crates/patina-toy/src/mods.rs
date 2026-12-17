@@ -243,7 +243,7 @@ pub fn router(
 pub fn run_together(
     text: &str,
     plan: &crate::run::Plan,
-    store: BTreeMap<String, i64>,
+    store: crate::run::store::Store,
     render: &dyn Fn(&str, &[Diagnostic]) -> String,
 ) -> Result<crate::run::Transcript, String> {
     let specs = parse(text)?;

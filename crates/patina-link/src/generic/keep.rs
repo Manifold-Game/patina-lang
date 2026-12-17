@@ -33,8 +33,9 @@ use patina_sema::{HostPrelude, UnitSig};
 use patina_wasm::abi::CoreSig;
 
 use super::paused::{self, Paused};
+use super::persist::{self, Persist};
 use super::releases::{self, Releases};
-use super::{GenericBackend, UnitNames, guest};
+use super::{GenericBackend, UnitNames};
 use crate::{carry, state};
 
 /// `patina.generic.state_load(unit, unit_len, handle) -> (some, bytes, len)`.
@@ -74,7 +75,7 @@ pub struct InstanceCalls {
 pub(super) enum Keeping<'a> {
     /// In a kept region of its own memory; the persisted vars, the first run's,
     /// from the host's `guest.persist`.
-    InModule(Kept, Option<&'a guest::Persist>, &'a Releases),
+    InModule(Kept, Option<&'a Persist>, &'a Releases),
     /// In the host, by unit and handle; the run in progress written down in its
     /// [`Record`]. Each copy's bytes record the version they were kept at, when the
     /// host releases builds over them ([`Releases::record`]). The host is handed
@@ -287,6 +288,11 @@ impl<'a> Keeping<'a> {
                 fs
             }
         };
+        // The persisted vars' codecs, and the host's store called.
+        if let Keeping::InModule(_, Some(p), _) = self {
+            out.extend(persist::codec_fns(units, layouts, prelude));
+            out.extend(persist::glue(p));
+        }
         let releases = match self {
             Keeping::ByHost(_, _, r, _) => Some(*r),
             Keeping::InModule(..) => None,
@@ -309,7 +315,7 @@ impl<'a> Keeping<'a> {
     /// The host's imports this keeping calls.
     pub(super) fn imports(&self) -> Vec<patina_ir::Import> {
         match self {
-            Keeping::InModule(..) => Vec::new(),
+            Keeping::InModule(_, persist, _) => persist.map(Persist::imports).unwrap_or_default(),
             Keeping::ByHost(calls, ..) => vec![calls.load.import(), calls.save.import()],
         }
     }
@@ -321,7 +327,6 @@ impl<'a> Keeping<'a> {
             ctx,
             handle,
             units,
-            layouts,
             paused,
             tasks,
         } = *s;
@@ -350,9 +355,11 @@ impl<'a> Keeping<'a> {
                     // The first run: the persisted vars, from the host, upgraded
                     // where an older release kept them.
                     |b| {
-                        for (ci, (c, layout)) in units.iter().zip(layouts).enumerate() {
-                            let f = frame(b, ci);
-                            guest::load_persisted(b, m, f, c, layout, *persist);
+                        if persist.is_some() {
+                            for (ci, c) in units.iter().enumerate() {
+                                let f = frame(b, ci);
+                                persist::load_vars(b, m, f, c);
+                            }
                         }
                         releases::upgrade(b, m, ctx, units, releases, *persist);
                     },
@@ -573,7 +580,7 @@ pub(super) fn flush_fns(
 }
 
 /// What a run's start and end work over: its frame table, its handle, the mod's
-/// units and their frames' layouts, and the mod's paused calls, if its code waits.
+/// units, and the mod's paused calls, if its code waits.
 #[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     /// The run's frame table.
@@ -582,8 +589,6 @@ pub(super) struct Scope<'a> {
     pub handle: &'a Operand,
     /// The mod's units.
     pub units: &'a [UnitSig],
-    /// Each unit's frame layout.
-    pub layouts: &'a [FrameLayout],
     /// The mod's paused calls.
     pub paused: Option<&'a Paused<'a>>,
     /// Whose paused calls the units' state carries: the run's own, or, in a call onto

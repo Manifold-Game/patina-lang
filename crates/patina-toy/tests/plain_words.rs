@@ -77,12 +77,12 @@ fn remove_and_insert_show_the_label_on_the_readers_list() {
 }
 
 #[test]
-fn a_saved_var_of_another_type_says_how_to_keep_it() {
+fn a_saved_var_the_store_cant_keep_says_what_it_keeps() {
     says(
-        "actor Greeter {\n    saved var name = \"stranger\"\n}\n",
+        "actor Waiter {\n    saved var job: Task? = none\n}\n",
         "P0987",
-        "`Greeter.name` is marked `saved`, and this host keeps only values of type `int`",
-        "save an `int` that stands for it instead (`saved var name_code = 0`), change it whenever `name` changes, and set `name` from it when the script starts; or don't mark `name` `saved`",
+        "`Waiter.job` is marked `saved`, and this host's store can't keep a `Task?`: it keeps numbers, quantities, bools, strings and enums, and structs, optionals, lists and maps of them",
+        "save a plain value that stands for it instead (a number or a name), and work `job` out from it when the script starts; or don't mark `job` `saved`",
     );
 }
 

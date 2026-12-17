@@ -24,7 +24,7 @@
     "entry": "run",
     "print": "Console.print",
     "fault": "toy:host/console#fault",
-    "persist": { "load": "Store.get", "save": "Store.set" },
+    "persist": { "load": "toy:host/store#load", "save": "toy:host/store#save" },
     "tasks": {
       "resume": "resume",
       "wake": "toy:host/tasks#wake",

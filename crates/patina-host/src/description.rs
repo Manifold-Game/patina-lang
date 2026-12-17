@@ -377,15 +377,17 @@ pub struct GuestInstances {
 }
 
 /// How a host built by the generic backend keeps a persisted var (`host.json`'s
-/// `guest.persist`): two host members, each by its prelude target, called with the
-/// var's key, its unit's and its own name (`Counter.best`). A var is loaded when
-/// the instance makes its unit's frame, and saved after each run that ends.
+/// `guest.persist`): two functions of its WIT (`toy:host/store#load`), called with
+/// the var's key, its unit's and its own name (`Counter.best`), and the var's value
+/// as bytes the host keeps without reading them. A var is loaded when the instance
+/// makes its unit's frame, and saved after each run that ends.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuestPersist {
-    /// `(key: string) -> T?`: the value kept under the key, or none (the var then
-    /// starts at its starting value). `Store.get`.
+    /// `func(key: string) -> option<list<u8>>`: the bytes kept under the key, or
+    /// none (the var then starts at its starting value). `toy:host/store#load`.
     pub load: String,
-    /// `(key: string, value: T)`: keep the value under the key. `Store.set`.
+    /// `func(key: string, value: list<u8>)`: keep the bytes under the key.
+    /// `toy:host/store#save`.
     pub save: String,
 }
 
