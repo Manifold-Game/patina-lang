@@ -1,0 +1,16 @@
+// The first script of a toy project, which `patina new` wrote. `patina run` builds the
+// project, runs every actor's `on start` once, then ticks the toy's clock 3 times
+// (`--ticks 10` for more), running each `on tick` handler on every tick.
+
+actor Hello {
+    var ticks = 0
+
+    on start {
+        print("hello from a new toy project")
+    }
+
+    on tick {
+        ticks += 1
+        print("tick {ticks}")
+    }
+}

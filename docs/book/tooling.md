@@ -14,8 +14,11 @@ current folder's), reads which host it belongs to, and runs that host's own prog
 commands that need no host (`fmt`, `--version`) are the same everywhere, and each host
 adds the commands it can run. `--host <id>` names the host instead.
 
-`patina which <path>` shows the host, program and project a path gets, and
-`patina hosts` lists the hosts it can find. `patina hosts link <id> <path>` points a
+`patina new <path>` makes a project: the folder, its manifest and a first script, from
+the host's own template. It asks the only host installed, or the one `--host <id>`
+names, and the host must have a `new` command (the toy's does). `patina which <path>`
+shows the host, program and project a path gets, and `patina hosts` lists the hosts it
+can find. `patina hosts link <id> <path>` points a
 host at a build of your own, such as `target/debug/patina-toy` in a patina-lang
 checkout.
 
@@ -42,6 +45,7 @@ patina check hosts/toy/examples/counter
 `patina help` lists its own commands, then each host's. The toy's are:
 
 ```text
+       patina new <path> [--name <name>]
        patina check [<dir>]
        patina build [<dir>]
        patina run [<dir>] [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
@@ -61,7 +65,9 @@ the project; anything else is the entry.
 
 ### A toy project
 
-A toy project is a folder with a `patina.toml` and its scripts under `scripts/`:
+`patina new <path>` makes one ([Getting started](getting-started.md#write-a-first-actor)
+shows it). A toy project is a folder with a `patina.toml` and its scripts under
+`scripts/`:
 
 ```toml
 [package]

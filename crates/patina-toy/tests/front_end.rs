@@ -1,5 +1,6 @@
 //! The toy through the front-end, as a person types it: `patina check` inside a toy
-//! project, with no folder named.
+//! project, with no folder named; and `patina new`, then `patina run`, on the project
+//! the toy made.
 //!
 //! The front-end is this test binary: copied as `patina`, it runs
 //! `patina_cli::front::main`, the code of the `patina` binary itself. Beside it is a
@@ -16,10 +17,16 @@ fn main() {
     if exe.file_stem().and_then(|s| s.to_str()) == Some("patina") {
         std::process::exit(patina_cli::front::main());
     }
-    let tests: &[(&str, fn())] = &[(
-        "patina_with_no_folder_runs_the_toy_on_the_project_around_it",
-        patina_with_no_folder_runs_the_toy_on_the_project_around_it,
-    )];
+    let tests: &[(&str, fn())] = &[
+        (
+            "patina_with_no_folder_runs_the_toy_on_the_project_around_it",
+            patina_with_no_folder_runs_the_toy_on_the_project_around_it,
+        ),
+        (
+            "patina_new_makes_a_toy_project_that_runs",
+            patina_new_makes_a_toy_project_that_runs,
+        ),
+    ];
     let filters: Vec<String> = std::env::args()
         .skip(1)
         .filter(|a| !a.starts_with('-'))
@@ -49,7 +56,12 @@ fn main() {
 /// A folder for this test: `bin` holding `patina` and `patina-toy`, `home` for the
 /// front-end's files, and a copy of the counter.
 fn lab() -> (PathBuf, PathBuf) {
-    let root = std::env::temp_dir().join(format!("patina-toy-front-end-{}", std::process::id()));
+    lab_named("front-end")
+}
+
+/// [`lab`], in a folder of its own for each test.
+fn lab_named(name: &str) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("patina-toy-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -111,6 +123,42 @@ fn patina_with_no_folder_runs_the_toy_on_the_project_around_it() {
     assert_eq!(code, 2);
     assert!(
         err.starts_with("patina: `run` doesn't take `extra`"),
+        "{err}"
+    );
+}
+
+fn patina_new_makes_a_toy_project_that_runs() {
+    let (root, _) = lab_named("front-end-new");
+    let patina = |args: &[&str]| {
+        let out = Command::new(root.join("bin").join(format!("patina{EXE}")))
+            .args(args)
+            .current_dir(&root)
+            .env("PATINA_HOME", root.join("home"))
+            .env("PATH", root.join("home"))
+            .env_remove("PATINA_PROGRAM")
+            .env_remove("PATINA_DISPATCH")
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    // The toy is the only host installed, so `new` needs no `--host`.
+    let (code, out, err) = patina(&["new", "garden"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.ends_with("next: `patina run garden`\n"), "{out}");
+    let (code, out, err) = patina(&["run", "garden", "--ticks", "2"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "hello from a new toy project\ntick 1\ntick 2\n"),
+        "{err}"
+    );
+    let (code, _, err) = patina(&["new", "garden", "--host", "toy"]);
+    assert_eq!(code, 2);
+    assert!(
+        err.starts_with("patina: garden is a folder that already holds files"),
         "{err}"
     );
 }
