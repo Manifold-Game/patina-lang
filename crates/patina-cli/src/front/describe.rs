@@ -81,6 +81,14 @@ impl Describe {
         })
     }
 
+    /// Whether the program makes projects: its usage lists `new` (`new <path>`), the
+    /// command `patina new` runs.
+    pub fn makes_projects(&self) -> bool {
+        self.usage
+            .iter()
+            .any(|line| line.split_whitespace().next() == Some("new"))
+    }
+
     fn to_json(&self) -> Value {
         serde_json::json!({
             "patina-host": self.protocol,

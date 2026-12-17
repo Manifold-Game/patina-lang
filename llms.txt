@@ -266,6 +266,9 @@ actor Shop {
   program is `patina_cli::main_with(&[&MyHost])` with a `HostFactory`, and answers
   `--describe` (`docs/hosts.md`, section 6). `patina which <path> --json` says which host
   and program a path gets; `patina hosts link <id> <path>` names a development build.
+  `patina new <path> [--host <id>]` makes a project with the host's own template (the
+  only host installed, else `--host`'s; a host has `new` when its `--describe` usage
+  lists it); `patina hosts --json` lists the hosts for an editor.
 - Calls between mods in any language: each mod ships its interface (Patina
   declarations, `patina-interface 4`, in the component's `patina:interface` section or
   `interface.pta`), values cross in `patina-wire 1`, and caller and callee agree by a
