@@ -9,6 +9,9 @@
 // projects' folders, so a file goes to exactly one server. When every project goes to
 // `patina.path`'s server, that one client takes every Patina file, as it did before
 // there were hosts; otherwise a saved file in no project goes to none (see `plan`).
+//
+// The commands and tasks that check, run, build, watch and format a project, and
+// update `patina`, are in commands.js; what they run is in actions.js.
 
 'use strict';
 
@@ -20,6 +23,8 @@ const readline = require('readline');
 const vscode = require('vscode');
 const { LanguageClient, State, ErrorAction, CloseAction } = require('vscode-languageclient/node');
 const { MANIFOLD, TOY, projectAt, projectOf, isManifoldVersion, pathKey } = require('./projects');
+const { contextKeys } = require('./actions');
+const commands = require('./commands');
 
 const SETUP_URL = 'https://patinalang.org/book/editor-setup.html';
 const HOSTS_URL = `${SETUP_URL}#a-workspace-with-more-than-one-host`;
@@ -60,6 +65,10 @@ const versions = new Map();
 const warned = new Set();
 /** Where each open Patina file went in the last `reconcile`, by URI. */
 let routes = new Map();
+/** The binaries being replaced (see `pauseServers`), by `pathKey`: no server runs them until they are back. */
+const paused = new Set();
+/** The context keys last set, by name (see `updateContext`). */
+const contextSet = new Map();
 
 /** `p` with `~` and `${workspaceFolder}` filled in. */
 function expand(p) {
@@ -689,7 +698,8 @@ async function reconcile() {
   }
   routes = next;
   for (const spec of specs.values()) {
-    if ((spec.needed || restart.has(spec.key)) && !servers.has(spec.key) && !failed.has(spec.key)) {
+    const held = spec.command && paused.has(pathKey(spec.command));
+    if ((spec.needed || restart.has(spec.key)) && !servers.has(spec.key) && !failed.has(spec.key) && !held) {
       await startServer(spec);
     }
   }
@@ -733,6 +743,66 @@ function restartAll() {
   return queue;
 }
 
+/**
+ * Stop each server running `command`, and start none until `resumeServers(command)`:
+ * for a command about to be replaced, which Windows can't do while it runs. Resolves
+ * to how many it stopped.
+ */
+function pauseServers(command) {
+  const key = pathKey(command);
+  paused.add(key);
+  let stopped = 0;
+  queue = queue
+    .then(async () => {
+      for (const server of [...servers.values()]) {
+        if (server.command && pathKey(server.command) === key) {
+          output.info(`Stopping ${server.command} while it is replaced.`);
+          await stopServer(server);
+          stopped++;
+        }
+      }
+      updateStatus();
+    })
+    .catch((e) => {
+      output.error(`Stopping the servers failed: ${e && e.message ? e.message : e}`);
+    });
+  return queue.then(() => stopped);
+}
+
+/** Start what the open files need of `command` again, reading it afresh (see `pauseServers`). */
+function resumeServers(command) {
+  const key = pathKey(command);
+  paused.delete(key);
+  for (const k of [...failed]) {
+    if (k.split('\0')[0] === key) {
+      failed.delete(k);
+    }
+  }
+  versions.delete(command);
+  return schedule();
+}
+
+/** The `patina` for `host`'s projects, as the settings name it, and where it is (`command`), if found. */
+function binaryOf(host) {
+  const binary = binaryFor(vscode.workspace.getConfiguration('patina'), host);
+  return { ...binary, command: findBinary(binary.configured) };
+}
+
+/** Set the context keys the menus read: the active file's host and the projects' actions. */
+function updateContext() {
+  const doc = vscode.window.activeTextEditor?.document;
+  const active =
+    doc && doc.languageId === 'patina' && doc.uri.scheme === 'file' ? projectOf(doc.uri.fsPath) : undefined;
+  const keys = contextKeys(projects.values(), active?.host);
+  for (const [name, value] of Object.entries(keys)) {
+    const was = contextSet.get(name);
+    if (JSON.stringify(was) !== JSON.stringify(value)) {
+      contextSet.set(name, value);
+      vscode.commands.executeCommand('setContext', name, value);
+    }
+  }
+}
+
 /** The running server `uri`'s file went to in the last `reconcile`, if any. */
 function serverOf(uri) {
   const route = routes.get(uri.toString());
@@ -744,6 +814,7 @@ function updateStatus() {
   if (!status) {
     return;
   }
+  updateContext();
   const doc = vscode.window.activeTextEditor?.document;
   if (!doc || doc.languageId !== 'patina') {
     status.hide();
@@ -753,17 +824,19 @@ function updateStatus() {
   const label = route ? route.host || 'no project' : '…';
   const where = route && route.root ? `The ${route.host} project in ${route.root}` : 'A file in no project';
   const server = serverOf(doc.uri);
-  status.command = 'patina.showOutput';
+  status.command = 'patina.showActions';
   if (route && route.loose) {
     status.text = `$(circle-slash) Patina: ${label}`;
     status.tooltip = `${where}: not checked. In a workspace whose projects use more than one \`patina\`, a file outside every project goes to none; move it into a project's folder.`;
   } else if (route && route.refused) {
     status.text = `$(warning) Patina: ${label}`;
     status.tooltip = `${where}. No server: "patina.path" is Manifold's \`patina\`; set "patina.hosts.${route.host}" to the ${route.host}'s \`patina\`.`;
-    status.command = { title: 'Open setting', command: 'workbench.action.openSettings', arguments: ['patina.hosts'] };
   } else if (server && server.client && server.client.isRunning()) {
     status.text = `Patina: ${label}`;
     status.tooltip = `${where}, served by ${server.command} ${server.args.join(' ')}`;
+  } else if (route && route.key !== undefined && paused.has(route.key.split('\0')[0])) {
+    status.text = `$(sync~spin) Patina: ${label}`;
+    status.tooltip = `${where}. Its \`patina\` is being replaced; its server starts again when that is done.`;
   } else if (route && route.key !== undefined && failed.has(route.key)) {
     status.text = `$(error) Patina: ${label}`;
     status.tooltip = `${where}. Its server did not start: the Patina output panel says why.`;
@@ -771,6 +844,7 @@ function updateStatus() {
     status.text = `$(sync~spin) Patina: ${label}`;
     status.tooltip = `${where}. Its server is starting.`;
   }
+  status.tooltip += '\n\nClick for the Patina commands.';
   status.show();
 }
 
@@ -833,6 +907,18 @@ async function activate(context) {
     }),
     vscode.window.onDidChangeActiveTextEditor(() => updateStatus())
   );
+  const actions = commands.register(context, {
+    output,
+    settled: () => queue,
+    projects: () => [...projects.values()],
+    binary: binaryOf,
+    versionOf,
+    pause: pauseServers,
+    resume: resumeServers,
+    explain,
+    executable,
+    routeOf: (uri) => routes.get(uri.toString()),
+  });
   queue = queue
     .then(scan)
     .catch((e) => {
@@ -877,12 +963,22 @@ async function activate(context) {
     },
     /** The status bar item's text, and whether it shows. */
     get status() {
-      return { text: status.text, tooltip: status.tooltip };
+      return { text: status.text, tooltip: status.tooltip, command: status.command };
     },
     /** Resolves when the restarts asked for so far have finished. */
     settled() {
       return queue;
     },
+    /** Each run of a Patina task: its action, project folder, output and exit code (once done). */
+    get runs() {
+      return [...actions.runs];
+    },
+    /** The context keys the menus read, as last set. */
+    get context() {
+      return Object.fromEntries(contextSet);
+    },
+    /** The task the command for `action` would run, on `project` (`{ root, host }`). */
+    taskFor: actions.taskFor,
   };
 }
 
