@@ -1,8 +1,9 @@
 # Getting started
 
 This chapter takes you from nothing to a script you wrote, running. You build the
-`patina` command from source and run the toy host's example. Then you write a first
-actor, read an error and fix it, and edit the script and run it again.
+`patina` command from source and run the toy host's example. Then you make a project
+of your own, write a first actor, read an error and fix it, and edit the script and run
+it again.
 
 ## Build the toolchain from source
 
@@ -143,16 +144,21 @@ is the toy's call that `print` goes through, so the two show the same.
 > `patina lsp`, so it marks each mistake as you type and formats the file when you
 > save. Any text editor works without it.
 
-Make a project of your own, in a folder outside the repository:
+Make a project of your own. In a folder outside the repository, run:
 
-```text
-garden/
-  patina.toml
-  scripts/
-    sunflower.pta
+```sh
+patina new garden
 ```
 
-`patina.toml` names the project and its host:
+```text
+made the toy project "garden" in garden
+  garden/patina.toml
+  garden/scripts/main.pta
+next: `patina run garden`
+```
+
+`patina new` made the folder `garden` and two files in it. `patina.toml` names the
+project and its host:
 
 ```toml
 [package]
@@ -160,9 +166,36 @@ name = "garden"
 host = "toy"
 ```
 
-`scripts/sunflower.pta` holds one actor:
+The name is the folder's. It must be a lowercase word: a letter, then letters, digits,
+`-` and `_`. For a folder named otherwise, give one with `--name`, as in
+`patina new "My Garden" --name my-garden`. `new` never writes into a folder that already
+holds files.
 
-```patina file=scripts/sunflower.pta
+`scripts/main.pta` is a first actor that prints a line on each tick. Run it, as `new`
+said:
+
+```sh
+patina run garden
+```
+
+```text
+hello from a new toy project
+tick 1
+tick 2
+tick 3
+```
+
+> [!NOTE]
+> If `patina` finds more than one host, such as Manifold's beside the toy, `patina new`
+> lists them and makes nothing: name the host, as in `patina new garden --host toy`. In
+> VS Code, **Patina: New project…** asks which host and where, then makes the project:
+> see
+> [Editor setup](editor-setup.md#commands-and-buttons).
+
+Every `.pta` file under `scripts/` is part of the project. Replace what
+`scripts/main.pta` holds with an actor of your own:
+
+```patina file=scripts/main.pta
 actor Sunflower {
     let growth = 5cm               // a distance: how much it grows each day
     saved var days = 0             // the toy host keeps it between runs
@@ -229,7 +262,7 @@ store Sunflower.days = 6
 
 Change the timer's second line to `height += 5`, forgetting the unit:
 
-```patina file=scripts/sunflower.pta fails=P0324
+```patina file=scripts/main.pta fails=P0324
 actor Sunflower {
     let growth = 5cm               // a distance: how much it grows each day
     saved var days = 0             // the toy host keeps it between runs
@@ -250,7 +283,7 @@ actor Sunflower {
 `patina check garden` refuses it:
 
 ```text
-scripts/sunflower.pta:12:19 P0324 `height` must be a distance, but `5` is a plain number.
+scripts/main.pta:12:19 P0324 `height` must be a distance, but `5` is a plain number.
   help: Only `0` works without a unit. Write `5m`.
   fix: Change to 5m
 ```
@@ -278,7 +311,7 @@ and the fix: this one is
 Put `height += growth` back, then make three edits: a faster `growth`, a message once
 a week, and a function that answers the sunflower's age.
 
-```patina file=scripts/sunflower.pta
+```patina file=scripts/main.pta
 actor Sunflower {
     let growth = 8cm               // a distance: how much it grows each day
     saved var days = 0             // the toy host keeps it between runs

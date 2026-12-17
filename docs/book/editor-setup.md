@@ -67,7 +67,7 @@ shows.
 ### Install the extension
 
 The Patina extension isn't on the Visual Studio Marketplace yet. You install it from
-its file, `patina-0.4.0.vsix`. Manifold's installer adds it for you when VS Code is on
+its file, `patina-0.5.0.vsix`. Manifold's installer adds it for you when VS Code is on
 your computer. To build the file yourself from a patina-lang checkout, you need
 [Node.js](https://nodejs.org/):
 
@@ -81,7 +81,7 @@ script prints the path of the `.vsix` it wrote.
 Install it from a terminal:
 
 ```sh
-code --install-extension patina-0.4.0.vsix
+code --install-extension patina-0.5.0.vsix
 ```
 
 Or, in VS Code, open the Extensions view (Ctrl+Shift+X, or Cmd+Shift+X on macOS),
@@ -171,13 +171,14 @@ a program that doesn't answer as a host, gets the same message and buttons. A
 
 ### Commands and buttons
 
-You can check, run, build and format a project without typing `patina` in a terminal.
-Each command is in the Command Palette as **Patina: …**, and works on the project of
-the file you are editing. With no project file open, it asks which project when the
-workspace has more than one.
+You can make, check, run, build and format a project without typing `patina` in a
+terminal. Each command is in the Command Palette as **Patina: …**, and works on the
+project of the file you are editing. With no project file open, it asks which project
+when the workspace has more than one.
 
 | Command | What it does |
 |---|---|
+| **New project…** | makes a project with `patina new`: asks which host when more than one can, then for the new project's folder; then opens it here, in a new window, or added to the workspace, and shows its first script |
 | **Check project** | `patina check` on the project |
 | **Run project** | `patina run` on a toy project |
 | **Run project for N ticks…** | asks how many, then `patina run --ticks <n>` |
@@ -191,6 +192,15 @@ workspace has more than one.
 
 Each command runs `patina` on the project's folder, as you would in a terminal, and
 `patina` runs the project's host. It shows its output in a terminal.
+
+**New project…** asks `patina` which hosts it has (`patina hosts --json`) and offers
+those that can make projects; with only one, such as the toy, it doesn't ask. In the
+folder dialog, go to where the project should be and type the new folder's name: the
+toy names the project after the folder, so give it a lowercase name such as `garden`.
+It then runs `patina new <folder> --host <host>`, and shows what went wrong if the host
+refuses, such as a folder that already holds files. A window with no folder open
+offers it in the Explorer, as **New Patina Project**, and the status bar's menu has it
+too.
 
 A `.pta` file's editor title has two buttons: a check mark for **Check project**, and
 a play button for **Run project** in a toy project, or a package for **Build mod** in a

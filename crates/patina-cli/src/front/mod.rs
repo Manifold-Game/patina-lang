@@ -15,7 +15,12 @@
 //! - **Run it** ([`launch`]): `exec` on Unix; on Windows, start it, leave Ctrl+C to
 //!   it, and give back its exit code.
 //!
-//! Its own commands are `fmt` (which needs no host), `--version`, `hosts`,
+//! - **A new project** ([`Front::new_project`]): `patina new <path>` has no project to
+//!   route by, so the host is `--host`'s, else the only one installed (a link, a
+//!   sibling, or a `patina-<id>` on `PATH` that answers `--describe`); its program
+//!   must list `new` in its usage.
+//!
+//! Its own commands are `fmt` (which needs no host), `--version`, `hosts [--json]`,
 //! `hosts link`/`unlink`, `which` and `help`. `docs/hosts.md`, section 6, is the
 //! protocol a host's program speaks.
 
@@ -62,6 +67,8 @@ pub enum Kind {
     BrokenLink,
     /// The program found does not answer as a host.
     NotAHost,
+    /// The host has no such command: `patina new` on a host whose usage lists no `new`.
+    NoCommand,
     /// The program speaks a protocol this front-end doesn't.
     Protocol,
     /// A dispatch that would run the front-end again.
@@ -84,6 +91,7 @@ impl Kind {
             Kind::NotInstalled => "not-installed",
             Kind::BrokenLink => "broken-link",
             Kind::NotAHost => "not-a-host",
+            Kind::NoCommand => "no-command",
             Kind::Protocol => "protocol",
             Kind::Loop => "loop",
             Kind::Config => "config",
@@ -168,6 +176,15 @@ impl Failure {
     }
 }
 
+/// `arg` as a person would type it in a shell: quoted when it holds a space or a quote.
+fn quoted(arg: &str) -> String {
+    if arg.is_empty() || arg.contains([' ', '\t', '"', '\'']) {
+        format!("\"{}\"", arg.replace('"', "\\\""))
+    } else {
+        arg.to_string()
+    }
+}
+
 /// A path as messages and JSON show it.
 fn shown(path: &Path) -> String {
     path.display().to_string()
@@ -199,9 +216,11 @@ const USAGE: &str = "\
 usage: patina <command> [<path>] [args]       the command, on the host of the project at <path>
                                               (else the current folder)
        patina --host <id> <command> [args]    the command, on host <id>
+       patina new <path> [--host <id>]        a new project at <path>, for host <id>
+                                              (else the only host installed)
        patina fmt [--check] [paths]           format; needs no host
        patina --version                       this patina's version, then each host's
-       patina hosts                           the hosts patina can find
+       patina hosts [--json]                  the hosts patina can find
        patina hosts link <id> <path>          run <path> for host <id> (a development build)
        patina hosts unlink <id>
        patina which [<path>] [--json]         the host, program and project for <path>
@@ -252,6 +271,7 @@ fn run(mut args: Vec<String>) -> Result<i32, Failure> {
         Some("fmt") => Ok(fmt(&args[1..])),
         Some("hosts") => front.hosts(&args[1..]),
         Some("which") => front.which(named.as_deref(), &args[1..]),
+        Some("new") => front.new_project(named.as_deref(), &args),
         Some(_) => front.dispatch(named.as_deref(), &args),
     };
     front.cache.save();
@@ -448,6 +468,11 @@ impl Front {
             }
         };
         let (program, _) = self.resolve(&id, project.as_ref())?;
+        self.exec(&id, &program, args)
+    }
+
+    /// Run `args` on host `id`'s program `program`, in the front-end's place.
+    fn exec(&mut self, id: &str, program: &Program, args: &[String]) -> Result<i32, Failure> {
         if self.is_front(&program.path) {
             return Err(Failure::new(
                 Kind::Loop,
@@ -459,11 +484,11 @@ impl Front {
             .hint(format!(
                 "link the host's own program with `patina hosts link {id} <path>`"
             ))
-            .host(&id));
+            .host(id));
         }
         let chain = match std::env::var("PATINA_DISPATCH") {
             Ok(c) if !c.is_empty() => format!("{c},{id}"),
-            _ => id.clone(),
+            _ => id.to_string(),
         };
         if chain.split(',').count() > MAX_DEPTH {
             return Err(Failure::new(
@@ -471,11 +496,121 @@ impl Front {
                 format!("patina ran a host's program {MAX_DEPTH} deep ({chain})"),
             )
             .hint("a host's program runs patina, which runs it again")
-            .host(&id));
+            .host(id));
         }
         // On Unix the program takes this process's place: keep what was learned first.
         self.cache.save();
         launch::launch(launch::command(&program.path, args, &chain), &program.path)
+    }
+
+    /// `patina new <path> [args]` (`args` from `new` on, `--host` taken out): the
+    /// project made by host `named`, else by the only host installed, which must list
+    /// `new` in its usage.
+    fn new_project(&mut self, named: Option<&str>, args: &[String]) -> Result<i32, Failure> {
+        // The path: the first argument that is no option, nor follows one (`--name x`).
+        let rest = &args[1..];
+        let loose = |i: usize| !rest[i].starts_with('-');
+        let after_option =
+            |i: usize| i > 0 && rest[i - 1].starts_with("--") && !rest[i - 1].contains('=');
+        let at = (0..rest.len())
+            .find(|&i| loose(i) && !after_option(i))
+            .or_else(|| (0..rest.len()).find(|&i| loose(i)));
+        let Some(path) = at.map(|i| &rest[i]) else {
+            return Err(
+                Failure::new(Kind::Usage, "usage: patina new <path> [--host <id>]").hint(
+                    "makes a project folder at <path> for a host; `patina hosts` lists the hosts",
+                ),
+            );
+        };
+        let id = match named {
+            Some(id) => id.to_string(),
+            None => self.only_host(path)?,
+        };
+        let (program, d) = self.resolve(&id, None)?;
+        if !d.makes_projects() {
+            return Err(Failure::new(
+                Kind::NoCommand,
+                format!(
+                    "the \"{id}\" host can't make projects: its program ({}) has no `new` command",
+                    program.path.display()
+                ),
+            )
+            .hint(format!(
+                "update the \"{id}\" host, or make the project's folder and manifest by hand"
+            ))
+            .host(&id));
+        }
+        self.exec(&id, &program, args)
+    }
+
+    /// Every host installed that this front-end can run: the links, the siblings and
+    /// each `patina-<id>` on `PATH` that answers `--describe`, with what each says of
+    /// itself; and a note for each program found that isn't one.
+    fn installed(&mut self) -> (Vec<(Program, Describe)>, Vec<String>) {
+        let mut hosts = Vec::new();
+        let mut notes = Vec::new();
+        for p in self.places.all() {
+            match self.describe(&p.path) {
+                Ok(d) => match d.check(&p.id, &p.path) {
+                    Ok(()) => hosts.push((p, d)),
+                    Err(f) => notes.push(format!(
+                        "{} ({}) was left out: {}",
+                        p.path.display(),
+                        p.found.as_str(),
+                        f.message
+                    )),
+                },
+                Err(why) => notes.push(format!(
+                    "{} ({}) was left out: {why}",
+                    p.path.display(),
+                    p.found.as_str()
+                )),
+            }
+        }
+        (hosts, notes)
+    }
+
+    /// The host `patina new <path>` runs on when `--host` names none: the only one
+    /// installed.
+    fn only_host(&mut self, path: &str) -> Result<String, Failure> {
+        let (hosts, notes) = self.installed();
+        match hosts.as_slice() {
+            [(only, _)] => Ok(only.id.clone()),
+            [] => {
+                let mut f = Failure::new(Kind::NotInstalled, "no patina host is installed to make the project")
+                    .hint("install one (for the toy: `cargo install --path crates/patina-toy` in a patina-lang checkout), or name a built one with `patina hosts link <id> <path>`");
+                f.about.notes = notes;
+                Err(f)
+            }
+            several => {
+                let list: Vec<String> = several
+                    .iter()
+                    .map(|(p, d)| {
+                        let can = if d.makes_projects() {
+                            ""
+                        } else {
+                            ", can't make projects"
+                        };
+                        format!("{} ({}{can})", p.id, p.found.as_str())
+                    })
+                    .collect();
+                let first = several
+                    .iter()
+                    .find(|(_, d)| d.makes_projects())
+                    .map_or("<id>", |(p, _)| p.id.as_str());
+                Err(Failure::new(
+                    Kind::Usage,
+                    format!(
+                        "several hosts are installed ({}): which is the project for?",
+                        list.join(", ")
+                    ),
+                )
+                .hint(format!(
+                    "pick one with `--host <id>`, as `patina new {} --host {first}`",
+                    quoted(path)
+                )))
+            }
+        }
     }
 
     /// `patina which [<path>] [--json]`.
@@ -556,11 +691,12 @@ impl Front {
     fn hosts(&mut self, args: &[String]) -> Result<i32, Failure> {
         match args {
             [] => Ok(self.list()),
+            [json] if json == "--json" => Ok(self.list_json()),
             [link, id, path] if link == "link" => self.link(id, path),
             [unlink, id] if unlink == "unlink" => self.unlink(id),
             _ => Err(Failure::new(
                 Kind::Usage,
-                "usage: patina hosts [link <id> <path> | unlink <id>]",
+                "usage: patina hosts [--json | link <id> <path> | unlink <id>]",
             )),
         }
     }
@@ -592,6 +728,34 @@ impl Front {
                 Err(why) => println!("  not a host: {why}"),
             }
         }
+        0
+    }
+
+    /// `patina hosts --json`: every host found, as one line of JSON for an editor: a
+    /// list of `{id, version, program, found, manifests, usage, error}`, `error` the
+    /// reason one can't be run (`null` when it can), and then `version` is `null` and
+    /// `manifests` and `usage` are empty.
+    fn list_json(&mut self) -> i32 {
+        let mut out = Vec::new();
+        for p in self.places.all() {
+            let answer = self
+                .describe(&p.path)
+                .and_then(|d| d.check(&p.id, &p.path).map(|()| d).map_err(|f| f.message));
+            let (version, manifests, usage, error) = match answer {
+                Ok(d) => (Some(d.version), d.manifests, d.usage, None),
+                Err(why) => (None, Vec::new(), Vec::new(), Some(why)),
+            };
+            out.push(json!({
+                "id": p.id,
+                "version": version,
+                "program": shown(&p.path),
+                "found": p.found.as_str(),
+                "manifests": manifests,
+                "usage": usage,
+                "error": error,
+            }));
+        }
+        println!("{}", Value::Array(out));
         0
     }
 

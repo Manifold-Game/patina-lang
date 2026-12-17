@@ -3,6 +3,7 @@
 //! below are typed as `patina …`; `patina-toy …` runs them directly).
 //!
 //! ```text
+//! patina new <path> [--name <name>]
 //! patina check [<dir>]
 //! patina build [<dir>]
 //! patina run [<dir>] [<entry>] [--ticks <n>] [--fresh]
@@ -24,7 +25,9 @@
 //! host = "toy"
 //! ```
 //!
-//! and whose scripts are every `.pta` under `scripts/`. `check` checks them; `build`
+//! and whose scripts are every `.pta` under `scripts/`. The name is the mod's id: a
+//! lowercase word ([`crate::new::valid_name`]). `new` makes one ([`crate::new`]): the
+//! manifest and `scripts/main.pta`, in a new or empty folder. `check` checks them; `build`
 //! writes the component to `target/<name>.wasm`; `run` builds, then runs the core
 //! module on wasmi as the toy host does ([`crate::run`]): every actor's `on start`,
 //! `--ticks` ticks (3 unless named), then `<entry>`, printing what the run printed,
@@ -49,7 +52,7 @@ use crate::build::{Built, build, render};
 use crate::run::{self, Plan, Schedule};
 
 /// The commands, as the usage line lists them.
-const USAGE: &str = "check [<dir>]\nbuild [<dir>]\nrun [<dir>] [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]\ninterface check <file> [--mod <id>]\nlsp";
+const USAGE: &str = "new <path> [--name <name>]\ncheck [<dir>]\nbuild [<dir>]\nrun [<dir>] [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]\ninterface check <file> [--mod <id>]\nlsp";
 
 /// How many ticks `run` runs unless `--ticks` says.
 const TICKS: u32 = 3;
@@ -116,14 +119,14 @@ fn answer_note(units: &[patina_sema::UnitSig], entry: &str) -> Option<Option<Str
 
 /// A path as the toy's messages show it: with `/` between its parts on every
 /// system, so a folder the reader typed and a file the toy added to it read alike.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
 
 /// Why a file or folder couldn't be read or written, in plain words: the path, then
 /// "no such folder or file" for one that isn't there, without the system's own
 /// error number.
-fn failed(path: &Path, e: &std::io::Error) -> String {
+pub(crate) fn failed(path: &Path, e: &std::io::Error) -> String {
     let why = match e.kind() {
         std::io::ErrorKind::NotFound => "no such folder or file".to_string(),
         std::io::ErrorKind::PermissionDenied => "not allowed to read or write it".to_string(),
@@ -167,6 +170,16 @@ impl Project {
         let text = std::fs::read_to_string(&manifest).map_err(|e| failed(&manifest, &e))?;
         let name = package_value(&text, "name")
             .ok_or_else(|| format!("{}: `[package]` names no `name`", shown(&manifest)))?;
+        if !crate::new::valid_name(&name) {
+            let fix = crate::new::suggested_name(&name)
+                .map(|s| format!(": `name = \"{s}\"`, say"))
+                .unwrap_or_default();
+            return Err(format!(
+                "{}: \"{name}\" can't be the project's name: {}; rename it{fix}",
+                shown(&manifest),
+                crate::new::NAME_RULE
+            ));
+        }
         let mut found = Vec::new();
         let at = dir.join("scripts");
         if at.is_dir() {
@@ -473,11 +486,12 @@ impl HostFactory for ToyHost {
 
     fn run(&self, cmd: &str, args: &[String]) -> Result<i32, String> {
         match cmd {
+            "new" => crate::new::run(args),
             "check" | "build" | "run" => self.run_command(cmd, args),
             "interface" => self.interface_command(args),
             "lsp" => crate::lsp::run(args),
             other => Err(format!(
-                "the toy host has no command `{other}`: it has check, build, run, interface and lsp"
+                "the toy host has no command `{other}`: it has new, check, build, run, interface and lsp"
             )),
         }
     }

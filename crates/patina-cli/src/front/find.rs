@@ -117,7 +117,8 @@ impl Places {
 
     /// The linked hosts and the front-end's siblings, a link first where both name a
     /// host: the hosts whose owned manifests routing knows. One that is only on `PATH`
-    /// is reached by the id its `patina.toml` names, so no command scans `PATH`.
+    /// is reached by the id its `patina.toml` names, so no command on a project scans
+    /// `PATH` ([`Places::all`] does, for `hosts` and `new`).
     pub fn known(&self) -> Vec<Program> {
         let mut out: Vec<Program> = self
             .links
@@ -139,7 +140,7 @@ impl Places {
     }
 
     /// Every host it can find: the known ones, then those on `PATH` that no link or
-    /// sibling already names (for `patina hosts`).
+    /// sibling already names (for `patina hosts`, and `patina new`'s choice of host).
     pub fn all(&self) -> Vec<Program> {
         let mut out = self.known();
         for dir in &self.path_dirs {

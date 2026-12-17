@@ -11,6 +11,7 @@ Copy it to start your own.
 | `host.json` | Which WIT function each script member is, the words scripts write, and how the host runs a script |
 | `toy.pta` | The signatures a script calls, in Patina |
 | `examples/` | A project the toy runs |
+| `template/` | The first script of a project `patina new` makes |
 
 The crate `crates/patina-toy` is the rest: about the code a host writes, and none of it
 compiles Patina. It loads this bundle, hands it to the generic backend, and runs what
@@ -519,7 +520,24 @@ name = "counter"
 host = "toy"
 ```
 
-and its scripts under `scripts/`. `<dir>` names the project: its folder, or a folder or
+and its scripts under `scripts/`. `patina new <path>` makes one: the folder, its
+`patina.toml` and `scripts/main.pta`, a copy of `template/main.pta`, an actor that
+prints over a few ticks. It prints the files it made and the next command,
+`patina run <path>`:
+
+```text
+$ patina new garden
+made the toy project "garden" in garden
+  garden/patina.toml
+  garden/scripts/main.pta
+next: `patina run garden`
+```
+
+The name is the folder's, else `--name <name>`'s, and is the mod's id: a lowercase word,
+a letter then letters, digits, `-` and `_`, at most 64 characters (`patina check` refuses
+a `patina.toml` whose name isn't one). `new` makes a project only in a new or empty
+folder, so it never overwrites a file. With other hosts installed beside the toy,
+`patina new garden --host toy` says which makes it. `<dir>` names the project: its folder, or a folder or
 file inside it (the nearest folder above with a `patina.toml` is the project). Leave it
 out and the project is the one around the current folder, so inside a project
 `patina check` and `patina run Counter.total` need no folder. For `run`, a first

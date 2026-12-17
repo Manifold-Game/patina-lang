@@ -249,18 +249,57 @@ host found only on `PATH` that owns a manifest is linked once with `patina hosts
   ignores Ctrl+C and Ctrl+Break while it waits (the console sends them to both; the host
   decides), and exits with the program's code.
 
+**Making a project: `new`.** `patina new <path> [--host <id>]` has no project to route
+by, so the front-end picks the host itself: `--host`'s if given; else, when exactly one
+host is installed (a link, a sibling, or a `patina-<id>` on `PATH` that answers
+`--describe`: this is the one command that looks through `PATH` for hosts), that one;
+else it lists the installed hosts and says to pick one with `--host`. It then runs
+`patina-<id> new <path> …`, the arguments unchanged but for `--host`, as it runs any
+command. A host makes projects when its `--describe` `usage` lists `new` (a line whose
+first word is `new`); `patina new` on a host whose usage doesn't is refused, saying
+that host can't make projects. A host's `new`:
+
+- makes a project folder at `<path>`, with the host's manifest and a first script that
+  runs as it is: the host owns its template;
+- refuses a folder that is there and holds anything, a file at `<path>` too, so nothing is
+  ever overwritten; a new folder, or an empty one, is fine;
+- takes the last part of `<path>` as the project's default name or id; a host may take
+  an option to name it otherwise (the toy's `--name <name>`), and refuses a name it
+  doesn't allow, saying what it allows;
+- prints what it made, a file a line, and the next commands to type (the toy's last
+  line is `` next: `patina run <path>` ``), and exits 0; a refusal goes to standard
+  error, with a non-zero exit code.
+
+The toy's is `patina new <path> [--name <name>]`: `patina.toml` and `scripts/main.pta`
+from `hosts/toy/template/`, the name a lowercase word (`crates/patina-toy/src/new.rs`).
+
 **The front-end's own commands.**
 
 | Command | Does |
 |---|---|
 | `patina fmt [--check] [paths]` | formats; needs no host |
 | `patina --version` | its version and folder, then each known host's version |
-| `patina hosts` | every host it can find: id, how found (`link`, `sibling`, `path`), program, version, owned manifests |
+| `patina new <path> [--host <id>]` | a new project at `<path>`, made by host `<id>`, else by the only host installed |
+| `patina hosts [--json]` | every host it can find: id, how found (`link`, `sibling`, `path`), program, version, owned manifests |
 | `patina hosts link <id> <path>` / `unlink <id>` | record or remove a development build; the program must describe itself as host `<id>` |
 | `patina which [<path>] [--json]` | the host for a path, its program, the project folder and the manifest that decided |
 | `patina help` | its usage, then each known host's commands |
 
 Every other command goes to the path's host. The front-end's own failures exit with 2.
+
+**`patina hosts --json`**, for editors: what an editor offers when it makes a project.
+It prints one line of JSON, a list with an object for each host found, in the order
+`patina hosts` lists them:
+
+```json
+[{"id":"toy","version":"host toy (contract 0.1.0, `toy:host@0.1.0`)","program":"C:\\src\\patina-lang\\target\\debug\\patina-toy.exe","found":"sibling","manifests":[],"usage":["new <path> [--name <name>]","check [<dir>]","…"],"error":null}]
+```
+
+`version`, `manifests` and `usage` are what the program answered to `--describe`, so a
+host makes projects when one of its `usage` lines starts with `new`. `error` says why a
+program found can't be run (it doesn't answer `--describe`, or speaks a protocol this
+`patina` doesn't): then `version` is `null` and the lists are empty. With no host found,
+the list is empty.
 
 **`patina which --json`**, for editors. It prints one line of JSON on standard output.
 Found:

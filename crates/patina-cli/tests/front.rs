@@ -60,6 +60,19 @@ fn main() {
             which_json_answers_and_fails_in_json,
         ),
         ("hosts_link_unlink_and_list", hosts_link_unlink_and_list),
+        ("hosts_json_lists_every_host", hosts_json_lists_every_host),
+        (
+            "new_goes_to_the_only_host_installed",
+            new_goes_to_the_only_host_installed,
+        ),
+        (
+            "new_with_several_hosts_needs_host",
+            new_with_several_hosts_needs_host,
+        ),
+        (
+            "new_on_a_host_without_new_is_refused",
+            new_on_a_host_without_new_is_refused,
+        ),
         (
             "version_and_help_name_the_known_hosts",
             version_and_help_name_the_known_hosts,
@@ -286,6 +299,24 @@ impl Lab {
     fn host(&self, dir: &str, id: &str) -> PathBuf {
         let to = self.root.join(dir).join(format!("patina-{id}{EXE}"));
         std::fs::copy(std::env::current_exe().unwrap(), &to).unwrap();
+        to
+    }
+
+    /// A fake host `id` in `dir` that makes projects: its usage lists `new`.
+    fn maker(&self, dir: &str, id: &str) -> PathBuf {
+        let to = self.host(dir, id);
+        std::fs::write(
+            to.with_extension("describe"),
+            serde_json::json!({
+                "patina-host": 1,
+                "id": id,
+                "version": format!("maker {id} 1"),
+                "manifests": [],
+                "usage": ["new <path> [--name <name>]", format!("fake-{id} <dir>")],
+            })
+            .to_string(),
+        )
+        .unwrap();
         to
     }
 
@@ -833,4 +864,148 @@ fn ctrl_c_is_the_host_s_on_windows() {
             "the front-end gives back the host's code after Ctrl+C (3: the host saw none; 4: it never started; 0xC000013A: the front-end died)"
         );
     }
+}
+
+fn hosts_json_lists_every_host() {
+    let lab = Lab::new("hostsjson");
+    assert_eq!(lab.run(&["hosts", "--json"]).out, "[]\n");
+    let a = lab.maker("bin", "fakea");
+    let b = lab.host("path", "fakeb");
+    let bad = lab.host("path", "fakec");
+    std::fs::write(
+        bad.with_extension("describe"),
+        r#"{"patina-host":99,"id":"fakec","manifests":[]}"#,
+    )
+    .unwrap();
+    let ran = lab.run(&["hosts", "--json"]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(ran.out.lines().count(), 1, "{}", ran.out);
+    let hosts: Value = serde_json::from_str(&ran.out).unwrap();
+    let hosts = hosts.as_array().unwrap();
+    let ids: Vec<&str> = hosts.iter().map(|h| h["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["fakea", "fakeb", "fakec"]);
+    let mut keys: Vec<&String> = hosts[0].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "error",
+            "found",
+            "id",
+            "manifests",
+            "program",
+            "usage",
+            "version"
+        ]
+    );
+    assert_eq!(hosts[0]["found"], "sibling");
+    assert!(same(&a, hosts[0]["program"].as_str().unwrap()));
+    assert_eq!(hosts[0]["version"], "maker fakea 1");
+    assert_eq!(hosts[0]["usage"][0], "new <path> [--name <name>]");
+    assert_eq!(hosts[0]["error"], Value::Null);
+    assert_eq!(hosts[1]["found"], "path");
+    assert!(same(&b, hosts[1]["program"].as_str().unwrap()));
+    assert_eq!(hosts[1]["version"], "fake fakeb 1\nsecond line");
+    // One that can't be run says why, and offers nothing.
+    assert!(
+        hosts[2]["error"]
+            .as_str()
+            .unwrap()
+            .contains("speaks host protocol 99"),
+        "{}",
+        hosts[2]
+    );
+    assert_eq!(hosts[2]["version"], Value::Null);
+    assert_eq!(hosts[2]["usage"], serde_json::json!([]));
+}
+
+fn new_goes_to_the_only_host_installed() {
+    let lab = Lab::new("newone");
+    let ran = lab.run(&["new", "garden"]);
+    assert_eq!(ran.code, 2);
+    assert!(
+        ran.err
+            .contains("no patina host is installed to make the project"),
+        "{}",
+        ran.err
+    );
+    assert!(
+        ran.err.contains("patina hosts link <id> <path>"),
+        "{}",
+        ran.err
+    );
+    // The only host, found on PATH alone: `new` is the one command that looks there.
+    lab.maker("path", "fakea");
+    let ran = lab.run(&["new", "garden", "--name", "g"]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let host = ran.host();
+    assert_eq!(
+        host["args"],
+        serde_json::json!(["new", "garden", "--name", "g"])
+    );
+    assert_eq!(host["program"], "patina");
+    assert_eq!(host["dispatch"], "fakea");
+    // `--host` names it as well, and is taken out.
+    let ran = lab.run(&["new", "--host", "fakea", "garden"]);
+    assert_eq!(ran.host()["args"], serde_json::json!(["new", "garden"]));
+    // A path is needed.
+    let ran = lab.run(&["new"]);
+    assert_eq!(ran.code, 2);
+    assert!(
+        ran.err.contains("usage: patina new <path> [--host <id>]"),
+        "{}",
+        ran.err
+    );
+}
+
+fn new_with_several_hosts_needs_host() {
+    let lab = Lab::new("newmany");
+    lab.maker("bin", "fakea");
+    lab.host("bin", "fakec");
+    lab.maker("path", "fakeb");
+    // The path is what follows no option: not `--name`'s value.
+    let ran = lab.run(&["new", "--name", "g", "my garden"]);
+    assert_eq!(ran.code, 2);
+    assert!(
+        ran.err.contains(
+            "several hosts are installed (fakea (sibling), fakec (sibling, can't make projects), fakeb (path))"
+        ),
+        "{}",
+        ran.err
+    );
+    assert!(
+        ran.err
+            .contains("pick one with `--host <id>`, as `patina new \"my garden\" --host fakea`"),
+        "{}",
+        ran.err
+    );
+    let ran = lab.run(&["new", "garden", "--host", "fakeb"]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let host = ran.host();
+    assert_eq!(host["args"], serde_json::json!(["new", "garden"]));
+    assert!(
+        host["exe"].as_str().unwrap().contains("patina-fakeb"),
+        "{host}"
+    );
+}
+
+fn new_on_a_host_without_new_is_refused() {
+    let lab = Lab::new("newnone");
+    lab.host("bin", "fakec");
+    let ran = lab.run(&["new", "garden"]);
+    assert_eq!(ran.code, 2);
+    assert!(
+        ran.err.contains("the \"fakec\" host can't make projects"),
+        "{}",
+        ran.err
+    );
+    assert!(ran.err.contains("has no `new` command"), "{}", ran.err);
+    // A host named that isn't installed says how to get it.
+    let ran = lab.run(&["new", "garden", "--host", "toy"]);
+    assert_eq!(ran.code, 2);
+    assert!(
+        ran.err.contains("cargo install --path crates/patina-toy"),
+        "{}",
+        ran.err
+    );
 }
