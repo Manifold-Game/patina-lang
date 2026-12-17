@@ -122,6 +122,11 @@ toy's alone. Open your settings as JSON and add:
 }
 ```
 
+JSON writes each backslash twice. In the Settings editor (search for `patina.hosts`,
+then **Add Item**), the item is `toy` and the value is the path as you'd type it
+anywhere else, with one backslash between folders:
+`C:\src\patina-lang\target\debug\patina.exe`. Forward slashes work too.
+
 Each `patina` starts when you open the first file it serves, and checks only its own
 host's projects: the mod's files go to Manifold's, the toy project's to the toy's.
 Changing `patina.hosts` restarts only the server whose binary changed, and **Patina:
