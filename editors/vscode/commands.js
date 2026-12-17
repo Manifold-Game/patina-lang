@@ -1,0 +1,691 @@
+// The extension's commands and tasks: check, run, build, watch and format a project,
+// and update the toy's or Manifold's `patina`, so that everyday work needs no terminal.
+//
+// Each command runs a task of type `patina` (`action`, `project`, `ticks` in its
+// definition), which the task provider also lists under Terminal → Run Task and a
+// user's `tasks.json` can name. A task runs in a pseudoterminal this extension drives
+// (a `CustomExecution`): it starts `patina` itself, with the project's folder as the
+// working folder, and writes its output to the terminal. That lets it:
+//
+// - complete the project-relative path of each diagnostic (`scripts/a.pta:3:9`) to an
+//   absolute one, so the problem matchers find the file whichever project ran;
+// - know each step's exit code, so "Update the toy patina" stops the toy's language
+//   server before `cargo build` replaces its binary (Windows can't replace a running
+//   program) and starts it again when the build ends;
+// - run the same on every shell and platform, with no shell quoting.
+
+'use strict';
+
+const cp = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vscode = require('vscode');
+const A = require('./actions');
+const { MANIFOLD, TOY, projectAt, projectOf, isManifoldVersion } = require('./projects');
+
+/** Each run of a Patina task this session, oldest first, for the integration tests. */
+const runs = [];
+
+/** `command` and `args` as one line to show. */
+function display(command, args) {
+  return [command, ...args].map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(' ');
+}
+
+/** Stop `child` and every process it started. */
+function killTree(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) {
+    return;
+  }
+  if (process.platform === 'win32') {
+    try {
+      cp.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    } catch {
+      child.kill();
+    }
+  } else {
+    child.kill('SIGTERM');
+  }
+}
+
+/**
+ * A pseudoterminal that runs `steps` one after another in `cwd`, writing what each
+ * prints, and closes with the first non-zero exit code (else 0). `root`, when given,
+ * is the project whose diagnostics' paths it completes. `beforeStep(i, say)` runs
+ * before step `i`, and `finished(code, say)` after the last, each able to write a
+ * line. Ctrl+C stops the running step. `record` collects the output and exit code.
+ */
+function stepsTerminal({ steps, cwd, root, beforeStep, finished, record, executable }) {
+  const writer = new vscode.EventEmitter();
+  const closer = new vscode.EventEmitter();
+  let child;
+  let stopped = false;
+  let done = false;
+  const say = (text) => {
+    record.output += text;
+    writer.fire(text.replace(/\r?\n/g, '\r\n'));
+  };
+
+  /** Run one step: its exit code. */
+  function runOne(step) {
+    return new Promise((resolve) => {
+      const run = executable(step.command, step.args);
+      let settled = false;
+      const end = (code) => {
+        if (!settled) {
+          settled = true;
+          child = undefined;
+          resolve(code);
+        }
+      };
+      try {
+        child = cp.spawn(run.command, run.args, { ...run.options, cwd, windowsHide: true });
+      } catch (e) {
+        say(`could not run ${step.command}: ${e && e.message ? e.message : e}\n`);
+        end(127);
+        return;
+      }
+      let open = 2;
+      let exit;
+      const closeIfDone = () => {
+        if (open === 0 && exit !== undefined) {
+          end(exit);
+        }
+      };
+      for (const stream of [child.stdout, child.stderr]) {
+        let partial = '';
+        stream.setEncoding('utf8');
+        stream.on('data', (chunk) => {
+          const lines = (partial + chunk).split(/\r?\n/);
+          partial = lines.pop();
+          for (const line of lines) {
+            say((root ? A.absolutize(line, root) : line) + '\n');
+          }
+        });
+        stream.on('close', () => {
+          if (partial) {
+            say((root ? A.absolutize(partial, root) : partial) + '\n');
+            partial = '';
+          }
+          open--;
+          closeIfDone();
+        });
+      }
+      child.on('error', (e) => {
+        say(`could not run ${step.command}: ${e && e.message ? e.message : e}\n`);
+        open = 0;
+        exit = 127;
+        closeIfDone();
+      });
+      child.on('exit', (code, signal) => {
+        exit = code ?? (signal ? 130 : 1);
+        closeIfDone();
+      });
+    });
+  }
+
+  async function go() {
+    let code = 0;
+    try {
+      for (let i = 0; i < steps.length; i++) {
+        if (beforeStep) {
+          await beforeStep(i, say);
+        }
+        if (stopped) {
+          code = 130;
+          break;
+        }
+        const step = steps[i];
+        say(`\x1b[2m> ${display(step.command, step.args)}\x1b[0m\n`);
+        code = await runOne(step);
+        if (code !== 0 || stopped) {
+          code = code || 130;
+          break;
+        }
+      }
+    } catch (e) {
+      say(`${e && e.message ? e.message : e}\n`);
+      code = code || 1;
+    }
+    try {
+      if (finished) {
+        await finished(code, say);
+      }
+    } catch (e) {
+      say(`${e && e.message ? e.message : e}\n`);
+    }
+    record.exitCode = code;
+    record.resolve(code);
+    if (!done) {
+      done = true;
+      closer.fire(code);
+    }
+  }
+
+  return {
+    onDidWrite: writer.event,
+    onDidClose: closer.event,
+    open() {
+      go();
+    },
+    close() {
+      // The terminal was closed, or the task stopped.
+      stopped = true;
+      done = true;
+      killTree(child);
+    },
+    handleInput(data) {
+      if (data.includes('\x03')) {
+        stopped = true;
+        say('^C\n');
+        killTree(child);
+      } else if (child && child.stdin && child.stdin.writable) {
+        child.stdin.write(data.replace(/\r/g, '\n'));
+      }
+    },
+  };
+}
+
+/** A pseudoterminal that writes `message` and closes with `code`, for a task that can't run. */
+function failedTerminal(message, code, record) {
+  const writer = new vscode.EventEmitter();
+  const closer = new vscode.EventEmitter();
+  return {
+    onDidWrite: writer.event,
+    onDidClose: closer.event,
+    open() {
+      record.output += `${message}\n`;
+      writer.fire(`${message}\r\n`);
+      record.exitCode = code;
+      record.resolve(code);
+      closer.fire(code);
+    },
+    close() {},
+  };
+}
+
+/** A new record of a run, kept in `runs`. */
+function newRecord(definition, root) {
+  const record = { action: definition.action, root, ticks: definition.ticks, output: '', exitCode: undefined };
+  record.done = new Promise((resolve) => {
+    record.resolve = resolve;
+  });
+  runs.push(record);
+  return record;
+}
+
+/**
+ * Register the commands, the task provider and the status bar's quick pick. `host`
+ * is what the extension shares with them:
+ *
+ * - `output`: the Patina log channel;
+ * - `settled()`: resolves once the project scan and restarts asked for so far are done;
+ * - `projects()`: the known projects (`{ root, host }`);
+ * - `binary(host)`: the `patina` for `host`'s projects as the settings name it:
+ *   `{ configured, setting, own, command }`, `command` its absolute path or undefined;
+ * - `versionOf(command)`: what `command --version` prints;
+ * - `pause(command)`: stop the servers running `command`, and start none until
+ *   `resume(command)`; resolves to how many it stopped;
+ * - `resume(command)`: start what the open files need again, `command` read afresh;
+ * - `explain(message, setting)`: an error with buttons to the setup page and the setting;
+ * - `executable(command, args)`: how to spawn `command`;
+ * - `routeOf(uri)`: where a file went (`{ host, root, refused, loose }`), if anywhere.
+ */
+function register(context, host) {
+  /** The workspace folder holding `root`, if any. */
+  function folderOf(root) {
+    return vscode.workspace.getWorkspaceFolder(vscode.Uri.file(root));
+  }
+
+  /** `project`'s folder as a task's definition names it: from its workspace folder, else absolute. */
+  function definitionProject(root, folder) {
+    if (folder) {
+      const rel = path.relative(folder.uri.fsPath, root);
+      if (!rel) {
+        return '.';
+      }
+      if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+        return rel.replace(/\\/g, '/');
+      }
+    }
+    return root;
+  }
+
+  /**
+   * Whether `project`'s host can be served: the `patina` the settings name for it,
+   * found, and not Manifold's for another host's project. Undefined when it can, else
+   * the message saying why not, and the setting to change.
+   */
+  async function unusable(project) {
+    const binary = host.binary(project.host);
+    if (!binary.command) {
+      const where = binary.configured.includes('/') || binary.configured.includes('\\') ? '' : ' on the PATH';
+      return {
+        message: `Patina: no \`${binary.configured}\` command was found${where}, so the ${project.host} project in ${project.root} can't be checked or run. Set "${binary.setting}" to the binary.`,
+        setting: binary.setting,
+      };
+    }
+    if (project.host !== MANIFOLD && !binary.own && isManifoldVersion(await host.versionOf(binary.command))) {
+      return {
+        message: `Patina: ${project.host} projects need the ${project.host}'s \`patina\`, and "patina.path" is Manifold's (\`${binary.command}\`). Set "patina.hosts.${project.host}" to the ${project.host}'s \`patina\`.`,
+        setting: `patina.hosts.${project.host}`,
+      };
+    }
+    return undefined;
+  }
+
+  /** The pseudoterminal of a project action, as the task's resolved definition asks. */
+  async function projectTerminal(definition, folder) {
+    const root =
+      A.projectFolder(definition.project, folder?.uri.fsPath) ||
+      (await activeProject())?.root ||
+      undefined;
+    const record = newRecord(definition, root);
+    const project = root ? projectAt(root) : undefined;
+    if (!project) {
+      return failedTerminal(
+        root
+          ? `patina: ${root} is not a Patina project: it has no patina.toml or mod.toml.`
+          : 'patina: name the project: no `project` in the task, and the active file is in no project.',
+        2,
+        record
+      );
+    }
+    record.host = project.host;
+    if (!A.hostHas(project.host, definition.action)) {
+      return failedTerminal(`patina: ${A.whyNot(project.host, definition.action)}`, 2, record);
+    }
+    const bad = await unusable(project);
+    if (bad) {
+      host.explain(bad.message, bad.setting);
+      return failedTerminal(bad.message, 127, record);
+    }
+    const binary = host.binary(project.host);
+    return stepsTerminal({
+      steps: [{ command: binary.command, args: A.argsFor(definition.action, project.root, definition.ticks) }],
+      cwd: project.root,
+      root: project.root,
+      record,
+      executable: host.executable,
+    });
+  }
+
+  /** The toy's `patina` and its checkout, or the message saying which isn't there. */
+  function toyCheckout() {
+    const binary = host.binary(TOY);
+    if (!binary.command) {
+      return {
+        message: `Patina: no toy \`patina\` was found (\`${binary.configured}\`), so there is no checkout to update. Set "${binary.setting}" to the \`patina\` in your patina-lang checkout's target/debug.`,
+        setting: binary.setting,
+      };
+    }
+    const checkout = A.findCheckout(binary.command);
+    if (!checkout) {
+      return {
+        message: `Patina: the toy \`patina\` (${binary.command}) isn't in a patina-lang checkout: no folder above it has a Cargo.toml and a .git. Set "patina.hosts.toy" to the \`patina\` you built, in your checkout's target/debug.`,
+        setting: 'patina.hosts.toy',
+      };
+    }
+    if (!A.isPatinaLang(checkout)) {
+      return {
+        message: `Patina: the toy \`patina\` (${binary.command}) is in ${checkout}, which isn't a patina-lang checkout (it has no crates/patina-toy), so it isn't pulled or built. Set "patina.hosts.toy" to the \`patina\` you built, in your patina-lang checkout's target/debug.`,
+        setting: 'patina.hosts.toy',
+      };
+    }
+    return { binary: binary.command, checkout };
+  }
+
+  /** Say `message` with a button to `setting`. */
+  function withSetting(message, setting) {
+    vscode.window.showErrorMessage(message, 'Open setting').then(
+      async (choice) => {
+        if (choice === 'Open setting') {
+          await vscode.commands.executeCommand(
+            'workbench.action.openSettings',
+            setting.startsWith('patina.hosts') ? 'patina.hosts' : setting
+          );
+        }
+      },
+      () => {}
+    );
+  }
+
+  /** The pseudoterminal of "Update the toy patina". */
+  function updateToyTerminal(definition) {
+    const found = toyCheckout();
+    const record = newRecord(definition, found.checkout);
+    if (!found.checkout) {
+      withSetting(found.message, found.setting);
+      return failedTerminal(found.message, 1, record);
+    }
+    const steps = A.updateToySteps({
+      git: process.env.PATINA_VSCODE_GIT || 'git',
+      cargo: process.env.PATINA_VSCODE_CARGO || 'cargo',
+    });
+    let paused = false;
+    let stopped = 0;
+    return stepsTerminal({
+      steps,
+      cwd: found.checkout,
+      record,
+      executable: host.executable,
+      async beforeStep(i, say) {
+        if (i === 1) {
+          // Windows can't replace a running program: the toy's servers stop while it builds.
+          paused = true;
+          stopped = await host.pause(found.binary);
+          if (stopped) {
+            say(`Stopped the toy's language server while ${path.basename(found.binary)} builds.\n`);
+          }
+        }
+      },
+      async finished(code, say) {
+        if (paused) {
+          await host.resume(found.binary);
+          if (stopped) {
+            say(
+              code === 0
+                ? `Started the toy's language server again, with the new ${found.binary}.\n`
+                : `Started the toy's language server again, with the ${path.basename(found.binary)} it had.\n`
+            );
+          }
+        }
+        if (code === 0) {
+          vscode.window.showInformationMessage(`Patina: the toy's patina is up to date (${found.checkout}).`);
+        } else if (!paused) {
+          vscode.window.showErrorMessage(
+            `Patina: \`git pull --ff-only\` failed in ${found.checkout}, so nothing was built: the terminal says why. If you have local changes, commit or stash them and try again; nothing was forced.`
+          );
+        } else {
+          vscode.window.showErrorMessage(
+            `Patina: building the toy's patina failed in ${found.checkout}: the terminal says why. The language server runs the patina it had.`
+          );
+        }
+      },
+    });
+  }
+
+  /** The pseudoterminal of "Update Manifold's patina": the installer, then Manifold's server again. */
+  function updateManifoldTerminal(definition) {
+    const record = newRecord(definition, undefined);
+    const before = host.binary(MANIFOLD).command;
+    const installer = A.installerCommand(process.platform);
+    return stepsTerminal({
+      steps: [installer],
+      cwd: os.homedir(),
+      record,
+      executable: host.executable,
+      async beforeStep(_, say) {
+        if (before && (await host.pause(before))) {
+          say("Stopped Manifold's language server while the installer runs.\n");
+        }
+      },
+      async finished(code, say) {
+        if (before) {
+          await host.resume(before);
+        }
+        if (code !== 0) {
+          vscode.window.showErrorMessage("Patina: Manifold's installer failed: the terminal says why.");
+        } else if (!before) {
+          say('Restart VS Code so that it finds `patina` on the PATH the installer changed.\n');
+          vscode.window.showInformationMessage(
+            "Patina: Manifold's patina is installed, and its folder is on your PATH. Restart VS Code (close every window) so it finds it."
+          );
+        } else {
+          say("Started Manifold's language server again.\n");
+          vscode.window.showInformationMessage("Patina: Manifold's patina is up to date.");
+        }
+      },
+    });
+  }
+
+  /** A task for `definition` in `scope`, named `name`. */
+  function makeTask(definition, scope, name) {
+    const folder = scope && typeof scope === 'object' ? scope : undefined;
+    const execution = new vscode.CustomExecution(async (resolved) => {
+      const d = { ...definition, ...resolved };
+      if (d.action === 'update-toy') {
+        return updateToyTerminal(d);
+      }
+      if (d.action === 'update-manifold') {
+        return updateManifoldTerminal(d);
+      }
+      return projectTerminal(d, folder);
+    });
+    const task = new vscode.Task(
+      definition,
+      scope || vscode.TaskScope.Workspace,
+      name,
+      A.TASK_TYPE,
+      execution,
+      A.problemMatchersFor(definition.action)
+    );
+    const action = A.PROJECT_ACTIONS[definition.action];
+    task.isBackground = !!(action && action.background);
+    if (definition.action === 'check' || definition.action === 'build') {
+      task.group = vscode.TaskGroup.Build;
+    }
+    task.presentationOptions = {
+      reveal: vscode.TaskRevealKind.Always,
+      panel: vscode.TaskPanelKind.Dedicated,
+      clear: true,
+      showReuseMessage: true,
+    };
+    return task;
+  }
+
+  /** The task of `action` on `project`, run for `ticks` ticks when given. */
+  function projectTask(action, project, ticks) {
+    const folder = folderOf(project.root);
+    const definition = { type: A.TASK_TYPE, action, project: definitionProject(project.root, folder) };
+    if (ticks) {
+      definition.ticks = ticks;
+    }
+    return makeTask(definition, folder, A.taskName(action, A.projectLabel(project.root, folder?.uri.fsPath), ticks));
+  }
+
+  /** The task of an update action. */
+  function updateTask(action) {
+    return makeTask({ type: A.TASK_TYPE, action }, vscode.TaskScope.Workspace, action);
+  }
+
+  /** The project of the active editor's file, if it is in one. */
+  async function activeProject() {
+    const doc = vscode.window.activeTextEditor?.document;
+    if (doc && doc.uri.scheme === 'file') {
+      return projectOf(doc.uri.fsPath);
+    }
+    return undefined;
+  }
+
+  /** A command's project: the folder or file it was given, the active file's, or one picked. */
+  async function targetProject(arg, action) {
+    await host.settled();
+    const uri = arg instanceof vscode.Uri ? arg : undefined;
+    if (uri && uri.scheme === 'file') {
+      let project;
+      try {
+        project = fs.statSync(uri.fsPath).isDirectory()
+          ? projectAt(uri.fsPath) || projectOf(path.join(uri.fsPath, 'file'))
+          : projectOf(uri.fsPath);
+      } catch {
+        project = projectOf(uri.fsPath);
+      }
+      if (!project) {
+        vscode.window.showWarningMessage(`Patina: ${uri.fsPath} is in no Patina project (no patina.toml or mod.toml above it).`);
+      }
+      return project;
+    }
+    const active = await activeProject();
+    if (active) {
+      return active;
+    }
+    const candidates = host
+      .projects()
+      .filter((p) => A.hostHas(p.host, action))
+      .sort((a, b) => a.root.localeCompare(b.root));
+    if (!candidates.length) {
+      const any = host.projects().length;
+      vscode.window.showWarningMessage(
+        any
+          ? `Patina: no project in this workspace has ${A.PROJECT_ACTIONS[action].title.toLowerCase()}.`
+          : 'Patina: there is no Patina project in this workspace: a folder with a patina.toml or a mod.toml.'
+      );
+      return undefined;
+    }
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+    const picked = await vscode.window.showQuickPick(
+      candidates.map((p) => ({
+        label: A.projectLabel(p.root, folderOf(p.root)?.uri.fsPath),
+        description: p.host,
+        detail: p.root,
+        project: p,
+      })),
+      { placeHolder: `${A.PROJECT_ACTIONS[action].title}: which project?` }
+    );
+    return picked?.project;
+  }
+
+  /** Run `action` on the project `arg` names (or the active or picked one). The run's record, once it starts. */
+  async function runAction(action, arg, ticks) {
+    const project = await targetProject(arg, action);
+    if (!project) {
+      return undefined;
+    }
+    if (!A.hostHas(project.host, action)) {
+      vscode.window.showWarningMessage(`Patina: ${A.whyNot(project.host, action)}`);
+      return undefined;
+    }
+    const bad = await unusable(project);
+    if (bad) {
+      host.explain(bad.message, bad.setting);
+      return undefined;
+    }
+    return vscode.tasks.executeTask(projectTask(action, project, ticks));
+  }
+
+  /** Ask how many ticks to run, then run the project that long. */
+  async function runTicks(arg) {
+    const typed = await vscode.window.showInputBox({
+      title: 'Patina: Run project for N ticks',
+      prompt: 'How many ticks to run (`patina run --ticks <n>`)',
+      value: '10',
+      validateInput: (text) => (A.parseTicks(text) ? undefined : 'A whole number of ticks, 1 or more'),
+    });
+    const ticks = A.parseTicks(typed);
+    if (!ticks) {
+      return undefined;
+    }
+    return runAction('run', arg, ticks);
+  }
+
+  function updateToy() {
+    const found = toyCheckout();
+    if (!found.checkout) {
+      withSetting(found.message, found.setting);
+      return undefined;
+    }
+    return vscode.tasks.executeTask(updateTask('update-toy'));
+  }
+
+  function updateManifold() {
+    return vscode.tasks.executeTask(updateTask('update-manifold'));
+  }
+
+  /** The status bar's menu: the actions on the active file's project, and the rest. */
+  async function showActions() {
+    const doc = vscode.window.activeTextEditor?.document;
+    const uri = doc && doc.uri.scheme === 'file' ? doc.uri : undefined;
+    const project = uri ? projectOf(uri.fsPath) : undefined;
+    const route = uri ? host.routeOf(uri) : undefined;
+    const items = [];
+    if (route && route.refused) {
+      items.push({
+        label: `$(gear) Set patina.hosts.${route.host}…`,
+        detail: `No server checks this ${route.host} project: "patina.path" is Manifold's.`,
+        run: () => vscode.commands.executeCommand('workbench.action.openSettings', 'patina.hosts'),
+      });
+    }
+    const icons = { check: 'check', run: 'play', build: 'package', watch: 'eye', fmt: 'list-flat' };
+    const hosts = project ? [project.host] : [...new Set(host.projects().map((p) => p.host))];
+    for (const action of Object.keys(A.PROJECT_ACTIONS)) {
+      if (!hosts.some((h) => A.hostHas(h, action))) {
+        continue;
+      }
+      const a = A.PROJECT_ACTIONS[action];
+      items.push({
+        label: `$(${icons[action]}) ${a.title}`,
+        description: project ? A.projectLabel(project.root, folderOf(project.root)?.uri.fsPath) : undefined,
+        command: a.command,
+      });
+      if (action === 'run') {
+        items.push({ label: '$(play) Run project for N ticks…', command: 'patina.runTicks' });
+      }
+    }
+    for (const [, u] of Object.entries(A.UPDATE_ACTIONS)) {
+      if (!project || project.host === u.host) {
+        items.push({ label: `$(cloud-download) ${u.title}`, command: u.command });
+      }
+    }
+    items.push({ label: '$(debug-restart) Restart language server', command: 'patina.restartServer' });
+    items.push({ label: '$(output) Show output', command: 'patina.showOutput' });
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Patina' });
+    if (!picked) {
+      return undefined;
+    }
+    if (picked.run) {
+      return picked.run();
+    }
+    const takesFile = Object.values(A.PROJECT_ACTIONS).some((a) => a.command === picked.command) || picked.command === 'patina.runTicks';
+    return vscode.commands.executeCommand(picked.command, ...(takesFile && uri ? [uri] : []));
+  }
+
+  const provider = {
+    provideTasks() {
+      const tasks = [];
+      const projects = host.projects().sort((a, b) => a.root.localeCompare(b.root));
+      for (const project of projects) {
+        for (const action of A.actionsFor(project.host)) {
+          tasks.push(projectTask(action, project));
+        }
+      }
+      for (const action of Object.keys(A.UPDATE_ACTIONS)) {
+        tasks.push(updateTask(action));
+      }
+      return tasks;
+    },
+    resolveTask(task) {
+      const d = task.definition;
+      if (!d || d.type !== A.TASK_TYPE || (!A.PROJECT_ACTIONS[d.action] && !A.UPDATE_ACTIONS[d.action])) {
+        return undefined;
+      }
+      const resolved = makeTask(d, task.scope, task.name);
+      return resolved;
+    },
+  };
+
+  context.subscriptions.push(
+    vscode.tasks.registerTaskProvider(A.TASK_TYPE, provider),
+    vscode.commands.registerCommand('patina.check', (arg) => runAction('check', arg)),
+    vscode.commands.registerCommand('patina.run', (arg) => runAction('run', arg)),
+    vscode.commands.registerCommand('patina.runTicks', (arg) => runTicks(arg)),
+    vscode.commands.registerCommand('patina.build', (arg) => runAction('build', arg)),
+    vscode.commands.registerCommand('patina.watch', (arg) => runAction('watch', arg)),
+    vscode.commands.registerCommand('patina.fmt', (arg) => runAction('fmt', arg)),
+    vscode.commands.registerCommand('patina.updateToy', updateToy),
+    vscode.commands.registerCommand('patina.updateManifold', updateManifold),
+    vscode.commands.registerCommand('patina.showActions', showActions)
+  );
+
+  return {
+    runs,
+    /** The task `action` would run, on `project` when it takes one: for the tests. */
+    taskFor(action, project) {
+      return A.UPDATE_ACTIONS[action] ? updateTask(action) : projectTask(action, project);
+    },
+  };
+}
+
+module.exports = { register, runs };
