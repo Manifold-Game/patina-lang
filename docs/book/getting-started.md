@@ -16,31 +16,50 @@ You need:
   repository names the one it builds with (`rust-toolchain.toml`, Rust 1.96.1), and
   rustup downloads it the first time you build.
 
-Clone the repository and build the toy host's command:
+Clone the repository, then install two programs from it: `patina`, the command you
+type, and `patina-toy`, the toy host it runs for the book's projects:
 
 ```sh
 git clone https://github.com/Manifold-Game/patina-lang
 cd patina-lang
-cargo build -p patina-toy
+cargo install --path crates/patina-cli --locked
+cargo install --path crates/patina-toy --locked
 ```
 
-The build writes the command to `target/debug/patina` (`patina.exe` on Windows). Check
-that it runs:
+Cargo puts both in its own folder (`~/.cargo/bin`), which rustup put on your `PATH`.
+Check that they run:
 
 ```sh
-target/debug/patina --version
+patina --version
 ```
 
 ```text
-host toy (contract 0.1.0, `toy:host@0.1.0`)
+patina 0.0.0 (the front-end at /home/you/.cargo/bin/patina)
+toy (sibling, /home/you/.cargo/bin/patina-toy): host toy (contract 0.1.0, `toy:host@0.1.0`)
 ```
 
-This `patina` carries one host, the toy. The rest of the chapter writes `patina` for
-it: put `target/debug` on your `PATH`, or write the full path each time.
+`patina` carries no host. For each command it finds the project's `patina.toml`, reads
+the host it names (`host = "toy"`), and runs that host's program, `patina-toy`, with
+the command unchanged. `patina which <folder>` shows the host, program and project it
+would use.
+
+If you'd rather build without installing, `cargo build -p patina-cli -p patina-toy`
+writes both to `target/debug`, side by side, and `target/debug/patina` finds the toy
+beside it. If you already have a `patina` on your `PATH`, such as Manifold's, point it
+at the toy you built:
+
+```sh
+patina hosts link toy target/debug/patina-toy
+```
+
+(`target\debug\patina-toy.exe` on Windows.) A link is kept until you remove it with
+`patina hosts unlink toy`, and always runs the latest build of that file. `patina hosts`
+lists the hosts `patina` can find and how it found each.
 
 > [!NOTE]
-> Manifold's `patina` is a different build of the same compiler, with Manifold's host
-> and commands such as `watch` and `publish`. You don't need it for this book.
+> Manifold's installer puts its own host, `patina-manifold`, beside the same `patina`
+> command. Its commands, such as `watch` and `publish`, run on mods. You don't need it
+> for this book.
 
 ## Run the counter example
 

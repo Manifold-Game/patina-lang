@@ -243,7 +243,7 @@
               "`patina build <project>`: a Manifold mod",
               "`patina watch <project>`: a Manifold mod, rebuilt as you save",
               "`patina fmt <project>`",
-              "`git pull --ff-only` and `cargo build -p patina-toy --bin patina` in the toy patina's checkout",
+              "`git pull --ff-only` and `cargo build -p patina-toy --bin patina-toy` in the toy patina's checkout",
               "Manifold's installer, run again"
             ],
             "description": "What to run."
@@ -328,7 +328,7 @@
             "type": "string"
           },
           "default": {},
-          "markdownDescription": "The `patina` for each host's projects, by host: `toy` for a project whose `patina.toml` says `host = \"toy\"` (or names no host), `manifold` for a mod with a `mod.toml`, or another host's name. A file is served by the `patina` of the nearest project above it. A host with no entry uses `#patina.path#`. Paths are read as `#patina.path#` reads them. In the Settings editor, add an item `toy` whose value is the path as you would type it anywhere: `C:\\src\\patina-lang\\target\\debug\\patina.exe` (one backslash between folders, or use `/`). In `settings.json`, JSON writes each backslash twice: `\"patina.hosts\": { \"toy\": \"C:\\\\src\\\\patina-lang\\\\target\\\\debug\\\\patina.exe\" }`.",
+          "markdownDescription": "The `patina` for each host's projects, by host: `toy` for a project whose `patina.toml` says `host = \"toy\"` (or names no host), `manifold` for a mod with a `mod.toml`, or another host's name. A file is served by the `patina` of the nearest project above it. A host with no entry uses `#patina.path#`. Paths are read as `#patina.path#` reads them. In the Settings editor, add an item `toy` whose value is the path as you would type it anywhere: `C:\\src\\patina-lang\\target\\debug\\patina-toy.exe` (one backslash between folders, or use `/`). In `settings.json`, JSON writes each backslash twice: `\"patina.hosts\": { \"toy\": \"C:\\\\src\\\\patina-lang\\\\target\\\\debug\\\\patina-toy.exe\" }`.",
           "scope": "machine-overridable"
         },
         "patina.server.extraArgs": {

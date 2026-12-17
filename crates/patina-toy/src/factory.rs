@@ -1,12 +1,20 @@
-//! The toy host on the command line: [`patina_cli::HostFactory`] for the core's `patina`.
+//! The toy host on the command line: [`patina_cli::HostFactory`] for its program,
+//! `patina-toy`, which the front-end `patina` runs for a toy project (so the commands
+//! below are typed as `patina …`; `patina-toy …` runs them directly).
 //!
 //! ```text
-//! patina check <dir>
-//! patina build <dir>
-//! patina run <dir> [<entry>] [--ticks <n>] [--fresh]
+//! patina check [<dir>]
+//! patina build [<dir>]
+//! patina run [<dir>] [<entry>] [--ticks <n>] [--fresh]
 //! patina interface check <file> [--mod <id>]
 //! patina lsp
 //! ```
+//!
+//! `<dir>` is the project: the nearest folder at or above it with a `patina.toml`, so a
+//! project's `scripts/` folder, or one of its scripts, names it too. With no `<dir>`
+//! the project is the one around the current folder. For `run`, a first argument is
+//! `<dir>` when it is a file or folder that is there, or a path with a `/` or `\`;
+//! anything else is the `<entry>` (`patina run Counter.total` inside the project).
 //!
 //! A toy project is a folder whose `patina.toml` names the host:
 //!
@@ -41,7 +49,7 @@ use crate::build::{Built, build, render};
 use crate::run::{self, Plan, Schedule};
 
 /// The commands, as the usage line lists them.
-const USAGE: &str = "check <dir>\nbuild <dir>\nrun <dir> [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]\ninterface check <file> [--mod <id>]\nlsp";
+const USAGE: &str = "check [<dir>]\nbuild [<dir>]\nrun [<dir>] [<entry>] [--ticks <n>] [--fresh] [--fire \"<tick> <event> <values>\"]\ninterface check <file> [--mod <id>]\nlsp";
 
 /// How many ticks `run` runs unless `--ticks` says.
 const TICKS: u32 = 3;
@@ -260,6 +268,37 @@ impl Project {
     }
 }
 
+/// Whether `run`'s first argument `arg` is the project rather than the entry: a file
+/// or folder that is there, or a path (`/` or `\\` in it). An entry is a name
+/// (`Counter.total`).
+fn names_a_path(arg: &str) -> bool {
+    arg.contains(['/', '\\']) || Path::new(arg).exists()
+}
+
+/// The folder of the project `named` is in: `named` itself when it holds a
+/// `patina.toml` (or isn't there, which reading it then says), else the nearest folder
+/// above it that holds one. With nothing named, the current folder's project.
+fn project_dir(named: Option<PathBuf>) -> Result<PathBuf, String> {
+    let start = match named {
+        Some(p) if p.join("patina.toml").is_file() || !p.exists() => return Ok(p),
+        Some(p) => p,
+        None => {
+            std::env::current_dir().map_err(|e| format!("the current folder can't be read: {e}"))?
+        }
+    };
+    let start = std::path::absolute(&start).unwrap_or(start);
+    start
+        .ancestors()
+        .find(|d| d.join("patina.toml").is_file())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            format!(
+                "no toy project in {} or any folder above it: name a project's folder, or run this inside one (a folder with a `patina.toml`)",
+                shown(&start)
+            )
+        })
+}
+
 impl ToyHost {
     /// `interface check <file> [--mod <id>]`: 0 when the interface reads clean, 1
     /// when it has errors (each printed).
@@ -322,13 +361,18 @@ impl ToyHost {
                     let plan = Plan::of_script(&format!("// run: fire {f}"))?;
                     fires.extend(plan.fires);
                 }
-                other if dir.is_none() => dir = Some(PathBuf::from(other)),
+                other
+                    if dir.is_none()
+                        && entry.is_none()
+                        && (cmd != "run" || names_a_path(other)) =>
+                {
+                    dir = Some(PathBuf::from(other));
+                }
                 other if cmd == "run" && entry.is_none() => entry = Some(other.to_string()),
                 other => return Err(format!("`{cmd}` doesn't take `{other}`")),
             }
         }
-        let dir = dir.ok_or_else(|| format!("`{cmd}` needs a project's folder"))?;
-        let project = Project::read(&dir)?;
+        let project = Project::read(&project_dir(dir)?)?;
         if let [(_, text)] = project.scripts.as_slice()
             && crate::mods::written_as_mods(text)
         {

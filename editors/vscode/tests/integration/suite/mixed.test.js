@@ -192,7 +192,7 @@ describe(`Patina in a workspace of a mod and a toy project (patina.hosts.toy ${H
     it("restarts the toy's client alone when patina.hosts changes", async function () {
       const manifoldClient = serverOf(MANIFOLD_BIN).client;
       const toyClient = serverOf(TOY_BIN).client;
-      const copy = path.join(path.dirname(folder('toy')), 'bin', path.basename(TOY_BIN).replace('patina', 'toy-patina'));
+      const copy = path.join(path.dirname(folder('toy')), 'bin', `toy-${path.basename(TOY_BIN)}`);
       await setHosts({ toy: copy });
       await waitFor('the copy serving the toy', async () => {
         await api.settled();

@@ -63,7 +63,7 @@ struct Client {
 
 impl Client {
     fn start() -> Client {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_patina"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
             .args(["lsp", "--stdio"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -223,7 +223,7 @@ fn an_editor_sees_errors_hover_definition_and_formatting() {
 
 #[test]
 fn lsp_refuses_an_argument_it_does_not_know() {
-    let out = Command::new(env!("CARGO_BIN_EXE_patina"))
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
         .args(["lsp", "--engine", "x"])
         .stdin(Stdio::null())
         .output()

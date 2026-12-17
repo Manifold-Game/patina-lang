@@ -259,8 +259,13 @@ actor Shop {
   runaway handlers.
 - Optional Rust plug-ins: `Dialect` (checker rules beyond tables, in `patina-sema`) and
   `HostBackend` (lowering and linking, in `patina-backend`).
-- A command line over a host: `patina_cli::main_with(&[&MyHost])` with a
-  `HostFactory`.
+- The command line: `patina` is a front-end (`patina_cli::front`, crate `patina-cli`)
+  that finds a project's host (`[package] host` in `patina.toml`, which must name one,
+  or a manifest a host owns, such as Manifold's `mod.toml`) and runs that host's program,
+  `patina-<id>` (`patina-toy`, `patina-manifold`), with the arguments unchanged. A host's
+  program is `patina_cli::main_with(&[&MyHost])` with a `HostFactory`, and answers
+  `--describe` (`docs/hosts.md`, section 6). `patina which <path> --json` says which host
+  and program a path gets; `patina hosts link <id> <path>` names a development build.
 - Calls between mods in any language: each mod ships its interface (Patina
   declarations, `patina-interface 4`, in the component's `patina:interface` section or
   `interface.pta`), values cross in `patina-wire 1`, and caller and callee agree by a

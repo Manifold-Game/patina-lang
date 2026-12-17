@@ -125,14 +125,16 @@ Now fetch Patina's code and build it. Type these one at a time:
 ```sh
 git clone https://github.com/Manifold-Game/patina-lang
 cd patina-lang
+cargo install --path crates/patina-cli --locked
 cargo install --path crates/patina-toy --locked
 ```
 
 The first line copies Patina's code into a new folder called `patina-lang`. The second
 moves you into it. The third builds the `patina` command and installs it where your
-terminal can find it, whatever folder you are in.
+terminal can find it, whatever folder you are in. The fourth installs the small practice
+game that `patina` runs your code on.
 
-The build prints many lines and takes a few minutes the first time. It is done when you
+Each build prints many lines and takes a few minutes the first time. It is done when you
 see a line that starts with `Installed package` and the prompt comes back.
 
 Check that it worked:
@@ -142,14 +144,16 @@ patina --version
 ```
 
 ```text
-host toy (contract 0.1.0, `toy:host@0.1.0`)
+patina 0.0.0 (the front-end at C:\Users\you\.cargo\bin\patina.exe)
+toy (sibling, C:\Users\you\.cargo\bin\patina-toy.exe): host toy (contract 0.1.0, `toy:host@0.1.0`)
 ```
 
-You don't need to understand that line yet. It says the `patina` command is ready, and
-that it comes with a small practice game. You'll learn more about it in the next lesson.
+You don't need to understand those lines yet. They say the `patina` command is ready,
+and that it found the small practice game, the toy. You'll learn more about it in the
+next lesson.
 
 Later, to get a newer Patina, go into the `patina-lang` folder, run `git pull`, and run
-the install line again with `--force` on the end.
+both install lines again with `--force` on the end.
 
 ## Run the counter
 
@@ -269,10 +273,12 @@ there, not inside `patina-lang`.
   `Installed package`.** The command is in Cargo's own folder. Run it by its whole
   path instead: `~/.cargo/bin/patina --version`. That works on every system, and so
   does writing `~/.cargo/bin/patina` in place of `patina` in any command of this track.
-- **`patina run` says it can't find `patina.toml`.** It reads like this:
+- **`patina run` says no `patina-toy` is installed.** The fourth install line was
+  skipped, or stopped early. Go into the `patina-lang` folder and run it again.
+- **`patina run` says it can't find the counter.** It reads like this:
 
   ```text
-  patina: hosts/toy/examples/counter/patina.toml: no such folder or file
+  patina: hosts/toy/examples/counter: no such folder or file
   ```
 
   The terminal is in a different folder from `patina-lang`. Run `cd ~`, then
@@ -284,7 +290,7 @@ there, not inside `patina-lang`.
   language; Patina is a programming language for making games.
 - A terminal is a window where you type commands. `cd` changes folder, `mkdir` makes one.
 - Git fetches code and Rust builds it. You used them to build and install the `patina`
-  command.
+  command and the toy it runs your code on.
 - `patina run` ran the counter example on the practice game, and the game remembered its count
   between runs.
 

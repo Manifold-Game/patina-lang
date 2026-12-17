@@ -310,25 +310,25 @@ function register(context, host) {
     });
   }
 
-  /** The toy's `patina` and its checkout, or the message saying which isn't there. */
+  /** The toy's `patina-toy` and its checkout, or the message saying which isn't there. */
   function toyCheckout() {
     const binary = host.binary(TOY);
     if (!binary.command) {
       return {
-        message: `Patina: no toy \`patina\` was found (\`${binary.configured}\`), so there is no checkout to update. Set "${binary.setting}" to the \`patina\` in your patina-lang checkout's target/debug.`,
+        message: `Patina: no toy \`patina\` was found (\`${binary.configured}\`), so there is no checkout to update. Set "${binary.setting}" to the \`patina-toy\` in your patina-lang checkout's target/debug.`,
         setting: binary.setting,
       };
     }
     const checkout = A.findCheckout(binary.command);
     if (!checkout) {
       return {
-        message: `Patina: the toy \`patina\` (${binary.command}) isn't in a patina-lang checkout: no folder above it has a Cargo.toml and a .git. Set "patina.hosts.toy" to the \`patina\` you built, in your checkout's target/debug.`,
+        message: `Patina: the toy \`patina\` (${binary.command}) isn't in a patina-lang checkout: no folder above it has a Cargo.toml and a .git. Set "patina.hosts.toy" to the \`patina-toy\` you built, in your checkout's target/debug.`,
         setting: 'patina.hosts.toy',
       };
     }
     if (!A.isPatinaLang(checkout)) {
       return {
-        message: `Patina: the toy \`patina\` (${binary.command}) is in ${checkout}, which isn't a patina-lang checkout (it has no crates/patina-toy), so it isn't pulled or built. Set "patina.hosts.toy" to the \`patina\` you built, in your patina-lang checkout's target/debug.`,
+        message: `Patina: the toy \`patina\` (${binary.command}) is in ${checkout}, which isn't a patina-lang checkout (it has no crates/patina-toy), so it isn't pulled or built. Set "patina.hosts.toy" to the \`patina-toy\` you built, in your patina-lang checkout's target/debug.`,
         setting: 'patina.hosts.toy',
       };
     }

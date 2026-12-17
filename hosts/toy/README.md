@@ -496,9 +496,20 @@ without `tasks.signals` (P0980).
 
 ## Try it
 
+The toy's program is `patina-toy` (`crates/patina-toy`). The `patina` command, the
+front-end in `crates/patina-cli`, runs it for every project whose `patina.toml` says
+`host = "toy"`. Install both from the repository root, then run the counter:
+
 ```
-cargo run -p patina-toy --bin patina -- run hosts/toy/examples/counter Counter.total
+cargo install --path crates/patina-cli --locked
+cargo install --path crates/patina-toy --locked
+patina run hosts/toy/examples/counter Counter.total
 ```
+
+With a `patina` already installed (Manifold's, say), `patina hosts link toy
+target/debug/patina-toy` uses a build of your own instead. From a checkout,
+`cargo run -p patina-toy -- run hosts/toy/examples/counter Counter.total` runs the toy's
+program directly, without the front-end.
 
 A toy project is a folder with a `patina.toml` naming the host:
 
@@ -508,7 +519,12 @@ name = "counter"
 host = "toy"
 ```
 
-and its scripts under `scripts/`. `patina check <dir>` checks it, `build` builds the
+and its scripts under `scripts/`. `<dir>` names the project: its folder, or a folder or
+file inside it (the nearest folder above with a `patina.toml` is the project). Leave it
+out and the project is the one around the current folder, so inside a project
+`patina check` and `patina run Counter.total` need no folder. For `run`, a first
+argument is the project when it is a file or folder that is there, or a path with a `/`
+or `\`; anything else is the entry. `patina check <dir>` checks it, `build` builds the
 component, and `run <dir> <entry> [--ticks N]` runs every actor's `on start`, N ticks
 (resuming paused calls as they come due), then the entry, and prints what the run
 printed, its answer and the store. A line printed by a run that faulted, and so was

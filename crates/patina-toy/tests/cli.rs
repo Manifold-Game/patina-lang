@@ -1,4 +1,4 @@
-//! The core's `patina` on the example project: a counter whose `saved` count carries on
+//! The toy's program, `patina-toy`, on the example project: a counter whose `saved` count carries on
 //! from one run to the next, and the host that claims it by its `patina.toml`.
 
 use std::path::{Path, PathBuf};
@@ -19,10 +19,12 @@ fn counter(name: &str) -> PathBuf {
     dir
 }
 
-/// The core's `patina` with `args`: its exit code and what it printed.
+/// The toy's program with `args`, as the front-end `patina` runs it (so its messages
+/// name `patina`): its exit code and what it printed.
 fn toy(args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_patina"))
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
         .args(args)
+        .env("PATINA_PROGRAM", "patina")
         .output()
         .unwrap();
     (
@@ -270,4 +272,107 @@ fn a_missing_folder_is_said_plainly_with_one_kind_of_slash() {
         err.trim_end(),
         "patina: no/such/folder/patina.toml: no such folder or file"
     );
+}
+
+#[test]
+fn run_on_its_own_it_is_named_patina_toy() {
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
+        .args(["check", "no/such/folder"])
+        .env_remove("PATINA_PROGRAM")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.starts_with("patina-toy: no/such/folder/patina.toml"),
+        "{err}"
+    );
+}
+
+#[test]
+fn it_describes_itself_to_the_front_end() {
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
+        .arg("--describe")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let d: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(d["patina-host"], patina_cli::HOST_PROTOCOL);
+    assert_eq!(d["id"], "toy");
+    assert!(
+        d["version"]
+            .as_str()
+            .unwrap()
+            .starts_with("host toy (contract "),
+        "{d}"
+    );
+    assert_eq!(d["manifests"], serde_json::json!([]));
+    assert!(
+        d["usage"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("check [<dir>]")),
+        "{d}"
+    );
+}
+
+/// The toy's program with `args`, run in folder `cwd`.
+fn toy_in(cwd: &Path, args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-toy"))
+        .args(args)
+        .current_dir(cwd)
+        .env("PATINA_PROGRAM", "patina")
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn with_no_folder_the_project_is_the_one_around_the_current_folder() {
+    let dir = counter("here");
+    let scripts = dir.join("scripts");
+    let (code, out, err) = toy_in(&scripts, &["check"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "counter: 1 script checked\n");
+    let (code, _, err) = toy_in(&scripts, &["build"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(dir.join("target").join("counter.wasm").is_file());
+    // A script names its project too.
+    let (code, _, err) = toy(&["check", scripts.join("counter.pta").to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    // Outside any project, it says so.
+    let outside = std::env::temp_dir().join(format!("patina-toy-outside-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    let (code, _, err) = toy_in(&outside, &["check"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("no toy project in"), "{err}");
+    assert!(err.contains("or run this inside one"), "{err}");
+}
+
+#[test]
+fn run_takes_an_entry_with_no_folder() {
+    let dir = counter("entry");
+    // The first argument is no file or folder here, so it is the entry.
+    let (code, out, err) = toy_in(
+        &dir.join("scripts"),
+        &["run", "Counter.total", "--ticks", "1"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "starting at 0\ntick 1: count 1\n= 1\nstore Counter--version = 1\nstore Counter.count = 1\n"
+    );
+    // A folder that is there is the project, and the entry follows it.
+    let (code, out, err) = toy_in(&dir, &["run", ".", "Counter.total", "--ticks", "0"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("= 1\n"), "{out}");
+    // The project comes first, or not at all.
+    let (code, _, err) = toy_in(&dir, &["run", "Counter.total", "."]);
+    assert_eq!(code, 2);
+    assert!(err.contains("`run` doesn't take `.`"), "{err}");
 }

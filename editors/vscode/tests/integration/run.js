@@ -2,9 +2,9 @@
 // a project in it with `patina.path` set, and run tests/integration/suite in its
 // extension host. Four configurations, each in its own VS Code:
 //
-// - toy: a copy of hosts/toy/examples/counter, served by the toy's `patina`
-//   (PATINA_BIN, else the repository's target/debug/patina: build it with
-//   `cargo build -p patina-toy --bin patina`). Required. Runs extension.test.js.
+// - toy: a copy of hosts/toy/examples/counter, served by the toy's `patina-toy`
+//   (PATINA_BIN, else the repository's target/debug/patina-toy: build it with
+//   `cargo build -p patina-toy`). Required. Runs extension.test.js.
 // - manifold: a copy of a Manifold mod (PATINA_MANIFOLD_MOD), served by a Manifold
 //   release's `patina` (PATINA_MANIFOLD_BIN), each defaulting to the owner's desktop
 //   paths below. Runs extension.test.js.
@@ -44,7 +44,7 @@ const EXE = process.platform === 'win32' ? '.exe' : '';
 
 /** The Manifold release's `patina`, on the owner's desktop. */
 const MANIFOLD_BIN =
-  'E:/manifold-worktrees/patina-play/release-win/stage/patina-0.1.0-preview.4-x86_64-pc-windows-msvc/bin/patina.exe';
+  'E:/manifold-worktrees/patina-play/release-win/stage/patina-0.1.0-preview.5-x86_64-pc-windows-msvc/bin/patina.exe';
 
 /** A minimal Manifold mod in `dir`: a `mod.toml` and one clean script. Returns `dir`. */
 function minimalMod(dir) {
@@ -109,11 +109,11 @@ function script(kind) {
  * refused. `needs` lists the files that must exist, each with how to get it.
  */
 function configurations() {
-  const toyBin = path.resolve(process.env.PATINA_BIN || path.join(REPO, 'target', 'debug', `patina${EXE}`));
+  const toyBin = path.resolve(process.env.PATINA_BIN || path.join(REPO, 'target', 'debug', `patina-toy${EXE}`));
   const toyProject = path.join(REPO, 'hosts', 'toy', 'examples', 'counter');
   const manifoldBin = path.resolve(process.env.PATINA_MANIFOLD_BIN || MANIFOLD_BIN);
   const manifoldMod = process.env.PATINA_MANIFOLD_MOD || minimalMod(path.join(CACHE, 'manifold-mod'));
-  const toyNeeds = [[toyBin, 'build it with `cargo build -p patina-toy --bin patina`, or set PATINA_BIN']];
+  const toyNeeds = [[toyBin, 'build it with `cargo build -p patina-toy`, or set PATINA_BIN']];
   const manifoldNeeds = [
     [manifoldBin, "set PATINA_MANIFOLD_BIN to a Manifold release's bin/patina"],
     [manifoldMod, 'set PATINA_MANIFOLD_MOD to a Manifold mod'],
@@ -168,9 +168,9 @@ function configurations() {
       setup: (dir) => commandsWorkspace(dir, { toyBin, toyProject, outside: OUTSIDE }),
       env: {
         PATINA_TEST_HOST: 'toy',
-        PATINA_TEST_BIN: path.join(OUTSIDE, 'update', 'checkout', 'target', 'debug', `patina${EXE}`),
+        PATINA_TEST_BIN: path.join(OUTSIDE, 'update', 'checkout', 'target', 'debug', `patina-toy${EXE}`),
         PATINA_TEST_UPDATE: path.join(OUTSIDE, 'update'),
-        PATINA_TEST_NO_CHECKOUT_BIN: path.join(OUTSIDE, 'no-checkout', `patina${EXE}`),
+        PATINA_TEST_NO_CHECKOUT_BIN: path.join(OUTSIDE, 'no-checkout', `patina-toy${EXE}`),
         PATINA_VSCODE_CARGO: path.join(OUTSIDE, 'update', process.platform === 'win32' ? 'cargo.cmd' : 'cargo'),
       },
     },
@@ -204,12 +204,12 @@ function git(cwd, ...args) {
 /**
  * The toy-commands workspace: `dir`, a copy of the counter with scripts/hello.pta; and
  * in `outside`: `update`, a throwaway "patina-lang" (`origin.git`, a bare
- * repository; `checkout`, a clone with a Cargo.toml and a copy of the toy's `patina`
- * in target/debug; `other`, a second clone the tests push from) and a fake cargo that
- * logs its arguments to `cargo-calls.txt` and copies the toy's `patina` over the
+ * repository; `checkout`, a clone with a Cargo.toml and a copy of the toy's
+ * `patina-toy` in target/debug; `other`, a second clone the tests push from) and a fake cargo that
+ * logs its arguments to `cargo-calls.txt` and copies the toy's `patina-toy` over the
  * checkout's, as a build would (which fails while a server runs it on Windows);
- * `no-checkout`, a copy of the toy's `patina` in no checkout. `patina.path` is the
- * toy's `patina` and `patina.hosts.toy` the checkout's copy. The folder to open.
+ * `no-checkout`, a copy of the toy's `patina-toy` in no checkout. `patina.path` is the
+ * toy's `patina-toy` and `patina.hosts.toy` the checkout's copy. The folder to open.
  */
 function commandsWorkspace(dir, { toyBin, toyProject, outside }) {
   fs.rmSync(outside, { recursive: true, force: true });
@@ -230,7 +230,7 @@ function commandsWorkspace(dir, { toyBin, toyProject, outside }) {
   git(update, 'clone', '-q', 'origin.git', 'other');
   const built = path.join(update, 'checkout', 'target', 'debug');
   fs.mkdirSync(built, { recursive: true });
-  fs.copyFileSync(toyBin, path.join(built, `patina${EXE}`));
+  fs.copyFileSync(toyBin, path.join(built, `patina-toy${EXE}`));
   const calls = path.join(update, 'cargo-calls.txt');
   if (process.platform === 'win32') {
     fs.writeFileSync(
@@ -239,7 +239,7 @@ function commandsWorkspace(dir, { toyBin, toyProject, outside }) {
         '@echo off',
         'echo fake cargo %*',
         `echo %*>> "${calls}"`,
-        `copy /Y "${toyBin}" "target\\debug\\patina.exe" >nul || exit /b 1`,
+        `copy /Y "${toyBin}" "target\\debug\\patina-toy.exe" >nul || exit /b 1`,
         'echo     Finished `dev` profile (fake)',
         'exit /b 0',
         '',
@@ -253,7 +253,7 @@ function commandsWorkspace(dir, { toyBin, toyProject, outside }) {
         '#!/bin/sh',
         'echo "fake cargo $*"',
         `echo "$*" >> '${calls}'`,
-        `cp -f '${toyBin}' target/debug/patina || exit 1`,
+        `cp -f '${toyBin}' target/debug/patina-toy || exit 1`,
         "echo '    Finished `dev` profile (fake)'",
         '',
       ].join('\n')
@@ -261,13 +261,13 @@ function commandsWorkspace(dir, { toyBin, toyProject, outside }) {
     fs.chmodSync(fake, 0o755);
   }
   fs.mkdirSync(path.join(outside, 'no-checkout'), { recursive: true });
-  fs.copyFileSync(toyBin, path.join(outside, 'no-checkout', `patina${EXE}`));
+  fs.copyFileSync(toyBin, path.join(outside, 'no-checkout', `patina-toy${EXE}`));
   const project = dir;
   copyProject(toyProject, project, script('actor'));
   fs.mkdirSync(path.join(project, '.vscode'), { recursive: true });
   fs.writeFileSync(
     path.join(project, '.vscode', 'settings.json'),
-    JSON.stringify({ 'patina.path': toyBin, 'patina.hosts': { toy: path.join(built, `patina${EXE}`) } }, null, 2) +
+    JSON.stringify({ 'patina.path': toyBin, 'patina.hosts': { toy: path.join(built, `patina-toy${EXE}`) } }, null, 2) +
       '\n'
   );
   return project;
@@ -319,14 +319,14 @@ function workspace(dir, config) {
  * A workspace of two folders, `mod` (a copy of the Manifold mod) and `toy` (a copy of
  * the counter), each with scripts/hello.pta, `patina.path` set to Manifold's `patina`
  * and, when `hosts`, `patina.hosts.toy` to the toy's. Also a copy of the toy's
- * `patina` in `bin`, for a second toy command line. The .code-workspace file to open.
+ * `patina-toy` in `bin` (`toy-patina-toy`), for a second toy command line. The .code-workspace file to open.
  */
 function mixedWorkspace(dir, { toyBin, toyProject, manifoldBin, manifoldMod, hosts }) {
   fs.rmSync(dir, { recursive: true, force: true });
   copyProject(manifoldMod, path.join(dir, 'mod'), script('component'));
   copyProject(toyProject, path.join(dir, 'toy'), script('actor'));
   fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-  fs.copyFileSync(toyBin, path.join(dir, 'bin', `toy-patina${EXE}`));
+  fs.copyFileSync(toyBin, path.join(dir, 'bin', `toy-${path.basename(toyBin)}`));
   const settings = { 'patina.path': manifoldBin };
   if (hosts) {
     settings['patina.hosts'] = { toy: toyBin };

@@ -1,9 +1,26 @@
 [package]
 name = "patina-cli"
-description = "The patina command for any host: `main_with` picks the host that claims a project and runs its commands; formatting needs none."
+description = "The patina command: the front-end that runs each project's host program (`patina-<id>`), and `main_with`, a host program's command line. Formatting needs no host."
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
 
+# The front-end, `patina`: `cargo install --path crates/patina-cli` installs it.
+[[bin]]
+name = "patina"
+path = "src/main.rs"
+
+# The front-end run as a person runs it, over fake host programs. Its own runner: the
+# test binary is also the fake host, when it is started under a host program's name.
+[[test]]
+name = "front"
+harness = false
+
 [dependencies]
 patina-syntax = { path = "../patina-syntax" }
+# `--describe`'s answer, the describe cache and `which --json`.
+serde_json.workspace = true
+
+# Ctrl+C left to the host while the front-end waits for it.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }

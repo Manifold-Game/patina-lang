@@ -20,8 +20,9 @@ to update `patina`, so everyday work needs no terminal (see
 
 The extension runs the `patina` command, which it doesn't include. Either one works:
 
-- **The core's `patina`**, built from [patina-lang](https://github.com/Manifold-Game/patina-lang)
-  with `cargo build -p patina-toy`. It checks toy projects, the ones the Patina book uses.
+- **The toy's `patina-toy`**, built from [patina-lang](https://github.com/Manifold-Game/patina-lang)
+  with `cargo build -p patina-toy` (it is `target/debug/patina-toy`). It checks toy
+  projects, the ones the Patina book uses.
 - **Manifold's `patina`**, which Manifold's installer puts on your computer. It checks
   Manifold mods. See [Manifold's documentation](https://docs.manifold.quest/).
 
@@ -44,7 +45,7 @@ Manifold's `patina` on your `PATH`:
 
 ```json
 "patina.hosts": {
-    "toy": "C:\\src\\patina-lang\\target\\debug\\patina.exe"
+    "toy": "C:\\src\\patina-lang\\target\\debug\\patina-toy.exe"
 }
 ```
 
@@ -169,14 +170,14 @@ task replaces the errors of the one before. The `$patina` and `$patina-manifold`
 problem matchers read the two forms the builds print; the extension's tasks use both,
 and a shell task in `tasks.json` can name them.
 
-**Update the toy patina** finds your patina-lang checkout from the toy's `patina`
+**Update the toy patina** finds your patina-lang checkout from the toy's `patina-toy`
 (`patina.hosts.toy`, else `patina.path`): the nearest folder above the binary with a
 `Cargo.toml` and a `.git`, which must hold `crates/patina-toy`. If there is none, it
 says so, with a button to the setting. It then runs, in that folder,
-`git pull --ff-only` and `cargo build -p patina-toy --bin patina`. A pull that local
+`git pull --ff-only` and `cargo build -p patina-toy --bin patina-toy`. A pull that local
 changes block fails, says so, and builds nothing; nothing is ever forced or reset.
 While cargo builds, the toy's language server stops (Windows can't replace a program
-that is running) and when the build ends it starts again: with the new `patina`, or,
+that is running) and when the build ends it starts again: with the new `patina-toy`, or,
 if the build failed, the one it had.
 
 **Update Manifold's patina** runs Manifold's installer in a terminal:
@@ -205,12 +206,12 @@ so: update it, or point `patina.path` at one that has `lsp` (`patina --help` lis
 - `npm run test:integration` runs the extension inside a real VS Code. It downloads
   VS Code into `.vscode-test` (git-ignored), once per version: the oldest version
   `engines.vscode` allows, and the latest stable. For each it opens a copy of the
-  toy's counter project with `patina.path` set to the toy's `patina`, and checks that
+  toy's counter project with `patina.path` set to the toy's `patina-toy`, and checks that
   the extension starts the server with no error shown, that a misspelt name gets its
   diagnostic (P0208), that hover and formatting answer, that `patina.trace.server`
   traces, and that a missing `patina`, one with no `lsp`, and one that refuses its
-  arguments each get the right message. Build the toy's `patina` first, with
-  `cargo build -p patina-toy --bin patina` from the repository root, or point
+  arguments each get the right message. Build the toy's `patina-toy` first, with
+  `cargo build -p patina-toy` from the repository root, or point
   `PATINA_BIN` at one. The same tests run against a Manifold mod with a Manifold
   release's `patina` when `PATINA_MANIFOLD_BIN` names it (`tests/integration/run.js`
   has the default); the mod is a minimal one the runner makes, unless
