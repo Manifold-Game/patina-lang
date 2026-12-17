@@ -177,11 +177,112 @@ since it is kept where the next sections say.
 
 ### 6. A command line
 
-`patina_cli::main_with(&[&MyHost])` is a whole `patina` command over your host
-(`fmt`, `--version`, and your own commands). A host implements `patina_cli::HostFactory`:
-its `id`, whether it `claims` a project folder (by its manifest), its `usage`, and
-`run(cmd, args)`. The toy's is `crates/patina-toy/src/factory.rs`
-(`patina check|build|run`).
+A person types `patina`, whichever hosts they have. That `patina` is the front-end
+(`patina_cli::front`, a binary of `patina-cli`): it works out which host a project
+belongs to and runs that host's own program, `patina-<id>`, with the command line
+unchanged. Your host joins by installing a program named `patina-<id>`; nothing in the
+front-end needs to know it.
+
+**Your program.** `patina_cli::main_with(&[&MyHost])` is a whole host program: `fmt`,
+`--version`, `--describe` and your own commands. A host implements
+`patina_cli::HostFactory`: its `id`, whether it `claims` a project folder, its `usage`,
+its `version`, the manifest files it owns (`manifests`, none by default) and
+`run(cmd, args)`. Name the binary `patina-<id>`. The toy's is `patina-toy`, from
+`crates/patina-toy/src/factory.rs`. A program not built on `main_with` joins by speaking
+the protocol below.
+
+**Which host a project is.** For the path a command names (else the current folder), the
+front-end walks up to the nearest folder holding a manifest:
+
+- a manifest a known host owns (Manifold's `mod.toml`) is that host's project;
+- a `patina.toml` is the project of the host its `[package] host` names. One that names
+  no host is an error, as is a `host` that is not a host id: a lowercase word, a letter
+  then letters, digits and `-`, at most 32 characters. An id is never a path.
+- with both in one folder, the owned manifest wins.
+
+`--host <id>` names the host instead, and is taken out of the command line. A host that
+keeps the core's convention, `patina.toml` with `host = "<id>"`, owns no manifest and
+needs no registration. Known hosts are the linked ones and the front-end's siblings; a
+host found only on `PATH` that owns a manifest is linked once with `patina hosts link`.
+
+**Which program runs it.** For host `<id>`, the first of:
+
+1. a link: `patina hosts link <id> <path>` records a development build in `hosts.toml`,
+   in the per-user configuration folder (`%APPDATA%\patina` on Windows,
+   `~/Library/Application Support/patina` on macOS, `$XDG_CONFIG_HOME/patina` or
+   `~/.config/patina` elsewhere);
+2. a sibling: `patina-<id>` in the front-end's own folder, as an installer puts the two;
+3. `patina-<id>` on `PATH`, with `PATHEXT`'s extensions on Windows (so a `.cmd` or
+   `.bat` works; it runs through `cmd /c`).
+
+`PATINA_HOME`, when set, is the folder for both `hosts.toml` and the describe cache.
+
+**The protocol.** Version 1, `patina_cli::HOST_PROTOCOL`:
+
+- `patina-<id> --describe` prints one line of JSON and exits 0:
+
+  ```json
+  {"patina-host":1,"id":"toy","version":"host toy (contract 0.1.0, `toy:host@0.1.0`)","manifests":[],"usage":["check <dir>","build <dir>","run <dir> [<entry>] …","lsp"]}
+  ```
+
+  `patina-host` is the protocol's version, `id` the host's (it must be the `<id>` the
+  program is named for), `version` its `--version` text (it may hold several lines),
+  `manifests` the files it owns, and `usage` its commands, one an item, which
+  `patina help` lists. Only `patina-host` and `id` are required. `main_with` answers
+  from `HostFactory`; a program carrying several hosts describes the one `--host`
+  names, else the one its own name (`patina-<id>`) names.
+- The front-end caches each answer in `hosts.json` in the per-user cache folder
+  (`%LOCALAPPDATA%\patina`, `~/Library/Caches/patina`, `$XDG_CACHE_HOME/patina` or
+  `~/.cache/patina`), by the program's path, size and modified time, so a program is
+  asked once per build, not once per command.
+- A program whose `patina-host` is newer than the front-end's is refused with "update
+  patina"; one older than the front-end still supports is refused with "update the
+  host". A program that answers with another id, or not at all, is not run.
+- The arguments pass through unchanged, `--host <id>` taken out.
+- `PATINA_PROGRAM=patina` is set, so the host's messages and usage name the command
+  the person typed (`patina run`, not `patina-toy run`); `main_with` reads it.
+  `PATINA_DISPATCH` holds the ids dispatched through, comma-separated: a copy of the
+  front-end installed as `patina-<id>` refuses to run, and a chain deeper than eight is
+  taken for a loop.
+- The exit code is the host's. On Unix the front-end `exec`s the program, so signals and
+  job control are the host's too. On Windows it starts the program on the same console,
+  ignores Ctrl+C and Ctrl+Break while it waits (the console sends them to both; the host
+  decides), and exits with the program's code.
+
+**The front-end's own commands.**
+
+| Command | Does |
+|---|---|
+| `patina fmt [--check] [paths]` | formats; needs no host |
+| `patina --version` | its version and folder, then each known host's version |
+| `patina hosts` | every host it can find: id, how found (`link`, `sibling`, `path`), program, version, owned manifests |
+| `patina hosts link <id> <path>` / `unlink <id>` | record or remove a development build; the program must describe itself as host `<id>` |
+| `patina which [<path>] [--json]` | the host for a path, its program, the project folder and the manifest that decided |
+| `patina help` | its usage, then each known host's commands |
+
+Every other command goes to the path's host. The front-end's own failures exit with 2.
+
+**`patina which --json`**, for editors. It prints one line of JSON on standard output.
+Found:
+
+```json
+{"host":"toy","program":"C:\\src\\patina-lang\\target\\debug\\patina-toy.exe","project":"C:\\learn\\garden","manifest":"C:\\learn\\garden\\patina.toml","found":"link"}
+```
+
+`found` is `link`, `sibling` or `path`. With `--host <id>`, `project` and `manifest` are
+`null` unless a project of that host is at or above the path. Not found, it exits 2 and
+prints:
+
+```json
+{"error":"this is a project for the \"toy\" host, and no patina-toy is installed","kind":"not-installed","hint":"install it with `cargo install --path crates/patina-toy` in a patina-lang checkout, or name a built one with `patina hosts link toy <path>`","host":"toy","project":"C:\\learn\\garden","manifest":"C:\\learn\\garden\\patina.toml","notes":[]}
+```
+
+`error` and `hint` are what a person reads; `host`, `project` and `manifest` are what the
+front-end had worked out (`null` when it hadn't); `notes` names known hosts that could not
+be asked what they own. `kind` is one of `usage`, `no-project`, `no-host-named`,
+`bad-host-id`, `ambiguous` (a folder holds manifests of two hosts), `not-installed`,
+`broken-link` (a link names a file that is gone), `not-a-host`, `protocol`, `loop`,
+`config` (`hosts.toml` can't be read) or `io`.
 
 ## The guest section
 

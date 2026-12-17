@@ -1,6 +1,27 @@
 # Proposal: one `patina` command for every host (2026-12-16)
 
-**Status:** proposed, awaiting the owner. Nothing is built.
+**Status:** accepted 2026-12-16, building. The owner approved it as recommended:
+
+1. **B**, a front-end that runs `patina-<host>` programs;
+2. a `patina.toml` must name its host;
+3. the extension's `patina.hosts` setting is removed (the extension's step, 0.4.0);
+4. it lands as preview.6;
+5. bundling the toy with Manifold's installer is deferred.
+
+Built so far, in patina-lang (branch `feat/front-end`): the front-end
+(`patina_cli::front`, binary `patina` of `patina-cli`), `HostFactory::manifests`,
+`--describe` and `PATINA_PROGRAM` in `main_with`, and the toy's binary renamed
+`patina-toy`. `docs/hosts.md`, section 6, is the protocol as built. Where it settles
+what this page left open:
+
+- `--describe` also carries `usage` (the host's commands, which `patina help` lists), and
+  its `version` is the host's `--version` text, which may hold several lines;
+- `PATINA_DISPATCH` holds the chain of hosts dispatched through, and a chain deeper than
+  eight is taken for a loop, besides a front-end copy refusing to run as a host;
+- `patina which --json` prints its failures as JSON on standard output, with a `kind`,
+  and exits 2, as every front-end failure does.
+
+Still to do: patina-manifold's rename and its `patina` binary, and the extension's 0.4.0.
 
 **Goal:** a person types `patina run`, `patina check` or `patina build` in any project and
 the right host does it, whichever hosts they have installed. The terminal and the editor
