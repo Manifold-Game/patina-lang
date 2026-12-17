@@ -31,13 +31,13 @@ alone.
 
 ## Which `patina` to use
 
-The language server is a command of the `patina` binary, and both builds of it have
-one:
+The language server is a command of each host's program, and both have one:
 
-- **The core's `patina`**, which this book uses. It checks toy projects: folders with
-  a `patina.toml`. You build it from the patina-lang repository, as
+- **The toy's program, `patina-toy`**, which this book uses. It checks toy projects:
+  folders with a `patina.toml`. You build it from the patina-lang repository, as
   [Getting started](getting-started.md#build-the-toolchain-from-source) shows. The
-  binary is `target/debug/patina` (`patina.exe` on Windows) in your checkout.
+  binary is `~/.cargo/bin/patina-toy` once installed, or `target/debug/patina-toy`
+  (`patina-toy.exe` on Windows) in your checkout.
 - **Manifold's `patina`**, for Manifold mods: folders with a `mod.toml`. Manifold's
   installer puts it on your computer. See
   [Manifold's documentation](https://docs.manifold.quest/).
@@ -46,14 +46,14 @@ Check that yours has the server. Run it with no arguments, and `lsp` is among th
 commands it lists:
 
 ```text
-$ patina
-usage: patina fmt [--check] [paths]
-       patina --version
-       patina check <dir>
-       patina build <dir>
-       patina run <dir> [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
-       patina interface check <file> [--mod <id>]
-       patina lsp
+$ patina-toy
+usage: patina-toy fmt [--check] [paths]
+       patina-toy --version
+       patina-toy check <dir>
+       patina-toy build <dir>
+       patina-toy run <dir> [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
+       patina-toy interface check <file> [--mod <id>]
+       patina-toy lsp
 ```
 
 A `patina` built before editor support has no `lsp` command. Pull the repository and
@@ -96,7 +96,7 @@ Hover over an underline to read the error, and choose the light bulb to apply a 
 The extension runs `patina lsp`, finding `patina` on your `PATH`. If it isn't there,
 the extension says so, with a link to this page. Set `patina.path` to the binary
 instead: open the settings (Ctrl+, or Cmd+, on macOS), search for `patina.path`, and
-enter the full path, such as `C:\src\patina-lang\target\debug\patina.exe`. The
+enter the full path, such as `C:\src\patina-lang\target\debug\patina-toy.exe`. The
 extension restarts the server when you change it.
 
 After you rebuild `patina` yourself, run **Patina: Restart language server** from the
@@ -120,14 +120,14 @@ toy's alone. Open your settings as JSON and add:
 
 ```json
 "patina.hosts": {
-    "toy": "C:\\src\\patina-lang\\target\\debug\\patina.exe"
+    "toy": "C:\\src\\patina-lang\\target\\debug\\patina-toy.exe"
 }
 ```
 
 JSON writes each backslash twice. In the Settings editor (search for `patina.hosts`,
 then **Add Item**), the item is `toy` and the value is the path as you'd type it
 anywhere else, with one backslash between folders:
-`C:\src\patina-lang\target\debug\patina.exe`. Forward slashes work too.
+`C:\src\patina-lang\target\debug\patina-toy.exe`. Forward slashes work too.
 
 Each `patina` starts when you open the first file it serves, and checks only its own
 host's projects: the mod's files go to Manifold's, the toy project's to the toy's.
@@ -215,9 +215,9 @@ A `tasks.json` can name a task, for a project that isn't the active file's:
 #### Updating `patina`
 
 **Patina: Update the toy patina** finds your patina-lang checkout from the toy's
-`patina` (`patina.hosts.toy`, or `patina.path`): the nearest folder above the binary
+`patina-toy` (`patina.hosts.toy`, or `patina.path`): the nearest folder above the binary
 with a `Cargo.toml` and a `.git`. In it, it runs `git pull --ff-only`, then
-`cargo build -p patina-toy --bin patina`. The toy's language server stops while cargo
+`cargo build -p patina-toy --bin patina-toy`. The toy's language server stops while cargo
 builds and starts again when it is done. If you have local changes that stop the pull,
 it says so and builds nothing: commit or stash them and run it again. It never forces
 a pull. If the binary isn't in a checkout, it says so, with a button to the setting.

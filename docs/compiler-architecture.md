@@ -81,8 +81,8 @@ it touched.
 | `patina-link` | The generic half of a backend: payload codecs, values across calls (generated from patina-wire's primitives) and their signatures' spelling, starting values, the glue and the link for any host bundle (`GenericBackend`), the task runtime | backend, wasm, wire |
 | `patina-db` | The incremental database every tool queries, over a host's backend | all of the above |
 | `patina-lsp` | The language server's protocol and features, reading mods through a `Mods` trait the command line implements with its sessions (and a browser studio can implement over its own files) | db |
-| `patina-cli` | The command line any host's binary wraps: `main_with` picks the host that claims a project | db |
-| `patina-toy` | The toy host (`hosts/toy`) on the generic backend, and the core's `patina` binary | cli, link |
+| `patina-cli` | The `patina` front-end, which runs the host program (`patina-<id>`) of the project a command names, and `main_with`, a host program's command line, which picks the host that claims a project | db |
+| `patina-toy` | The toy host (`hosts/toy`) on the generic backend, and its program, `patina-toy` | cli, link |
 | `patina-depth`, `patina-fuzz` | How deep a program may nest in every stage; never-crash and differential testing | the stages they measure |
 
 Why this split:

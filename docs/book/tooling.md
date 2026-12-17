@@ -7,10 +7,17 @@ its code in the catalogue.
 
 ## The `patina` command
 
-A host ships its own `patina` binary. Each one wraps the same command line. The commands
-that need no host (`fmt`, `--version`) are the same everywhere, and each host adds the
-commands it can run. A binary that carries several hosts picks one by the project's
-manifest, or by `--host <id>`.
+`patina` is one command for every host. It finds the project a command names (or the
+current folder's), reads which host it belongs to, and runs that host's own program,
+`patina-<id>`, with the command unchanged: `patina-toy` for a project whose
+`patina.toml` says `host = "toy"`, `patina-manifold` for a mod with a `mod.toml`. The
+commands that need no host (`fmt`, `--version`) are the same everywhere, and each host
+adds the commands it can run. `--host <id>` names the host instead.
+
+`patina which <path>` shows the host, program and project a path gets, and
+`patina hosts` lists the hosts it can find. `patina hosts link <id> <path>` points a
+host at a build of your own, such as `target/debug/patina-toy` in a patina-lang
+checkout.
 
 | Command | What it does | Toy | Manifold |
 |---|---|---|---|
@@ -22,20 +29,19 @@ manifest, or by `--host <id>`.
 | `patina fmt [paths]` | formats `.pta` files | yes | yes |
 | `patina lsp` | serves the language server on stdin and stdout, for your editor | yes | yes |
 | `patina interface check <file>` | reads another toolchain's interface file | yes | yes |
-| `patina --version` | names the host and its bundle | yes | yes |
+| `patina --version` | names `patina`'s version, then each host's and its bundle | yes | yes |
 
-The toy's binary is the one this book uses. You build it from the
-[patina-lang](https://github.com/Manifold-Game/patina-lang) repository:
+The toy host is the one this book uses. You install it, and `patina`, from the
+[patina-lang](https://github.com/Manifold-Game/patina-lang) repository, as
+[Getting started](getting-started.md#build-the-toolchain-from-source) shows:
 
 ```text
-cargo run -p patina-toy --bin patina -- check hosts/toy/examples/counter
+patina check hosts/toy/examples/counter
 ```
 
-Run with no arguments, it prints its usage:
+`patina help` lists its own commands, then each host's. The toy's are:
 
 ```text
-usage: patina fmt [--check] [paths]
-       patina --version
        patina check <dir>
        patina build <dir>
        patina run <dir> [<entry>] [--ticks <n>] [--fresh] [--fire "<tick> <event> <values>"]
@@ -44,7 +50,7 @@ usage: patina fmt [--check] [paths]
 ```
 
 > [!NOTE]
-> The toy's binary has no `watch` or `publish` command. Manifold's `patina` has both;
+> The toy host has no `watch` or `publish` command. Manifold's `patina` has both;
 > see [Manifold's documentation](https://docs.manifold.quest/). The output on this page
 > is from the toy on Windows, so its paths use `\`.
 

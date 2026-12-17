@@ -25,7 +25,7 @@ actor Counter {
 ```
 
 ```sh
-cargo run -p patina-toy --bin patina -- run hosts/toy/examples/counter Counter.total --ticks 3
+cargo run -p patina-toy -- run hosts/toy/examples/counter Counter.total --ticks 3
 ```
 
 On the Bevy host, the same language with Bevy's words: a script component turns its
@@ -78,8 +78,9 @@ the WIT of the functions a script may call, a prelude naming them in Patina, and
 `host.json` joining the two, with the words its scripts write and how it runs a script.
 
 - **The toy host** (`hosts/toy`, `crates/patina-toy`) is a complete host in four files,
-  small enough to read in a sitting. It is the core's own test host, and its binary is
-  this repository's `patina` command (`check`, `build`, `run`, `lsp`).
+  small enough to read in a sitting. It is the core's own test host, and its program is
+  `patina-toy` (`check`, `build`, `run`, `lsp`), which the `patina` command runs for a
+  toy project.
 - **The Bevy host** runs scripts as components on Bevy entities: per-entity state,
   `Transform`, time, input, spawning, waits. It lives in its own repository,
   [patina-bevy](https://github.com/Manifold-Game/patina-bevy), and depends on this one
@@ -106,8 +107,8 @@ the WIT of the functions a script may call, a prelude naming them in Patina, and
 | `patina-link` | The generic half of a backend: codecs, glue and the link for any host bundle |
 | `patina-db` | The incremental database the build and the language server share |
 | `patina-lsp` | The language server: diagnostics, completion, hover, definition and formatting |
-| `patina-cli` | The command line any host's binary wraps (`main_with` over its hosts) |
-| `patina-toy` | The toy host, and the `patina` binary over it |
+| `patina-cli` | The `patina` command: the front-end that runs each project's host program (`patina-<id>`), and `main_with`, a host program's command line |
+| `patina-toy` | The toy host, and its program, `patina-toy` |
 | `patina-depth` | How deep a program may nest in every stage before the compiler's stack runs out |
 | `patina-fuzz` | Never-crash and differential testing on generated inputs ([fuzzing](docs/fuzzing.md)) |
 | `editors/vscode` | The VS Code extension: the `.pta` language, its colouring, and `patina lsp` started for it |
