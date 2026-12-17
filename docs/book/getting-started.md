@@ -12,8 +12,9 @@ from the `patina-lang` repository with Rust's `cargo`.
 You need:
 
 - [Git](https://git-scm.com/);
-- Rust's current stable release, installed with [rustup](https://rustup.rs/). The
-  examples in this book were run with Rust 1.96.
+- Rust, installed with [rustup](https://rustup.rs/). Any version will do: the
+  repository names the one it builds with (`rust-toolchain.toml`, Rust 1.96.1), and
+  rustup downloads it the first time you build.
 
 Clone the repository and build the toy host's command:
 
