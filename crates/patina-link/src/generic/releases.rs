@@ -27,10 +27,11 @@
 use patina_backend::{LinkInput, SavedPart};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::{UPGRADE_MARK, flat, upgrade_old};
-use patina_ir::{BinOp, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
+use patina_ir::{BinOp, Function, GlobalId, Local, MemTy, Module, Operand, ValTy};
 use patina_sema::{BodyRef, HostPrelude, Ty, UnitSig};
 
-use super::guest::{self, Persist};
+use super::guest;
+use super::persist::{self, Persist};
 use crate::{carry, state};
 
 /// How a generic host keeps what crosses a release of a mod.
@@ -61,18 +62,8 @@ pub fn saved_part(c: &UnitSig, releasing: Releasing<'_>) -> Option<SavedPart> {
     })
 }
 
-/// A persisted var's kind, as the shape ledger records it and the reload check
-/// reads it: its one flat value's, in the core's words for kinds (`I64`, `F64`).
-/// A store keeps an `int` or a `float` ([`Persist::ty`]).
-pub fn kind(ty: Ty) -> String {
-    match flat(ty).first() {
-        Some(ValTy::F64) => "F64".into(),
-        _ => "I64".into(),
-    }
-}
-
-/// A kept var's kind in a copy's bytes, in the core's words for kinds, as the
-/// reload check converts them ([`patina_db`]'s `conversion`): `I64`, `F64`, `Bool`,
+/// A kept var's kind in a copy's bytes, or in the host's store, in the core's
+/// words for kinds, as the reload check converts them ([`patina_db`]'s `conversion`): `I64`, `F64`, `Bool`,
 /// `String`, `EntityRef`, `Option(…)`, `List(…)`, `Record(<struct>)` and
 /// `Enum(<enum>)`; a map is `List(Map(…,…))`, its keys and values by their kinds
 /// as the copy's codecs carry them, and any other value is `Value(<type>)`, which converts to nothing else.
@@ -101,7 +92,7 @@ pub fn copy_kind(ty: Ty, prelude: &HostPrelude) -> String {
 }
 
 /// Whether an `upgrade(old)` on a host that keeps copies reads an older copy's var
-/// of type `ty`: a number, a bool or text, which a copy keeps as a plain value. An
+/// of type `ty`: a number, a bool or text, which a copy or a store keeps as a plain value. An
 /// old field of another type reads as none.
 pub fn old_readable(ty: Ty) -> bool {
     matches!(
@@ -206,16 +197,22 @@ pub(super) fn functions(
             results.extend(flat(*ty));
             let mut b = FnBuilder::new(upgrade_old(&c.name, name), vec![], results);
             let read = match (releasing, copy) {
-                (Releasing::Store(p), _) if *ty == p.ty => {
-                    let (there, value) = load(&mut b, m, p, &guest::key(c, name));
-                    Some(vec![l(there), l(value)])
+                (Releasing::Store(_), _) if old_readable(*ty) => {
+                    let [some, p, n] = persist::load(&mut b, m, &guest::key(c, name));
+                    let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(p)));
+                    let n = b.set(ValTy::I32, patina_ir::Expr::Op(l(n)));
+                    // Nothing kept: no bytes to read.
+                    let none = patina_ir::Expr::Op(i32c(0));
+                    b.if_else(l(some), |_| {}, |b| b.assign(n, none));
+                    Some(old_in(&mut b, [p, n], (name, *ty), prelude))
                 }
                 (Releasing::Copies, Some(at)) if old_readable(*ty) => {
                     let ci = units.iter().position(|u| u.name == c.name).unwrap_or(0);
-                    Some(old_in_copy(&mut b, at, ci, (name, *ty), prelude))
+                    let [p, n] = super::keep::loaded_state(&mut b, at.record, ci, at.waits);
+                    Some(old_in(&mut b, [p, n], (name, *ty), prelude))
                 }
-                // The store keeps one type, a copy plain values: an older field of
-                // another was never kept so.
+                // An upgrade reads plain values: an older field of another type
+                // reads as none.
                 _ => None,
             };
             b.ret(read.unwrap_or_else(|| none(*ty)));
@@ -241,17 +238,16 @@ fn none(ty: Ty) -> Vec<Operand> {
         .collect()
 }
 
-/// Old field `name` of type `ty` of unit `ci`, read from the copy the run loaded
-/// ([`CopyAt`]): its record of a var of that name, when the record's saved type is
-/// `ty`'s ([`carry::saved_type`]). Whether it is there, then its flat values.
-fn old_in_copy(
+/// Old field `name` of type `ty`, read from a unit's state `n` bytes long at `p`
+/// (the copy the run loaded, [`CopyAt`], or what the store keeps of the var): its
+/// record of a var of that name, when the record's saved type is `ty`'s
+/// ([`carry::saved_type`]). Whether it is there, then its flat values.
+fn old_in(
     b: &mut FnBuilder,
-    at: CopyAt,
-    ci: usize,
+    [p, n]: [Local; 2],
     (name, ty): (&str, Ty),
     prelude: &HostPrelude,
 ) -> Vec<Operand> {
-    let [p, n] = super::keep::loaded_state(b, at.record, ci, at.waits);
     let types = std::iter::once(ValTy::I32).chain(flat(ty));
     let out: Vec<Local> = (types.zip(none(ty)))
         .map(|(t, zero)| b.set(t, patina_ir::Expr::Op(zero)))
@@ -303,20 +299,6 @@ pub(super) fn upgrade_copies(
     }
 }
 
-/// What the store keeps under `key`: whether it keeps a value, and the value.
-fn load(b: &mut FnBuilder, m: &mut Module, p: &Persist, key: &str) -> (Local, Local) {
-    let n = key.len() as i32;
-    let d = m.data(key.as_bytes().to_vec());
-    let vt = flat(p.ty)[0];
-    let results = vec![b.local(ValTy::I32), b.local(vt)];
-    b.emit(Inst::HostCall {
-        binding: p.load,
-        args: vec![Operand::Data(d), i32c(n)],
-        results: results.clone(),
-    });
-    (results[0], results[1])
-}
-
 /// In a module's first run, after its units' persisted vars are loaded (`ctx`, the
 /// run's frame table): each unit whose store keeps a version older than this
 /// build's runs its `upgrade(old)`.
@@ -328,16 +310,22 @@ pub(super) fn upgrade(
     r: &Releases,
     persist: Option<&Persist>,
 ) {
-    let Some(p) = persist else { return };
+    if persist.is_none() {
+        return;
+    }
     for (ci, c) in units.iter().enumerate() {
         let Some(function) = &r.upgrades[ci] else {
             continue;
         };
-        let (there, v) = load(b, m, p, &version_key(c));
-        let v = match flat(p.ty)[0] {
-            ValTy::F64 => b.un(UnOp::F64ToI64, ValTy::F64, l(v)),
-            _ => v,
-        };
+        let key = version_key(c);
+        let [some, p, n] = persist::load(b, m, &key);
+        let there = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+        let v = b.set(ValTy::I64, patina_ir::Expr::Op(i64c(0)));
+        b.if_(l(some), |b| {
+            let (is, kept) = persist::read_whole(b, &key, p, n);
+            b.assign(there, patina_ir::Expr::Op(l(is)));
+            b.assign(v, patina_ir::Expr::Op(l(kept)));
+        });
         let older = b.bin64(BinOp::LtS, l(v), i64c(i64::from(r.versions[ci])));
         let run = b.bin32(BinOp::And, l(there), l(older));
         b.if_(l(run), |b| {
@@ -360,18 +348,6 @@ pub(super) fn save_versions(
         if saved_part(c, Releasing::Store(p)).is_none() {
             continue;
         }
-        let key = version_key(c);
-        let n = key.len() as i32;
-        let d = m.data(key.into_bytes());
-        let version = i64::from(r.versions[ci]);
-        let value = match flat(p.ty)[0] {
-            ValTy::F64 => Operand::F64((version as f64).to_bits()),
-            _ => i64c(version),
-        };
-        b.emit(Inst::HostCall {
-            binding: p.save,
-            args: vec![Operand::Data(d), i32c(n), value],
-            results: vec![],
-        });
+        persist::save_whole(b, m, &version_key(c), i64::from(r.versions[ci]));
     }
 }

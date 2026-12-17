@@ -19,6 +19,7 @@ use patina_toy::run::entered::{Entered, Undo};
 use patina_toy::run::ledger::Ledger;
 use patina_toy::run::outbox::{Outbox, Sent};
 use patina_toy::run::stage::{self, Dice};
+use patina_toy::run::store as toy_store;
 use patina_toy::run::{Stop, Tier};
 use wasmtime::component::{Component, Linker, TypedFunc};
 use wasmtime::{AsContextMut, Config, Engine, Store, StoreContextMut};
@@ -48,7 +49,7 @@ pub struct Host {
     fault: Option<String>,
     /// Each mod's site table, which a fault's site is read in.
     sites: Vec<SiteTable>,
-    store: BTreeMap<String, i64>,
+    store: toy_store::Store,
     now: i64,
     wakes: Vec<i64>,
     router: Router,
@@ -105,7 +106,7 @@ fn table_of(c: &[u8]) -> Result<CallTable, String> {
 impl ComponentTier {
     /// A mod alone, registered with the router by the call table its component
     /// carries, as any mod is: `mods.things` lists its own units.
-    pub fn new(component: &[u8], store: BTreeMap<String, i64>) -> Result<Self, String> {
+    pub fn new(component: &[u8], store: toy_store::Store) -> Result<Self, String> {
         let router = Router::alone("", table_of(component)?)?;
         Self::together(&[(String::new(), component.to_vec())], router, store)
     }
@@ -115,7 +116,7 @@ impl ComponentTier {
     pub fn together(
         mods: &[(String, Vec<u8>)],
         router: Router,
-        store: BTreeMap<String, i64>,
+        store: toy_store::Store,
     ) -> Result<Self, String> {
         let engine = Engine::new(&Config::new()).map_err(err)?;
         let components = mods
@@ -149,7 +150,7 @@ impl ComponentTier {
 
     /// The first of `components` (a program's versions) instantiated with the store
     /// as `store` holds it; each swap takes up the next.
-    pub fn versions(components: &[Vec<u8>], store: BTreeMap<String, i64>) -> Result<Self, String> {
+    pub fn versions(components: &[Vec<u8>], store: toy_store::Store) -> Result<Self, String> {
         let (first, rest) = components.split_first().ok_or("a program of no versions")?;
         let mut tier = Self::new(first, store)?;
         tier.next = rest
@@ -334,13 +335,25 @@ impl ComponentTier {
             .map_err(err)?;
         let mut kept = linker.instance("toy:host/store@0.1.0").map_err(err)?;
         kept.func_wrap("get", |s: StoreContextMut<'_, Host>, (key,): (String,)| {
-            Ok((s.data().store.get(&key).copied(),))
+            Ok((toy_store::get(&s.data().store, &key),))
         })
         .map_err(err)?;
         kept.func_wrap(
             "set",
             |mut s: StoreContextMut<'_, Host>, (key, value): (String, i64)| {
-                s.data_mut().store.insert(key, value);
+                toy_store::set(&mut s.data_mut().store, &key, value);
+                Ok(())
+            },
+        )
+        .map_err(err)?;
+        kept.func_wrap("load", |s: StoreContextMut<'_, Host>, (key,): (String,)| {
+            Ok((toy_store::load(&s.data().store, &key),))
+        })
+        .map_err(err)?;
+        kept.func_wrap(
+            "save",
+            |mut s: StoreContextMut<'_, Host>, (key, value): (String, Vec<u8>)| {
+                toy_store::save(&mut s.data_mut().store, &key, value);
                 Ok(())
             },
         )
@@ -649,7 +662,7 @@ impl Tier for ComponentTier {
         self.store.data_mut().fault.take()
     }
 
-    fn store(&self) -> BTreeMap<String, i64> {
+    fn store(&self) -> toy_store::Store {
         self.store.data().store.clone()
     }
 

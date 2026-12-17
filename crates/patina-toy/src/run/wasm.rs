@@ -70,7 +70,7 @@ struct Host {
     fault: Option<String>,
     /// Each mod's site table, which a fault's site is read in.
     sites: Vec<SiteTable>,
-    store: BTreeMap<String, i64>,
+    store: crate::run::store::Store,
     now: i64,
     /// What each mod last gave `tasks.wake`.
     wakes: Vec<i64>,
@@ -434,7 +434,7 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
             "get",
             |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
                 let key = text(&c, p, n)?;
-                let v = c.data().store.get(&key).copied();
+                let v = super::store::get(&c.data().store, &key);
                 let mut area = [0u8; 16];
                 if let Some(v) = v {
                     area[0] = 1;
@@ -452,7 +452,40 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
             "set",
             |mut c: Caller<'_, Host>, p: i32, n: i32, v: i64| {
                 let key = text(&c, p, n)?;
-                c.data_mut().store.insert(key, v);
+                super::store::set(&mut c.data_mut().store, &key, v);
+                Ok(())
+            },
+        )
+        .map_err(wrap)?;
+    // A `saved` var's value: an `option<list<u8>>` through a return area, its case's
+    // byte, then the list's place and length at four.
+    linker
+        .func_wrap(
+            STORE,
+            "load",
+            |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
+                let key = text(&c, p, n)?;
+                let mut area = [0u8; 12];
+                if let Some(bytes) = super::store::load(&c.data().store, &key) {
+                    let at = give(&mut c, &bytes, 1)?;
+                    area[0] = 1;
+                    area[4..8].copy_from_slice(&at.to_le_bytes());
+                    area[8..].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+                }
+                memory(&c)?
+                    .write(&mut c, ret as u32 as usize, &area)
+                    .map_err(|e| wasmi::Error::new(format!("a return area: {e}")))
+            },
+        )
+        .map_err(wrap)?;
+    linker
+        .func_wrap(
+            STORE,
+            "save",
+            |mut c: Caller<'_, Host>, p: i32, n: i32, vp: i32, vn: i32| {
+                let key = text(&c, p, n)?;
+                let value = bytes(&c, vp, vn)?;
+                super::store::save(&mut c.data_mut().store, &key, value);
                 Ok(())
             },
         )
@@ -661,7 +694,7 @@ impl Wasm {
     pub fn new(
         core: &[u8],
         table: CallTable,
-        store: BTreeMap<String, i64>,
+        store: crate::run::store::Store,
     ) -> Result<Wasm, String> {
         let router = Router::alone("", table)?;
         Wasm::together(&[(String::new(), core.to_vec())], router, store)
@@ -673,7 +706,7 @@ impl Wasm {
     pub fn together(
         mods: &[(String, Vec<u8>)],
         router: Router,
-        store: BTreeMap<String, i64>,
+        store: crate::run::store::Store,
     ) -> Result<Wasm, String> {
         let engine = Engine::default();
         let cores: Vec<Vec<u8>> = mods.iter().map(|(_, c)| c.clone()).collect();
@@ -707,7 +740,7 @@ impl Wasm {
     /// the next.
     pub fn versions(
         cores: &[(Vec<u8>, CallTable)],
-        store: BTreeMap<String, i64>,
+        store: crate::run::store::Store,
     ) -> Result<Wasm, String> {
         let ((core, table), rest) = cores.split_first().ok_or("a program of no versions")?;
         let mut w = Wasm::new(core, table.clone(), store)?;
@@ -937,7 +970,7 @@ impl Tier for Wasm {
         self.store.data_mut().fault.take()
     }
 
-    fn store(&self) -> BTreeMap<String, i64> {
+    fn store(&self) -> crate::run::store::Store {
         self.store.data().store.clone()
     }
 

@@ -57,7 +57,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let mut m = Module::new();
     m.files = input.files.clone();
     let units = input.units;
-    guest::check_persisted(units, be.guest.persist.as_ref())?;
+    super::persist::check(units, be.guest.persist.as_ref())?;
     crate::state::check(units, be.ledger.is_some())?;
     let releases = Releases::of(input, be.releasing());
     // Each unit the code names, as the host knows it: by its identity.
@@ -210,7 +210,6 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let reach = remote::Reach {
         keeping: &keeping,
         units,
-        layouts: &layouts,
         paused: paused.as_ref(),
         frames: FRAMES,
         through_host: carriers,
@@ -228,7 +227,6 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         keeping: &keeping,
         events: &events,
         units,
-        layouts: &layouts,
         paused: paused.as_ref(),
         place,
         releases: &releases,
@@ -620,13 +618,12 @@ impl RunPlace {
 }
 
 /// What a run and a resume share: the backend, where state is kept, the event
-/// queue, the units and their frames' layouts, and the mod's paused calls.
+/// queue, the units, and the mod's paused calls.
 struct Around<'a> {
     be: &'a GenericBackend,
     keeping: &'a Keeping<'a>,
     events: &'a Events,
     units: &'a [UnitSig],
-    layouts: &'a [FrameLayout],
     paused: Option<&'a Paused<'a>>,
     /// Where the run in progress is kept, for a call onto the mod's own unit.
     place: RunPlace,
@@ -694,7 +691,6 @@ impl Around<'_> {
             ctx,
             handle,
             units: self.units,
-            layouts: self.layouts,
             paused: self.paused,
             tasks: Tasks::Own,
         };
@@ -708,7 +704,9 @@ impl Around<'_> {
                 tx.end(b, m, i32c(1));
             }
             let persist = self.be.guest.persist.as_ref();
-            guest::save_persisted(b, m, ctx, self.units, self.layouts, persist);
+            if persist.is_some() {
+                super::persist::save_vars(b, m, ctx, self.units);
+            }
             releases::save_versions(b, m, self.units, self.releases, persist);
             if let (Some(p), Some(before)) = (self.paused, before) {
                 p.tell(b, before, handle);

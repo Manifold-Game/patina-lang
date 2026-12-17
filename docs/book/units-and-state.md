@@ -214,11 +214,25 @@ store Visitor--version = 1
 store Visitor.visits = 4
 ```
 
-The toy's store keeps whole numbers only, so a `saved` var of another type is refused:
+The toy's store keeps plain values: numbers, quantities such as `0cm`, bools, strings
+and enums, and structs, optionals, lists and maps made of them. Each comes back exactly
+as it was saved.
+
+```patina
+actor Plant {
+    saved var height = 0cm
+    saved var name = "sprout"
+    saved var watered = false
+}
+```
+
+A value that only means something while the script runs can't be kept, because the
+next run couldn't use it. A `Task` is one: it is a call paused in this run. A `saved`
+var of such a type is refused:
 
 ```patina fails=P0987
-actor Greeter {
-    saved var name = "stranger"
+actor Waiter {
+    saved var job: Task? = none
 }
 ```
 

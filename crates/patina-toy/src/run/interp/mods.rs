@@ -171,6 +171,7 @@ pub fn compile_mod_for(analysis: &Analysis, instances: bool) -> Result<ModCode, 
     let names = UnitNames::of(&analysis.mod_id, units, foreign);
     c.units.truncate(own);
     c.layouts.truncate(own);
+    super::add_persist_codecs(&mut c);
     Ok(ModCode {
         id: analysis.mod_id.clone(),
         compiled: c,
@@ -312,7 +313,7 @@ impl<'c> InterpMods<'c> {
     pub fn new(
         compiled: &'c [ModCode],
         router: Router,
-        store: BTreeMap<String, i64>,
+        store: crate::run::store::Store,
     ) -> InterpMods<'c> {
         let host = Rc::new(RefCell::new(Host {
             store,
@@ -899,7 +900,7 @@ impl Tier for InterpMods<'_> {
         self.mods.host.borrow_mut().fault.take()
     }
 
-    fn store(&self) -> BTreeMap<String, i64> {
+    fn store(&self) -> crate::run::store::Store {
         self.mods.host.borrow().store.clone()
     }
 

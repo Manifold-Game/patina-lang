@@ -115,7 +115,12 @@ pub(super) fn load(bundle: &HostBundle, source: &PreludeSource) -> Result<Loaded
     for (id, r) in reads {
         prelude.set_reads(id, r);
     }
-    let calls = super::guest::calls(guest, &prelude, &plans)?;
+    let calls = super::guest::calls(
+        guest,
+        &prelude,
+        &plans,
+        (&resolve, &layouts, &d.contract_version),
+    )?;
     let by_handle = instances.is_some();
     let tasks = match &guest.tasks {
         None => None,

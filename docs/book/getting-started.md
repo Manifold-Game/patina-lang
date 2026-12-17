@@ -167,7 +167,8 @@ The parts:
 - `let growth = 5cm` is a **setting**. Code reads it and can't change it.
 - `var` declares state, which code changes. Its type comes from its starting value:
   `days` is an `int`, `height` a distance.
-- `saved` asks the host to keep `days` between runs. The toy keeps only whole numbers.
+- `saved` asks the host to keep `days` between runs. The toy keeps plain values like
+  numbers, distances and strings, so `saved var height = 0cm` would work too.
 - `on every 1s` is a timer. The toy runs 10 ticks a second, so it runs every tenth tick.
 
 Check it, then run it for 30 ticks, 3 seconds of the toy's clock:

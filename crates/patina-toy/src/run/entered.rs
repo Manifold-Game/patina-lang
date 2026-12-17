@@ -33,7 +33,7 @@ impl<S> Default for Entered<S> {
 #[derive(Debug)]
 struct Level<S> {
     mods: BTreeMap<usize, S>,
-    store: Option<BTreeMap<String, i64>>,
+    store: Option<crate::run::store::Store>,
     sent: usize,
 }
 
@@ -45,7 +45,7 @@ pub struct Undo<S> {
     /// Each entered mod's state, by its index among the mods running together.
     pub mods: BTreeMap<usize, S>,
     /// The store as it was before the first call into a mod.
-    pub store: Option<BTreeMap<String, i64>>,
+    pub store: Option<crate::run::store::Store>,
     /// How much the outbox held at the transaction's begin: what was sent after is
     /// dropped.
     pub sent: usize,
@@ -69,7 +69,7 @@ impl<S> Entered<S> {
 
     /// Mod `m`'s state `state` kept in the innermost transaction, as it was before
     /// a call entered it, with `store` when the transaction keeps none yet.
-    pub fn enter(&mut self, m: usize, state: S, store: &BTreeMap<String, i64>) {
+    pub fn enter(&mut self, m: usize, state: S, store: &crate::run::store::Store) {
         if let Some(l) = self.levels.last_mut() {
             l.store.get_or_insert_with(|| store.clone());
             l.mods.entry(m).or_insert(state);

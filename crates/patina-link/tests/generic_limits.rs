@@ -9,7 +9,6 @@ use std::sync::Arc;
 use patina_backend::{PreludeSource, ShapeLedger};
 use patina_host::{HostBundle, WitSources};
 use patina_link::generic::GenericBackend;
-use patina_sema::Ty;
 use patina_sema::limits::{Lack, Persisted};
 
 const WIT: &str = r#"
@@ -131,7 +130,7 @@ fn the_backend_says_what_it_cant_carry() {
         "the backend builds a wait for another mod's event, carrying it itself"
     );
     assert_eq!(limits.persisted, Persisted::Nothing);
-    assert_ne!(limits.persisted, Persisted::Only(Ty::Int));
+    assert_ne!(limits.persisted, Persisted::Values);
 }
 
 #[test]

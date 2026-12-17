@@ -157,14 +157,53 @@ pub enum Persisted {
     Any,
     /// None: the host names no members to keep them through.
     Nothing,
-    /// Only those of this one type (the generic backend's `guest.persist` keeps the
-    /// type its load gives an option of).
-    Only(Ty),
+    /// Those whose values a store keeps ([`kept_in_store`]): the generic backend's
+    /// `guest.persist` keeps each as bytes, between the host's own runs.
+    Values,
+}
+
+/// Whether a persisted var of type `ty` is kept in a store that outlives the host's
+/// runs ([`Persisted::Values`]): a value that means the same when the host starts
+/// again. Numbers, quantities, bools, strings and enums, a host's flat values of
+/// numbers (a place), and structs, optionals, lists and maps of these. Not what
+/// stands for something only while the host runs (an entity, a thing, a host's
+/// handle, a task, a moment on its clock), nor a unique value, a function or a
+/// trait value.
+pub fn kept_in_store(ty: Ty) -> bool {
+    if kept_flat(ty) {
+        return true;
+    }
+    match ty {
+        Ty::Int
+        | Ty::Float
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Text
+        | Ty::Enum(_)
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed
+        | Ty::Acceleration
+        | Ty::Spin
+        | Ty::Rate
+        | Ty::Squared(_) => true,
+        t if t.is_carrier() => false,
+        Ty::Host(_) => ty.is_float_vector(),
+        Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, t)| kept_in_store(*t)),
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .all(|(_, fields)| fields.iter().all(|(_, t)| kept_in_store(*t))),
+        Ty::Opt(t) | Ty::List(t) => kept_in_store(*t),
+        Ty::Map(kv) => kept_in_store(kv.0) && kept_in_store(kv.1),
+        _ => false,
+    }
 }
 
 /// Whether nothing of unit `unit` outlives a release on a host whose limits are
 /// `limits`: the host keeps only the vars a persist modifier marks
-/// ([`Persisted::Only`], or none at all), and the unit marks none. Its `upgrade`
+/// ([`Persisted::Values`], or none at all), and the unit marks none. Its `upgrade`
 /// would never run (P0986).
 pub fn keeps_nothing(limits: &Limits, unit: &crate::UnitSig) -> bool {
     !matches!(limits.persisted, Persisted::Any) && !unit.vars.iter().any(|v| v.persist)
@@ -705,34 +744,27 @@ fn var_refusal(
     }
     let message = match limits.persisted {
         Persisted::Any => return None,
-        Persisted::Only(t) if t == v.ty => return None,
+        Persisted::Values if kept_in_store(v.ty) => return None,
         Persisted::Nothing => format!(
             "`{}.{}` is marked `{persist_word}`, and this host has no store to keep it in",
             u.name, v.name
         ),
-        Persisted::Only(t) => format!(
-            "`{}.{}` is marked `{persist_word}`, and this host keeps only values of type `{t}`",
-            u.name, v.name
-        ),
-    };
-    let help = match limits.persisted {
-        // A value of another type is kept as one it stands for, by the reader's
-        // own name: `saved var name_code = 0`.
-        Persisted::Only(t) => {
-            let kept = a(&t.to_string());
-            let (article, kept) = kept.split_once(' ').unwrap_or(("a", &kept));
-            let zero = match t {
-                Ty::Int => "0",
-                Ty::Float => "0.0",
-                Ty::Str => "\"\"",
-                Ty::Bool => "false",
-                _ => "…",
-            };
+        Persisted::Values => {
+            let ty = a(&v.ty.to_string());
+            let (article, ty) = ty.split_once(' ').unwrap_or(("a", &ty));
             format!(
-                "save {article} `{kept}` that stands for it instead (`{persist_word} var {name}_code = {zero}`), change it whenever `{name}` changes, and set `{name}` from it when the script starts; or don't mark `{name}` `{persist_word}`",
-                name = v.name
+                "`{}.{}` is marked `{persist_word}`, and this host's store can't keep {article} `{ty}`: it keeps numbers, quantities, bools, strings and enums, and structs, optionals, lists and maps of them",
+                u.name, v.name
             )
         }
+    };
+    let help = match limits.persisted {
+        // A value that stands for something only while the host runs is kept as a
+        // plain value it can be found again by.
+        Persisted::Values => format!(
+            "save a plain value that stands for it instead (a number or a name), and work `{name}` out from it when the script starts; or don't mark `{name}` `{persist_word}`",
+            name = v.name
+        ),
         _ => format!(
             "don't mark the var `{persist_word}`: it is kept while the host runs the script, and starts again after"
         ),

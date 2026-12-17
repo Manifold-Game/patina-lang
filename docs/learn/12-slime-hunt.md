@@ -419,8 +419,9 @@ patina run learn/slime-hunt Hunt.score --ticks 300 --fresh
 ```
 
 With the hero at 10, that run ends `Best ever: 13 points.`, because the old best was
-forgotten first. The toy keeps only whole numbers in saved vars, so a `saved` var
-holds an int.
+forgotten first. A `saved` var doesn't have to be a whole number: the toy also keeps
+decimals, distances, true or false, and text, so `saved var champion = "nobody"` would
+remember a name.
 
 This is what lesson 1's counter did. Look back at its script: `saved var count = 0`
 is why it started at 3 on its second run. You can now read every line of it. The one
