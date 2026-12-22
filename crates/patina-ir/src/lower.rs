@@ -3173,7 +3173,11 @@ impl Lw<'_> {
             TK::ListItem { list, index } => self.expr_list_item(list, index),
             TK::ListSet { .. } => self.expr_list_set(e),
             TK::ListEdit { .. } => self.expr_list_edit(e),
-            TK::Print { level, text } => self.expr_print(*level, text, e.range),
+            TK::Print {
+                level,
+                text,
+                memory,
+            } => self.expr_print(*level, text, *memory, e.range),
             TK::StrOp { op, s, arg } => self.expr_str_op(*op, s, arg.as_deref()),
             TK::AddUnit { entity, unit } => self.expr_add(entity, *unit),
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
@@ -5895,8 +5899,14 @@ impl Lw<'_> {
     /// `print(…)` at `level`: the text, with the print's site (out of line, as
     /// every arm with locals of its own: [`Self::expr`] is on every level's path).
     #[inline(never)]
-    fn expr_print(&mut self, level: u8, text: &TE, at: TextRange) -> Vec<Operand> {
+    fn expr_print(&mut self, level: u8, text: &TE, memory: bool, at: TextRange) -> Vec<Operand> {
+        // `print.memory(…)`: the count is read before the line's words are made.
+        let used = memory.then(|| self.heap_used());
         let mut args = self.expr(text);
+        if let Some(used) = used {
+            let words = !matches!(&text.kind, TK::Str(s) if s.is_empty());
+            args = self.memory_line(if words { args } else { vec![] }, used);
+        }
         // Text for each reader is a message: the log shows its key and arguments,
         // which the host backend writes as the host takes them (screens-text-1 E5).
         let print = if text.ty == Ty::Text && self.names.text.is_some() && args.len() == 2 {
@@ -5913,6 +5923,44 @@ impl Lw<'_> {
             results: vec![],
         });
         vec![]
+    }
+
+    /// The bytes the run's heap holds, as an `int`: the heap pointer less the heap's
+    /// base. The allocator only bumps the pointer, and the heap starts again only
+    /// after the run, so this is also the most the run has held so far. Reading it
+    /// costs two `global.get`s, a subtraction and a widening; the allocator is as it
+    /// was.
+    fn heap_used(&mut self) -> Local {
+        let used = self.temp(ValTy::I32);
+        self.emit(Inst::Set(
+            used,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I32,
+                Operand::Global(crate::HEAP),
+                Operand::Global(crate::HEAP_BASE),
+            ),
+        ));
+        let wide = self.temp(ValTy::I64);
+        self.emit(Inst::Set(
+            wide,
+            Expr::Un(UnOp::ExtendU, ValTy::I32, Operand::Local(used)),
+        ));
+        wide
+    }
+
+    /// `print.memory(…)`'s line: its words (a `string`'s pointer and length; none
+    /// for `print.memory()`), then the count [`Self::heap_used`] read.
+    fn memory_line(&mut self, words: Vec<Operand>, used: Local) -> Vec<Operand> {
+        let count = self.int_text(Operand::Local(used));
+        let mut pieces = Vec::new();
+        if let [ptr, len] = &words[..] {
+            pieces.push((ptr.clone(), len.clone()));
+            pieces.push(self.words(": "));
+        }
+        pieces.push(count);
+        pieces.push(self.words(" bytes in use"));
+        self.text_of(pieces)
     }
 
     /// A data record's trait value in a `string`: its struct's name, the value's

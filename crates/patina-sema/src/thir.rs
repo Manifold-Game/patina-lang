@@ -181,10 +181,14 @@ pub enum ExprKind {
         arg: Option<Box<Expr>>,
     },
     /// `print(…)`, `print.warn(…)`, `print.error(…)`: a line in the script log at
-    /// level 0, 1 or 2 (debugging decisions, 2026-11-09).
+    /// level 0, 1 or 2 (debugging decisions, 2026-11-09). With `memory`,
+    /// `print.memory(…)`: the line at level 0 is the words, then the bytes the run's
+    /// heap holds when the line is written. The count is never a value the code
+    /// holds: it depends on the compiler's build, so it only goes to the log.
     Print {
         level: u8,
         text: Box<Expr>,
+        memory: bool,
     },
     /// `entity.add(C)`: the mod's own `unit` added to the entity
     /// with its starting values, when the entity has none [rung 13].
@@ -1179,9 +1183,14 @@ fn clone_owned(k: &ExprKind) -> ExprKind {
             s: s.clone(),
             arg: arg.clone(),
         },
-        K::Print { level, text } => K::Print {
+        K::Print {
+            level,
+            text,
+            memory,
+        } => K::Print {
             level: *level,
             text: text.clone(),
+            memory: *memory,
         },
         K::Interp(parts) => K::Interp(parts.clone()),
         K::Wait(w) => K::Wait(w.clone()),
