@@ -195,6 +195,13 @@ pub trait Host {
     ) -> Result<Vec<Val>, Trap> {
         Err(Trap::Host(format!("no host for {inst:?}")))
     }
+
+    /// The heap's next free byte, when the host is the module's allocator: what the
+    /// module's heap global then reads, as it does where the module bumps the heap
+    /// itself, so a list's push sees whether its rows end the heap.
+    fn heap_top(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// A host with nothing: for a module that holds everything it calls.
@@ -329,7 +336,10 @@ impl<'m, H: Host> Machine<'m, H> {
             Operand::F64(b) => Val::F64(f64::from_bits(*b)),
             Operand::F32(b) => Val::F32(f32::from_bits(*b)),
             Operand::Data(d) => Val::I32(self.data_at[d.0 as usize] as i32),
-            Operand::Global(g) => Val::I32(self.globals[g.0 as usize]),
+            Operand::Global(g) => match self.host.heap_top() {
+                Some(top) if *g == HEAP => Val::I32(top as i32),
+                _ => Val::I32(self.globals[g.0 as usize]),
+            },
         }
     }
 
