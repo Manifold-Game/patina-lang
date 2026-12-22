@@ -5364,11 +5364,7 @@ fn var_sig_in(
                 } else {
                     ty.a()
                 };
-                diags.push(Diagnostic::error(
-                    "P0407",
-                    at,
-                    format!("this var can't be {what} in this compiler yet"),
-                ));
+                diags.push(unkept_var(cx.prelude, &name.text, ty, &what, at));
                 None
             }
             None => None,
@@ -5508,11 +5504,7 @@ fn var_sig_in(
                 return None;
             }
             if !var_type_ok(vty) {
-                diags.push(Diagnostic::error(
-                    "P0407",
-                    range,
-                    format!("this var can't be {} in this compiler yet", vty.a()),
-                ));
+                diags.push(unkept_var(cx.prelude, &name.text, vty, &vty.a(), range));
                 return None;
             }
             (vty, value)
@@ -5797,6 +5789,69 @@ fn list_item_ok(ty: Ty) -> bool {
         }),
         Ty::Opt(t) => !matches!(*t, Ty::Opt(_)) && list_item_ok(*t),
         other => record_field_ok(other),
+    }
+}
+
+/// The struct field that keeps a var of type `ty` from being kept, where one does:
+/// the struct, the field's name and its type. A list, a map's value and an optional
+/// are looked into for their struct, and a field's own struct before the field.
+fn unkept_field(ty: Ty) -> Option<(Ty, String, Ty)> {
+    match ty {
+        Ty::List(t) | Ty::Opt(t) => unkept_field(*t),
+        Ty::Map(kv) => unkept_field(kv.1),
+        Ty::Struct(s) => s.fields.iter().find_map(|(name, f)| {
+            unkept_field(*f).or_else(|| (!kept_struct_field(*f)).then(|| (ty, name.clone(), *f)))
+        }),
+        _ => None,
+    }
+}
+
+/// Whether a struct's field may hold `f` where the struct is kept in a var: in a
+/// kept list's struct ([`list_item_ok`]) or a map's ([`map_value_ok`]).
+fn kept_struct_field(f: Ty) -> bool {
+    match f {
+        Ty::Str | Ty::Text | Ty::Conserved(_) | Ty::Thing(_) => true,
+        t if t.is_narrowed() || t.is_unique_host() => true,
+        Ty::List(_) | Ty::Map(_) => list_item_ok(f),
+        other => record_field_ok(other),
+    }
+}
+
+/// P0407 for a var of type `ty` no var keeps in this compiler: what `var` is
+/// called `what`, and, where a struct's field or an optional list or map is the
+/// reason, which it is and what to write instead: an optional list's `none` is an
+/// empty list (`items: [int] = []`), as an optional map's is `[:]`.
+fn unkept_var(prelude: &HostPrelude, var: &str, ty: Ty, what: &str, at: TextRange) -> Diagnostic {
+    // An empty list for a missing one, an empty map for a missing map.
+    let instead = |name: &str, t: Ty| match t {
+        Ty::Opt(inner) if matches!(*inner, Ty::List(_)) => Some(format!(
+            "write `{name}: {} = []`: an empty list stands for none",
+            type_name(prelude, *inner)
+        )),
+        Ty::Opt(inner) if matches!(*inner, Ty::Map(_)) => Some(format!(
+            "write `{name}: {} = [:]`: an empty map stands for none",
+            type_name(prelude, *inner)
+        )),
+        _ => None,
+    };
+    let (message, help) = match unkept_field(ty) {
+        Some((s, field, f)) => (
+            format!(
+                "this var can't be {what} in this compiler yet: `{}`'s `{field}` is `{}`, which a struct kept in a var can't hold",
+                type_name(prelude, s),
+                type_name(prelude, f)
+            ),
+            instead(&field, f),
+        ),
+        None => (
+            format!("this var can't be {what} in this compiler yet"),
+            instead(&format!("var {var}"), ty),
+        ),
+    };
+    let d = Diagnostic::error("P0407", at, message);
+    match help {
+        Some(h) => d.help(h),
+        None => d,
     }
 }
 
