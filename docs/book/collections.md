@@ -129,6 +129,51 @@ first change to a list the `var` got from somewhere else (another name, a unit's
 a parameter, a field, another list, a call, or across a `wait`) copies it once, and
 the source keeps its items.
 
+The `var` gives the list up again whenever the whole list is read: passed to a
+function, assigned or kept anywhere, walked by `for x in xs`, or held across a `wait`.
+Reading its `count` or one item (`xs[i]`) keeps it. The next change after giving it up
+copies the list once more, so a loop that both changes the list and reads all of it on
+every turn copies it every turn.
+
+```patina
+actor Tally {
+    fn sum(xs: [int]) -> int {
+        var total = 0
+        for x in xs {
+            total += x
+        }
+        return total
+    }
+
+    fn fast(n: int) -> int {
+        var xs: [int] = []
+        var i = 0
+        while i < n {
+            xs.add(i)
+            i += 1
+        }
+        return sum(xs)
+    }
+
+    fn slow(n: int) -> int {
+        var xs: [int] = []
+        var last = 0
+        var i = 0
+        while i < n {
+            xs.add(i)
+            last = sum(xs)
+            i += 1
+        }
+        return last
+    }
+}
+```
+
+`fast` reads only the finished list, so each `add` grows it in place. `slow` passes the
+whole list to `sum` on every turn, so the next `add` copies it: the loop costs memory
+and fuel in proportion to the square of `n`. Read the count or single items inside the
+loop, or keep a running total, and read the whole list once it is built.
+
 Two lists are `==` when they have as many items and each pair at the same place is `==`.
 
 ## Maps look values up by key
