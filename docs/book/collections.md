@@ -122,6 +122,13 @@ table or object, and both would start with `zed`. Patina copies instead, so a li
 handed to a function, kept in a struct or sent with an event can't be changed behind your
 back. The copy is cheap: the two names share the items until one of them changes.
 
+Building a list is cheap too. A `var` that holds a list of its own grows it in place:
+`add` puts the item after the others and `xs[i] = v` writes the item where it is, so a
+list of n items built one `add` at a time costs memory and fuel in proportion to n. The
+first change to a list the `var` got from somewhere else (another name, a unit's var,
+a parameter, a field, another list, a call, or across a `wait`) copies it once, and
+the source keeps its items.
+
 Two lists are `==` when they have as many items and each pair at the same place is `==`.
 
 ## Maps look values up by key
