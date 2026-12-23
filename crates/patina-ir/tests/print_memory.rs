@@ -41,6 +41,12 @@ fn count(line: &str) -> i64 {
 /// serves `patina.rt.alloc` from a heap of its own, and the module's `HEAP`, which
 /// `print.memory` reads, never moves; in a game the backend's allocator moves it.
 /// With the runtime's `alloc` linked in, the count is the one a game prints.
+///
+/// The fix is here, not in the interpreter: moving `HEAP` past what the test host
+/// gives would turn on a list push's growth in place (a row goes after the rows
+/// when the list ends at `HEAP`, lists.rs), which writes past `HEAP` while the
+/// host's own heap pointer stays behind, so the host's next value would land on
+/// the list.
 fn with_alloc(mut c: patina_interp::front::Compiled) -> patina_interp::front::Compiled {
     c.module.functions.extend(
         patina_ir::runtime::functions()
