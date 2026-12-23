@@ -5708,6 +5708,11 @@ impl Cx<'_> {
         expected: Option<Ty>,
         range: TextRange,
     ) -> Expr {
+        // Where it goes was refused already (a var no var keeps, P0407): that is
+        // the one mistake, said there, not again here.
+        if items.is_empty() && expected.is_some_and(|t| t.is_error()) {
+            return error_expr(range);
+        }
         if items.is_empty() {
             self.report(diag(|| {
                 Diagnostic::error(
