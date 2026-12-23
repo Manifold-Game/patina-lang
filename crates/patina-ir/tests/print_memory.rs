@@ -37,9 +37,25 @@ fn count(line: &str) -> i64 {
     n.parse().unwrap_or_else(|_| panic!("a count in {line:?}"))
 }
 
+/// `c` with the wasm backend's own allocator in it. A test world's host otherwise
+/// serves `patina.rt.alloc` from a heap of its own, and the module's `HEAP`, which
+/// `print.memory` reads, never moves; in a game the backend's allocator moves it.
+/// With the runtime's `alloc` linked in, the count is the one a game prints.
+fn with_alloc(mut c: patina_interp::front::Compiled) -> patina_interp::front::Compiled {
+    c.module.functions.extend(
+        patina_ir::runtime::functions()
+            .into_iter()
+            .filter(|f| f.name == patina_ir::runtime::ALLOC),
+    );
+    c
+}
+
 /// The lines `Book.fill(n)` prints, on a fresh world.
 fn lines(c: &patina_interp::front::Compiled, n: i64) -> Vec<(u8, String)> {
     let mut w = World::new(c);
+    // The world laid its frames out from its own heap; the module's allocator
+    // starts past them, as a game's starts past what the host set up.
+    w.m.globals[patina_ir::HEAP.0 as usize] = w.m.host.heap as i32;
     w.call("Book.fill", &[Val::I64(n)]).unwrap();
     assert_eq!(w.int("Book", "rows"), n);
     w.m.host.printed.clone()
@@ -58,8 +74,8 @@ fn print_memory_is_accepted_as_a_statement() {
 #[test]
 fn the_count_grows_by_a_list_built_and_never_falls() {
     for (label, c) in [
-        ("optimised", compile(SRC)),
-        ("unoptimised", opt::without(|| compile(SRC))),
+        ("optimised", with_alloc(compile(SRC))),
+        ("unoptimised", with_alloc(opt::without(|| compile(SRC)))),
     ] {
         for n in [0, 1, 100, 1000] {
             let printed = lines(&c, n);
