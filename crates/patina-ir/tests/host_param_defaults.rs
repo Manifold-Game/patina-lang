@@ -3,7 +3,9 @@
 //! leave the parameter out; and a default the compiler can't take is an error where
 //! the prelude writes it. Before, the prelude kept only a `none`, a bool, an enum case
 //! or a number: any other default was dropped without a word, and every call leaving
-//! that parameter out was P0313 ("needs its `…`") although the prelude gave one.
+//! that parameter out was P0313 ("needs its `…`") although the prelude gave one. A
+//! map parameter's type (`[string: float]`) was read as nothing, so a map given to it
+//! was refused as well.
 
 use std::sync::Arc;
 
@@ -88,8 +90,33 @@ fn tallied(w: &World<'_>) -> Vec<Vec<Val>> {
         .collect()
 }
 
+/// What one `Console.tally` reached the host with: its message, the entries of
+/// `weights`, the items of `picks` and `seeds`, and its label. A string is its
+/// pointer and length; a list (and a map) ends with its count, a list's items being
+/// 8-byte ints at its pointer.
+fn arguments(w: &World<'_>, a: &[Val]) -> (String, i32, Vec<i64>, Vec<i64>, String) {
+    let n = a.len();
+    let ints = |ptr: &Val, count: &Val| -> Vec<i64> {
+        let bytes =
+            w.m.mem
+                .read(ptr.i32() as u32, count.i32() as u32 * 8)
+                .expect("a list's items");
+        bytes
+            .chunks(8)
+            .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+            .collect()
+    };
+    (
+        w.text(a[0], a[1]),
+        a[n - 7].i32(),
+        ints(&a[n - 6], &a[n - 5]),
+        ints(&a[n - 4], &a[n - 3]),
+        w.text(a[n - 2], a[n - 1]),
+    )
+}
+
 /// A call leaving the four out compiles (it was P0313 for `weights` and `picks`) and
-/// reaches the host with as many arguments as the call that writes them.
+/// reaches the host with the very values of the call that writes them.
 #[test]
 fn a_call_may_leave_out_a_parameter_whose_default_is_a_map_or_a_list() {
     let diags = front().diagnostics(CALLS);
@@ -104,6 +131,52 @@ fn a_call_may_leave_out_a_parameter_whose_default_is_a_map_or_a_list() {
     let calls = tallied(&w);
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!(calls[0].len(), calls[1].len(), "{calls:?}");
+    let left_out = arguments(&w, &calls[0]);
+    let written = arguments(&w, &calls[1]);
+    assert_eq!(
+        left_out,
+        (
+            "left out".to_string(),
+            0,
+            Vec::new(),
+            vec![3, 4],
+            "plain".to_string()
+        ),
+        "the defaults: no entries, no picks, seeds 3 and 4, label `plain`"
+    );
+    assert_eq!(
+        (left_out.1, left_out.2, left_out.3, left_out.4),
+        (written.1, written.2, written.3, written.4),
+        "left out is the same as written out"
+    );
+}
+
+/// A map parameter's type is a map: before, the prelude read `[string: float]` as
+/// nothing, so a map given to it was P0301 ("must be nothing").
+#[test]
+fn a_map_given_to_a_map_parameter_is_taken() {
+    let src = "actor Scale {
+    pub fn weigh() {
+        let w: [string: float] = [:]
+        console.tally(\"given\", weights: w)
+    }
+}
+";
+    let diags = front().diagnostics(src);
+    assert!(
+        diags.iter().all(|d| !d.is_error()),
+        "{}",
+        patina_interp::front::render(src, &diags)
+    );
+}
+
+/// A parameter whose type is wrong is one error, at the type, not a second about its
+/// default.
+#[test]
+fn a_parameter_of_an_unknown_type_is_one_error() {
+    let (_, diags) = read("host fn Console.odd(x: Nope = 3) = \"Console.odd\"\n");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].code, "P0802", "{diags:?}");
 }
 
 /// A default the compiler can't take is an error at the parameter: before, the
@@ -131,4 +204,9 @@ fn the_parameters_keep_their_types() {
     let ty = |name: &str| tally.params.iter().find(|q| q.name == name).unwrap().ty;
     assert_eq!(ty("picks"), Ty::list(Ty::Int));
     assert_eq!(ty("label"), Ty::Str);
+    assert_eq!(
+        ty("weights"),
+        Ty::map(Ty::Str, Ty::Float),
+        "a map, not nothing"
+    );
 }

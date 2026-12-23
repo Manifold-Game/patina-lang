@@ -1642,24 +1642,10 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
         let doc = doc_above(src, item.range());
         let target = item.target();
         let ty_of = |t: Option<ast::TypeRef<'_>>, diags: &mut Vec<Diagnostic>| -> Ty {
-            // `[Player]`: a list of what the host names [rung 13].
-            let list = t.is_some_and(|t| t.is_list());
-            let t = if list { t.and_then(|t| t.item()) } else { t };
-            let Some(n) = t.and_then(|t| t.name()) else {
-                return Ty::Unit;
-            };
-            let optional = t.is_some_and(|t| t.optional());
-            p.ty(&n.text)
-                .map(|ty| if optional { Ty::opt(ty) } else { ty })
-                .map(|ty| if list { Ty::list(ty) } else { ty })
-                .unwrap_or_else(|| {
-                    diags.push(Diagnostic::error(
-                        "P0802",
-                        n.range,
-                        format!("the prelude names no type `{}`", n.text),
-                    ));
-                    Ty::Error
-                })
+            match t {
+                Some(t) => prelude_type(&p, t, diags),
+                None => Ty::Unit,
+            }
         };
         let mut params = Vec::new();
         for param in item.params() {
@@ -1672,6 +1658,9 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
             // and one this compiler can't take is an error here, never a parameter
             // silently without its default.
             let default = param.default().and_then(|d| match (d.kind(), ty) {
+                // The parameter's type is reported already: one error, not a second
+                // about its default.
+                _ if ty.is_error() => None,
                 (ast::ExprKind::Name(n), Ty::Opt(_)) if n.text == "none" => {
                     Some(crate::items::Const::None)
                 }
@@ -4356,6 +4345,69 @@ fn case_sum_mistake(
             name.text
         ))
     })
+}
+
+/// A type a host prelude writes: a name it declares (`Player`, `Player?`), a list of
+/// one (`[Player]`, its `?` after the `]` the list's own: `[Player]?`) [rung 13], or a
+/// map (`[string: float]`) [A5]. A type it can't read is an error at the type, never
+/// a parameter that silently takes nothing.
+fn prelude_type(p: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Ty {
+    let wrap = |ty: Ty| {
+        if t.optional() && !ty.is_error() {
+            Ty::opt(ty)
+        } else {
+            ty
+        }
+    };
+    if t.is_map() {
+        let (Some(k), Some(v)) = (t.item(), t.map_value()) else {
+            diags.push(Diagnostic::error(
+                "P0802",
+                t.range(),
+                "a map type names its key and its value: `[string: float]`",
+            ));
+            return Ty::Error;
+        };
+        let (key, value) = (prelude_type(p, k, diags), prelude_type(p, v, diags));
+        if key.is_error() || value.is_error() {
+            return Ty::Error;
+        }
+        return wrap(Ty::map(key, value));
+    }
+    if t.is_list() {
+        let Some(item) = t.item() else {
+            diags.push(Diagnostic::error(
+                "P0802",
+                t.range(),
+                "a list type names what it holds: `[Door]`",
+            ));
+            return Ty::Error;
+        };
+        let item = prelude_type(p, item, diags);
+        if item.is_error() {
+            return Ty::Error;
+        }
+        return wrap(Ty::list(item));
+    }
+    let Some(n) = t.name() else {
+        diags.push(Diagnostic::error(
+            "P0802",
+            t.range(),
+            "the prelude can't read this type",
+        ));
+        return Ty::Error;
+    };
+    match p.ty(&n.text) {
+        Some(ty) => wrap(ty),
+        None => {
+            diags.push(Diagnostic::error(
+                "P0802",
+                n.range,
+                format!("the prelude names no type `{}`", n.text),
+            ));
+            Ty::Error
+        }
+    }
 }
 
 fn field_default(
