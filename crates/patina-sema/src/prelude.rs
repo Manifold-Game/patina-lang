@@ -1667,7 +1667,10 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
             let ty = ty_of(param.ty(), &mut diags);
             // A default is an enum case: `as: Style = .chat`, `until: Until = .itself`.
             // Or nothing, for a value that may be missing: `owner: Player? = none`.
-            // Or a bool: `drops: bool = true`. Or a number: `size: distance = 0.25m`.
+            // Or a bool: `drops: bool = true`. Anything else is written as a field's
+            // default is (a number with its unit, text, `[]`, a list written out, `[:]`),
+            // and one this compiler can't take is an error here, never a parameter
+            // silently without its default.
             let default = param.default().and_then(|d| match (d.kind(), ty) {
                 (ast::ExprKind::Name(n), Ty::Opt(_)) if n.text == "none" => {
                     Some(crate::items::Const::None)
@@ -1675,28 +1678,37 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
                 (ast::ExprKind::Literal(t), Ty::Bool) if t.text == "true" || t.text == "false" => {
                     Some(crate::items::Const::Bool(t.text == "true"))
                 }
-                (ast::ExprKind::DotCase(Some(c)), Ty::Enum(e)) => p.enums[e as usize]
-                    .cases
-                    .iter()
-                    .position(|x| *x == c.text)
-                    .map(|i| crate::items::Const::Enum(e, i as u16)),
-                (ast::ExprKind::DotCase(Some(c)), Ty::Payload(pl)) => pl
-                    .case(&c.text)
-                    .filter(|i| pl.cases[*i].1.is_empty())
-                    .map(|i| crate::items::Const::Case(i as u16, Vec::new())),
-                // Or a number, as a field's is: `size: distance = 0.25m` [tier 1].
-                (
-                    _,
-                    Ty::Int
-                    | Ty::Float
-                    | Ty::Angle
-                    | Ty::Time
-                    | Ty::Distance
-                    | Ty::Speed
-                    | Ty::Acceleration
-                    | Ty::Spin,
-                ) => field_default(d, &pn.text, ty, &p, "", &mut diags),
-                _ => None,
+                (ast::ExprKind::DotCase(Some(c)), Ty::Enum(e)) => {
+                    let case = p.enums[e as usize].cases.iter().position(|x| *x == c.text);
+                    if case.is_none() {
+                        diags.push(Diagnostic::error(
+                            "P0409",
+                            c.range,
+                            format!("`{}` has no case `{}`", p.enums[e as usize].name, c.text),
+                        ));
+                    }
+                    case.map(|i| crate::items::Const::Enum(e, i as u16))
+                }
+                (ast::ExprKind::DotCase(Some(c)), Ty::Payload(pl)) => {
+                    let case = pl.case(&c.text).filter(|i| pl.cases[*i].1.is_empty());
+                    if case.is_none() {
+                        diags.push(
+                            Diagnostic::error(
+                                "P0409",
+                                c.range,
+                                format!(
+                                    "`.{}` is not a case of this type that carries nothing",
+                                    c.text
+                                ),
+                            )
+                            .help("a parameter's default is a case written without values"),
+                        );
+                    }
+                    case.map(|i| crate::items::Const::Case(i as u16, Vec::new()))
+                }
+                // Any other default (a number, text, `[]`, `[:]`, a list) as a field's is: one
+                // the compiler can't take is an error where the prelude writes it.
+                _ => field_default(d, &pn.text, ty, &p, "", &mut diags),
             });
             params.push(ParamSig {
                 name: pn.text.clone(),
