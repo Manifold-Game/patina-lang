@@ -1,0 +1,30 @@
+// A glue mod finds the unit it offers a trait for, and calls its own function on it
+// straight, not through the host (which refuses a call back into a running mod);
+// another mod's offerer beside it still goes through the host.
+// run: call wicks::Wick.own
+// mod lights
+pub trait Glows {
+    fn brightness() -> int acts
+}
+
+actor Panel: Glows {
+    fn brightness() -> int acts => 1
+}
+// mod candles
+pub actor Candle {
+    pub var wax = 3
+}
+// mod wicks uses lights, candles
+extend candles.Candle: Glows {
+    fn brightness() -> int acts => self.wax * 10
+}
+
+actor Wick {
+    fn own() -> int {
+        var sum = 0
+        for g in world.all(Glows) {
+            sum += g.brightness()
+        }
+        return sum
+    }
+}

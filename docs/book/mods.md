@@ -370,6 +370,45 @@ events as written, hashed. A mod built against another shape of the trait is nev
 so it is never handed bytes it can't read. A `value trait` works the same way for structs: a function in one
 mod takes any struct that offers it, a dependent mod's too ([Traits](traits.md)).
 
+### Offering a trait for another mod's unit
+
+`lights` declares a trait and `candles` has a unit that never heard of it. A third mod
+that depends on both can join them with `extend`:
+
+```patina mod=glue_lights id=lights
+pub trait Glows {
+    fn brightness() -> int
+}
+
+actor Panel {
+    fn total() -> int {
+        var sum = 0
+        for g in world.all(Glows) {
+            sum += g.brightness()
+        }
+        return sum
+    }
+}
+```
+
+```patina mod=glue_candles id=candles
+pub actor Candle {
+    pub var wax = 3
+}
+```
+
+```patina mod=wicks id=wicks deps=glue_lights,glue_candles
+extend candles.Candle: Glows {
+    fn brightness() -> int => 10
+}
+```
+
+- `world.all(Glows)` now finds the candle, and `brightness()` runs in `wicks`.
+- Inside, `self` is the candle. The mod uses only what `candles` makes `pub`.
+- A unit offers a trait once. If two mods offer `Glows` for `Candle`, the host refuses
+  the one it loads second and names both, even when they write different functions of
+  the trait.
+
 ## Interfaces: what a dependent reads
 
 A dependent never sees a mod's code. It reads the mod's **interface**: the `pub`

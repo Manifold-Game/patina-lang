@@ -67,7 +67,8 @@ impl Router {
     /// doesn't declare, into a required dependency that isn't loaded, or of a
     /// function its dependency doesn't serve with the signature it was built
     /// against. A call into an optional dependency that isn't loaded is the code's
-    /// to guard with `if mod`.
+    /// to guard with `if mod`. Refused too: a mod offering a trait for a unit another
+    /// mod already offers it for ([`Router::check_offers`]).
     pub fn register(
         &mut self,
         id: &str,
@@ -115,8 +116,30 @@ impl Router {
             }
         }
         self.check_hears(id, deps, &table)?;
+        self.check_offers(id, &table)?;
         self.mods.push((id.to_string(), table));
         Ok(self.mods.len() - 1)
+    }
+
+    /// That no loaded mod offers a trait for a unit that mod `id` offers it for too: a
+    /// unit offers a trait once, whichever mod declares the offer (its own, or a glue
+    /// mod's `extend dep.Unit: Trait`). The whole trait is compared, by its key, so
+    /// two mods that each write a different function of it and leave the rest to its
+    /// defaults never mix.
+    fn check_offers(&self, id: &str, table: &CallTable) -> Result<(), String> {
+        for offer in &table.offers {
+            let first = self.mods.iter().find(|(_, t)| {
+                (t.offers.iter()).any(|o| o.unit == offer.unit && o.trait_key == offer.trait_key)
+            });
+            if let Some((first, _)) = first {
+                return Err(format!(
+                    "`{id}` and `{first}` both offer `{}` for one unit: a unit offers a trait \
+                     once, and `{first}` was loaded first",
+                    offer.trait_key
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// That each event mod `id` hears (its `table`'s `hear` lines) is of a mod its

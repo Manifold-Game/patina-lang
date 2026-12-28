@@ -84,7 +84,7 @@ impl CallAbi<'_> {
                     || scan::module_calls(m, &patina_ir::trait_each_entry(&name));
                 if called {
                     names.extend(
-                        self.own_offers(t as u16, &tf.name)
+                        self.own_offers(t as u16, &tf.name, false)
                             .into_iter()
                             .map(|(_, q)| q),
                     );

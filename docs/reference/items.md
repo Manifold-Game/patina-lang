@@ -453,6 +453,13 @@ actor Board {
 }
 ```
 
+A mod may offer a trait for a dependency's `pub` unit: `extend candles.Candle: Glows
+{ … }`. `self` is that unit, reached through its mod's `pub` surface, and the mod writes
+every function of the trait that has no default (P0425). A unit offers a trait once,
+whichever mod declares the offer: a second `extend` in the same mod is P0402, and the
+host refuses a second mod when it loads it. A
+type of the mod's own offers its traits where it is declared (P0447).
+
 ## Functions and constants at the top of a file
 
 A file may declare `fn` and `let` at its top. Any of the mod's code, in any of its files,

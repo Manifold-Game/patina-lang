@@ -1,0 +1,31 @@
+// A unit offers a trait once: a second mod offering it for the same unit is refused
+// when the host loads it, though the two write different functions of the trait and
+// leave the rest to its defaults, so nothing runs with a mix of both.
+// run: call lights::Panel.total
+// mod lights
+pub trait Glows {
+    fn brightness() -> int => 5
+    fn warmth() -> int => 7
+}
+
+actor Panel {
+    fn total() -> int {
+        var sum = 0
+        for g in world.all(Glows) {
+            sum += g.brightness() + g.warmth()
+        }
+        return sum
+    }
+}
+// mod candles
+pub actor Candle {
+    pub var wax = 3
+}
+// mod wicks uses lights, candles
+extend candles.Candle: Glows {
+    fn brightness() -> int => 100
+}
+// mod flames uses lights, candles
+extend candles.Candle: Glows {
+    fn warmth() -> int => 200
+}
