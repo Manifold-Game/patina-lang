@@ -1,0 +1,1 @@
+! fault in shop::Till.lose: in `shop`, the run ends holding a conserved value, which it would lose: the host undid the run

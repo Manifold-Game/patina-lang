@@ -732,6 +732,7 @@ impl Parser {
         let before = self.tokens[..at].iter().rev().find(|t| !t.kind.is_trivia());
         let follows =
             before.is_some_and(|b| !matches!(b.kind, K::Newline | K::LineBreak) && b.text != "{");
+        let after = self.tokens[at + 1..].iter().find(|t| !t.kind.is_trivia());
         let said = |range: TextRange, message: &str, help: &str, fix: Option<&str>| {
             let mut e = SyntaxError::new(NOT_PATINA, range, message.to_string());
             e.help = Some(help.to_string());
@@ -773,7 +774,8 @@ impl Parser {
                 "its `{ … }` comes straight after the condition: `if a { … }`",
                 Some(""),
             ),
-            "?" if follows => said(
+            // (`Entity? with Health` is a type, whose own rule answers it.)
+            "?" if follows && after.is_none_or(|n| n.text != "with") => said(
                 t.range,
                 "there is no `a ? b : c` in Patina",
                 "an `if` is a value: `if a { b } else { c }`",

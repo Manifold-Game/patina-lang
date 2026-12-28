@@ -907,6 +907,15 @@ impl<'c> Interp<'c> {
         }
     }
 
+    /// What the mod's code said of its fault, kept for the host to show.
+    fn say_fault(&self, why: String) {
+        let mut h = self.host.borrow_mut();
+        h.fault = Some(match h.several {
+            true => format!("in `{}`, {why}", self.prefix),
+            false => why,
+        });
+    }
+
     /// Why body `body` stopped, from the world's trap; a fault the code foresaw is
     /// kept, said as the built tiers' modules say it: its file and line, then why.
     fn stopped(&self, t: Trap, body: &str) -> Stop {
@@ -918,11 +927,7 @@ impl<'c> Interp<'c> {
                 Some(f) if *line > 0 => format!("{}:{line}: {reason}", f.path),
                 _ => reason.clone(),
             };
-            let mut h = self.host.borrow_mut();
-            h.fault = Some(match h.several {
-                true => format!("in `{}`, {why}", self.prefix),
-                false => why,
-            });
+            self.say_fault(why);
         }
         stop(t, body)
     }
@@ -1023,7 +1028,7 @@ impl<'c> Interp<'c> {
         self.hear()?;
         if !transaction::end(&self.host, true) {
             let why = patina_link::generic::transactions::HELD_AT_END;
-            self.host.borrow_mut().fault = Some(why.into());
+            self.say_fault(why.into());
             return Err(Stop::Fault);
         }
         for (unit, var, keys) in self.saved.clone() {

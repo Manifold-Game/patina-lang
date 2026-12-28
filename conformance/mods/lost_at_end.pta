@@ -1,0 +1,14 @@
+// A run that would lose a stock says so, and which mod it is in, on every runner.
+// run: call shop::Till.lose
+// mod bank
+pub stock Coins
+
+pub actor Bank {
+    pub fn pay() -> Coins => Coins.mint(2, reason: "paid")
+}
+// mod shop uses bank
+actor Till {
+    needs b: Bank
+
+    fn lose() -> Coins => b.pay()
+}
