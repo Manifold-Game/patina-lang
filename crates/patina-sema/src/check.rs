@@ -4078,7 +4078,10 @@ impl Cx<'_> {
                 None
             }
             _ => {
-                let d = self.struct_field_change(e, change).unwrap_or_else(|| {
+                let changed = self
+                    .struct_field_change(e, change)
+                    .or_else(|| self.this_field(e));
+                let d = changed.unwrap_or_else(|| {
                     Diagnostic::error(
                         "P0310",
                         e.range(),
@@ -4089,6 +4092,21 @@ impl Cx<'_> {
                 None
             }
         }
+    }
+
+    /// P0204 for `this.n = 4`, another language's word for the unit's own.
+    fn this_field(&self, e: ast::Expr<'_>) -> Option<Diagnostic> {
+        let AK::Field {
+            base: Some(base),
+            name: Some(field),
+        } = e.kind()
+        else {
+            return None;
+        };
+        matches!(base.kind(), AK::Name(b) if b.text == "this").then(|| {
+            Diagnostic::error("P0204", e.range(), "members are used by their bare name")
+                .help(format!("write `{0}`, not `this.{0}`", field.text))
+        })
     }
 
     /// P0310 for `pet.hunger += 1`: a struct's field isn't a place of its own, so

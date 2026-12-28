@@ -1399,6 +1399,8 @@ impl Parser {
             self.finish();
         } else if let Some((shape, modifiers)) = self.kind_item_shape(run) {
             self.kind_item(shape, modifiers);
+        } else if self.other_languages_line() {
+            // Said, and passed over.
         } else {
             let found = self.found();
             self.recover(format!("expected an item, found {found}"));
@@ -1760,6 +1762,7 @@ impl Parser {
                 self.end_of_statement();
                 self.finish();
             }
+            _ if self.other_languages_line() => {}
             _ => {
                 let found = self.found();
                 self.recover(format!(
@@ -2539,8 +2542,18 @@ impl Parser {
         if self.at("{") {
             self.block();
         } else {
-            let found = self.found();
-            self.error_here(format!("expected `{{` {after}, found {found}"));
+            self.missing_braces(after);
+        }
+    }
+
+    /// Code that isn't in braces (`if (a) print("x")`), where a block is wanted.
+    fn missing_braces(&mut self, after: &str) {
+        let said = self.errors.len();
+        let found = self.found();
+        self.error_here(format!("expected `{{` {after}, found {found}"));
+        if let Some(e) = self.errors.get_mut(said) {
+            let help = "code goes in braces, one line of it too: `if a { … }`";
+            e.help.get_or_insert_with(|| help.to_string());
         }
     }
 
@@ -2575,8 +2588,7 @@ impl Parser {
         if self.at("{") {
             self.block();
         } else {
-            let found = self.found();
-            self.error_here(format!("expected `{{` after the condition, found {found}"));
+            self.missing_braces("after the condition");
         }
         if self.at("else") && !self.fits(1) {
             self.skip_broken(true);
@@ -2604,8 +2616,7 @@ impl Parser {
         if self.at("{") {
             self.block();
         } else {
-            let found = self.found();
-            self.error_here(format!("expected `{{` after the condition, found {found}"));
+            self.missing_braces("after the condition");
         }
         if self.at("else") && !self.fits(1) {
             self.skip_broken(true);

@@ -9819,6 +9819,7 @@ pub(crate) fn other_languages_fn(word: &str) -> Option<&'static str> {
         "int" => "a float becomes a whole number with `round(x)`, `floor(x)` or `ceil(x)`",
         "float" => "a whole number is taken as a float wherever one is wanted",
         "range" => "a range is `0 until n`, or `1..n` with its end",
+        "clamp" => "keep `x` from `low` to `high` with `min(max(x, low), high)`",
         "sleep" | "delay" => "code waits where it stands: `wait 2s`",
         "println" | "printf" | "echo" | "log" => "a line for the log is `print(\"…\")`",
         _ => return None,

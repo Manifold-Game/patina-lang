@@ -324,6 +324,9 @@ fn another_languages_words_are_answered_with_patinas() {
         ("const q = 3", "P0101", "fix: `const` -> `let`"),
         ("n = len(\"abc\")", "P0208", "`s.length`"),
         ("print(str(n))", "P0208", "`\"{n}\"`"),
+        ("n = clamp(n, 1, 3)", "P0208", "`min(max(x, low), high)`"),
+        ("this.n = 3", "P0204", "write `n`, not `this.n`"),
+        ("if (a) print(\"x\")", "P0101", "code goes in braces"),
     ] {
         let said = lines(&on_start(line));
         assert_eq!(said.len(), 1, "{line}: {said:?}");
@@ -331,6 +334,21 @@ fn another_languages_words_are_answered_with_patinas() {
             said[0].starts_with(code) && said[0].contains(holds),
             "{line}: {said:?}"
         );
+    }
+    for (member, holds) in [
+        (
+            "function f() -> int {\n        return 1\n    }",
+            "fix: `function` -> `fn`",
+        ),
+        ("def f() { }", "fix: `def` -> `fn`"),
+        ("const Y = 4", "fix: `const` -> `let`"),
+    ] {
+        let said = lines(&actor(&format!("    {member}\n    var n = 1")));
+        assert_eq!(said.len(), 1, "{member}: {said:?}");
+        assert!(said[0].contains(holds), "{member}: {said:?}");
+        let said = lines(&format!("{member}\n{}", actor("    var n = 1")));
+        assert_eq!(said.len(), 1, "{member}: {said:?}");
+        assert!(said[0].contains(holds), "{member}: {said:?}");
     }
     // A name of the mod's own that another language gives a meaning is a name.
     let script =
