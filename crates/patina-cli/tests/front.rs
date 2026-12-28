@@ -281,6 +281,14 @@ impl Lab {
         Lab { root }
     }
 
+    /// The lab already at `root`, for the Ctrl+C driver, which only Windows runs.
+    #[cfg(windows)]
+    fn at(root: &Path) -> Lab {
+        Lab {
+            root: root.to_path_buf(),
+        }
+    }
+
     fn bin(&self) -> PathBuf {
         self.root.join("bin")
     }
