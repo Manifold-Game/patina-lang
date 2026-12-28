@@ -33,6 +33,10 @@
 //!   carries over; the archetypes' fields of the settings part
 //!   (`"game:lamp--settings": (reach: …)`) follow.
 //!
+//! A rename that would change what the mod does is refused ([`same_meaning`]): the mod
+//! is checked with the edits made, and every name that is, or was, the new one must go
+//! to the declaration it went to before.
+//!
 //! Anything else under the cursor (a local, a type that isn't a unit, a
 //! dependency's) can't be renamed yet: the server says which.
 
@@ -41,6 +45,7 @@ use std::collections::BTreeMap;
 use patina_db::Analysis;
 use patina_sema::dialect::DataRef;
 use patina_sema::items::UnitSig;
+use patina_sema::thir::Node;
 use patina_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::nav::{self, Place, holds};
@@ -207,6 +212,87 @@ pub fn rename(
     Ok(out)
 }
 
+/// Whether the mod means what it did once `edits` are made: `before` is its analysis
+/// without them and `after` with them. Each name that is `new` (one the rename wrote,
+/// or one that was there) goes to the declaration it went to. `Err` says where one
+/// doesn't.
+pub fn same_meaning(
+    before: &Analysis,
+    after: &Analysis,
+    edits: &BTreeMap<String, Vec<(TextRange, String)>>,
+    new: &str,
+) -> Result<(), String> {
+    // Where a place of the text before is after the edits.
+    let moved = |file: &str, at: u32| -> u32 {
+        let mut shift = 0i64;
+        for (r, insert) in edits.get(file).into_iter().flatten() {
+            if r.start >= at {
+                break;
+            }
+            shift += insert.len() as i64 - i64::from(r.len());
+        }
+        (i64::from(at) + shift) as u32
+    };
+    for (file, text, parse) in &before.files[..before.own_files] {
+        let Some((_, after_text, after_parse)) = after.files.iter().find(|(p, ..)| p == file)
+        else {
+            continue;
+        };
+        let mut after_at: BTreeMap<u32, TextRange> = BTreeMap::new();
+        each_token(&after_parse.tree, &mut |t| {
+            after_at.insert(t.range.start, t.range);
+        });
+        let written = |r: TextRange| {
+            edits.get(file).is_some_and(|es| {
+                es.iter()
+                    .any(|(e, insert)| *e == r && !r.is_empty() && insert == new)
+            })
+        };
+        let mut wrong = None;
+        each_token(&parse.tree, &mut |t| {
+            if wrong.is_some() || t.kind != K::Ident || !(t.text == new || written(t.range)) {
+                return;
+            }
+            let was = definition(before, file, text, t.range).map(|p| match p {
+                Place::Mod(f, r) => (f.clone(), Some(moved(&f, r.start)), None),
+                Place::Prelude(d) => (String::new(), None, Some(d)),
+                Place::Dep(m, d) => (m, None, Some(d)),
+            });
+            let now = after_at
+                .get(&moved(file, t.range.start))
+                .and_then(|r| definition(after, file, after_text, *r))
+                .map(|p| match p {
+                    Place::Mod(f, r) => (f, Some(r.start), None),
+                    Place::Prelude(d) => (String::new(), None, Some(d)),
+                    Place::Dep(m, d) => (m, None, Some(d)),
+                });
+            if was != now {
+                let line = 1 + text[..t.range.start as usize].matches('\n').count();
+                wrong = Some(format!(
+                    "`{new}` already means something else at {file}, line {line}: the program would change. Choose another name"
+                ));
+            }
+        });
+        if let Some(why) = wrong {
+            return Err(why);
+        }
+    }
+    Ok(())
+}
+
+/// `text` with `edits` made, which are in order and don't overlap.
+pub fn edited(text: &str, edits: &[(TextRange, String)]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (r, insert) in edits {
+        out.push_str(&text[at..(r.start as usize).max(at)]);
+        out.push_str(insert);
+        at = (r.end as usize).max(at);
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 impl Renamed {
     fn edit(&mut self, file: &str, range: TextRange, insert: &str) {
         self.edits
@@ -243,8 +329,8 @@ fn member_slot(what: What) -> Slot {
 }
 
 /// Where the name at `range` is declared: go-to-definition's answer, or, for the var
-/// an assignment changes (`clicks += 1`, which is a place and not an expression), the
-/// var's declaration.
+/// a line changes in place (`clicks += 1`, `xs.add(1)`, `m["a"] = 1`: a place and not an
+/// expression), the var's declaration.
 fn definition(a: &Analysis, rel: &str, text: &str, range: TextRange) -> Option<Place> {
     if let Some(place) = nav::definition(a, rel, text, range.start) {
         return Some(place);
@@ -261,18 +347,18 @@ fn definition(a: &Analysis, rel: &str, text: &str, range: TextRange) -> Option<P
             continue;
         }
         patina_sema::thir::walk(&body.stmts, &mut |n| {
-            if let patina_sema::thir::Node::Stmt(patina_sema::thir::Stmt::Assign {
-                place: patina_sema::thir::Place::Var(vi),
-                range: at,
-                ..
-            }) = n
+            let at = match n {
+                Node::Stmt(s) => s.range(),
+                Node::Expr(e) => e.range,
+            };
+            if let Some(patina_sema::thir::Place::Var(vi)) = patina_sema::thir::changes(&n)
                 && found.is_none()
-                && starts(*at)
+                && starts(at)
             {
                 let c = &a.units[*ci];
                 found = c
                     .vars
-                    .get(*vi)
+                    .get(vi)
                     .map(|v| Place::Mod(c.file.clone(), v.name_range));
             }
             found.is_none()

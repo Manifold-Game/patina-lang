@@ -40,3 +40,12 @@ fn a_stream_cut_inside_a_frame_is_an_error() {
     let mut r = io::BufReader::new(&b"Content-Length: 10\r\n\r\n{}"[..]);
     assert!(read_frame(&mut r).is_err());
 }
+
+/// A header may claim any length: what is there is read, and the claim makes no room.
+#[test]
+fn a_header_claiming_too_much_is_an_error() {
+    let raw = format!("Content-Length: {}\r\n\r\n{{}}", usize::MAX);
+    let mut r = io::BufReader::new(raw.as_bytes());
+    let e = read_frame(&mut r).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
+}
