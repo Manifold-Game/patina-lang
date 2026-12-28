@@ -3758,9 +3758,9 @@ pub fn check_mod(
         .collect();
     // Every block type a glue mod extends has one `self` type, so its key tells
     // them apart.
-    let block = |c: &UnitSig| c.glue_for.as_ref().and_then(|g| g.handle_key.clone());
+    let glued = |c: &UnitSig| c.glue_for.as_ref().and_then(|g| g.handle_key.clone());
     let same_type =
-        |a: &UnitSig, b: &UnitSig| a.holder.self_ty() == b.holder.self_ty() && block(a) == block(b);
+        |a: &UnitSig, b: &UnitSig| a.holder.self_ty() == b.holder.self_ty() && glued(a) == glued(b);
     // One trait offered for one type twice: [`glue_targets`] said so of the trait.
     let same_offer = |a: &UnitSig, b: &UnitSig| {
         is_glue(a) && (a.offers.iter()).any(|(t, _)| b.offers.iter().any(|(o, _)| o == t))
