@@ -364,3 +364,22 @@ fn a_name_most_of_it_changed_is_not_offered() {
     let script = actor("    var count = 3\n    on start {\n        count = cuont\n    }");
     assert!(lines(&script)[0].contains("did you mean `count`?"));
 }
+
+/// A type with a mistake in it is declared all the same: its uses are no mistakes of
+/// their own.
+#[test]
+fn a_types_one_mistake_is_one_error() {
+    let script = "struct P { a: imt, b: int }\nactor A {\n    fn f(p: P) -> P => P(a: p.b, b: 2)\n    fn go() {\n        let p = P(a: 1, b: 2)\n        print(\"{p.a} {f(p).b}\")\n    }\n}\n";
+    assert_eq!(lines(script), ["P0201 there is no type `imt`"]);
+    let script = "enum E { a(m: imt), b, c }\nactor A {\n    fn go() {\n        let e: E = .b\n        match e { .a(m) => print(\"a {m}\"), .b => print(\"b\"), .c => print(\"c\") }\n        if e == .c { print(\"x\") }\n    }\n}\n";
+    assert_eq!(lines(script), ["P0201 there is no type `imt`"]);
+    // Two that hold each other say so, not that either isn't there.
+    let script = "struct S { a: T }\nstruct T { b: S }\n";
+    assert_eq!(
+        lines(script),
+        [
+            "P0201 `S` can't hold itself, and the `T` in it holds one",
+            "P0201 `T` can't hold itself, and the `S` in it holds one"
+        ]
+    );
+}

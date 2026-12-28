@@ -2558,7 +2558,7 @@ pub fn waits_for_event(stmts: &[Stmt]) -> bool {
 /// `m.remove(k)`, `purse.merge(c)`). What a call it makes changes is not in it.
 pub fn changes(n: &Node<'_>) -> Option<Place> {
     let e = match n {
-        Node::Stmt(Stmt::Assign { place, .. }) => return Some(place.clone()),
+        Node::Stmt(Stmt::Assign { place, .. }) => return Some(*place),
         Node::Stmt(Stmt::MapSet { var, .. }) => return Some(Place::Var(*var)),
         Node::Stmt(_) => return None,
         Node::Expr(e) => e,
@@ -2569,7 +2569,7 @@ pub fn changes(n: &Node<'_>) -> Option<Place> {
         _ => None,
     };
     match &e.kind {
-        ExprKind::ListEdit { place, .. } => Some(place.clone()),
+        ExprKind::ListEdit { place, .. } => Some(*place),
         ExprKind::ListAdd { local, .. } | ExprKind::MapPut { local, .. } => {
             Some(Place::Local(*local))
         }

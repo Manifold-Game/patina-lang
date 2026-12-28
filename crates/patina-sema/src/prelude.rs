@@ -2283,6 +2283,23 @@ pub fn declare_types_from(
         Struct(&'a str, ast::StructItem<'a>),
         Payload(&'a str, ast::EnumItem<'a>),
     }
+    /// The name of `item`, and the types it writes.
+    fn parts_of<'a>(
+        item: &Pending<'a>,
+    ) -> (
+        Option<&'a patina_syntax::SyntaxToken>,
+        Vec<Option<ast::TypeRef<'a>>>,
+    ) {
+        match *item {
+            Pending::Struct(_, s) => (s.name(), s.fields().map(|f| f.ty()).collect()),
+            Pending::Payload(_, e) => (
+                e.name(),
+                e.cases()
+                    .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>())
+                    .collect(),
+            ),
+        }
+    }
     let mut pending: Vec<Pending<'_>> = Vec::new();
     // The structs written with `was`, checked once every struct is known.
     let mut renamed_structs: Vec<(String, String, Vec<&patina_syntax::SyntaxToken>)> = Vec::new();
@@ -2434,6 +2451,7 @@ pub fn declare_types_from(
             ty => Some(ty),
         }
     }
+    let mut forgiving = false;
     loop {
         let before = pending.len();
         let mut left = Vec::new();
@@ -2490,7 +2508,11 @@ pub fn declare_types_from(
                                     }
                                     fields.push((pn.text.clone(), ty));
                                 }
-                                None => ok = false,
+                                None => {
+                                    ok = forgiving;
+                                    given.push(None);
+                                    fields.push((pn.text.clone(), Ty::Error));
+                                }
                             }
                         }
                         if let Some(n) = c.name() {
@@ -2551,8 +2573,20 @@ pub fn declare_types_from(
                         // `level: 1..10` is refused at the range, and the struct is
                         // declared all the same, the field of no type: what uses it
                         // says nothing more of it (P0933).
-                        if let Some(r) = range_in(f.ty()) {
-                            found.push(crate::items::range_is_no_type(r));
+                        let range = range_in(f.ty());
+                        let unread = forgiving
+                            && resolve_field(
+                                prelude,
+                                file,
+                                &struct_offered,
+                                script_builtin,
+                                &alias_types,
+                                0,
+                                f.ty(),
+                            )
+                            .is_none();
+                        if range.is_some() || unread {
+                            found.extend(range.map(crate::items::range_is_no_type));
                             broken.push(false);
                             defaults.push(None);
                             field_ranges.push(f.ty().map_or(fname.range, |t| t.range()));
@@ -2646,9 +2680,199 @@ pub fn declare_types_from(
             }
         }
         pending = left;
-        if pending.is_empty() || pending.len() == before {
+        if pending.is_empty() || forgiving {
             break;
         }
+        if pending.len() < before {
+            continue;
+        }
+        // What is left names a type that doesn't exist, a trait, or itself.
+        let names_of = |item: &Pending<'_>| -> (String, Vec<String>) {
+            let (name, types) = parts_of(item);
+            let named = types.into_iter().flatten().filter_map(|mut t| {
+                while let Some(inner) = t.is_list().then(|| t.item()).flatten() {
+                    t = inner;
+                }
+                t.name().map(|n| n.text.clone())
+            });
+            let named = named.collect();
+            (name.map(|n| n.text.clone()).unwrap_or_default(), named)
+        };
+        let left: std::collections::BTreeMap<String, Vec<String>> =
+            pending.iter().map(names_of).collect();
+        // Whether `from`, which is left too, holds `to` by what it holds.
+        let holds = |from: &str, to: &str| {
+            let mut seen: Vec<&str> = vec![from];
+            let mut at = 0;
+            while let Some(n) = seen.get(at).copied() {
+                at += 1;
+                for next in left.get(n).into_iter().flatten() {
+                    if next == to {
+                        return true;
+                    }
+                    if left.contains_key(next) && !seen.contains(&next.as_str()) {
+                        seen.push(next);
+                    }
+                }
+            }
+            false
+        };
+        'items: for item in &pending {
+            let file = match *item {
+                Pending::Struct(file, _) | Pending::Payload(file, _) => file,
+            };
+            let (name, types) = parts_of(item);
+            let owner = name.map(|n| n.text.clone()).unwrap_or_default();
+            let is_struct = matches!(item, Pending::Struct(..));
+            let told = diags.len();
+            // Whether this compiler holds what `t` writes, once what it names is known.
+            let held = |t: Option<ast::TypeRef<'_>>| {
+                if is_struct {
+                    resolve_field(
+                        prelude,
+                        file,
+                        &struct_offered,
+                        script_builtin,
+                        &alias_types,
+                        0,
+                        t,
+                    )
+                    .is_some()
+                } else {
+                    resolve(prelude, file, &alias_types, 0, t).is_some()
+                }
+            };
+            for t in types.iter().copied() {
+                let whole = t;
+                // What a list holds is what is looked for: `[Quest]` waits on `Quest`.
+                let mut t = t;
+                let mut lists = 0;
+                while let Some(inner) = t.filter(|t| t.is_list()).and_then(|t| t.item()) {
+                    t = Some(inner);
+                    lists += 1;
+                }
+                // A map a struct's field holds, where it is what can't be held.
+                if let Some(m) = t.filter(|t| t.is_map() && is_struct && !held(whole)) {
+                    diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0201",
+                        m.range(),
+                        format!(
+                            "a struct's field can be a map whose keys are {} and whose values hold nothing unique",
+                            crate::items::map_keys_said(prelude)
+                        ),
+                    ),
+                ));
+                    break;
+                }
+                if is_struct
+                    && lists > 1
+                    && let Some(t) = t
+                {
+                    {
+                        diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0201",
+                            t.range(),
+                            "a struct's field can be a list, but not a list of lists, in this compiler",
+                        ),
+                    ));
+                        break;
+                    }
+                }
+                if is_struct && t.is_some_and(|t| t.is_ref()) {
+                    continue;
+                }
+                let Some(n) = t.and_then(|t| t.name()) else {
+                    continue;
+                };
+                // A type alias: where what it names is wrong, that is said at the alias;
+                // where it isn't, this can't hold what the alias spells out.
+                if let Some(at) = t.and_then(|t| alias_named(prelude, &alias_types, file, t)) {
+                    if alias_broken(prelude, &alias_types, at, 0) {
+                        continue;
+                    }
+                    let (at_range, shown) = match whole {
+                        Some(w) => (w.range(), w.syntax().text().trim().to_string()),
+                        None => (n.range, n.text.clone()),
+                    };
+                    diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0201",
+                            at_range,
+                            format!(
+                                "{} can't be `{shown}` in this compiler: `{}` is `{}`",
+                                if is_struct {
+                                    "a struct's field"
+                                } else {
+                                    "a case's value"
+                                },
+                                n.text,
+                                at.1.syntax().text().trim(),
+                            ),
+                        ),
+                    ));
+                    break;
+                }
+                let msg = match prelude.ty(&n.text) {
+                    Some(Ty::Trait(_)) if is_struct => format!(
+                        "a field that may be missing can't be a trait in this compiler: `{}` names any struct that offers it",
+                        n.text
+                    ),
+                    Some(Ty::Trait(_)) => format!(
+                        "a field can't be a trait in this compiler yet: name a struct that offers `{}`",
+                        n.text
+                    ),
+                    Some(_) if n.text != owner => continue,
+                    _ if n.text == owner => format!("`{owner}` can't hold itself"),
+                    _ if holds(&n.text, &owner) => {
+                        format!(
+                            "`{owner}` can't hold itself, and the `{}` in it holds one",
+                            n.text
+                        )
+                    }
+                    // Declared, and left for a mistake of its own, which is said there.
+                    _ if left.contains_key(&n.text) => continue 'items,
+                    _ => format!("there is no type `{}`", n.text),
+                };
+                diags.push((file.to_string(), Diagnostic::error("P0201", n.range, msg)));
+                break;
+            }
+            // Nothing above is the reason: say it at the first field this compiler can't
+            // hold, so no struct or enum is ever left out unsaid. A field of no type is a
+            // syntax error, said already.
+            if diags.len() == told {
+                if types.iter().any(Option::is_none) {
+                    continue;
+                }
+                let at = types.iter().flatten().find(|t| !held(Some(**t)));
+                let (range, msg) = match at {
+                    Some(t) => (
+                        t.range(),
+                        format!(
+                            "{} can't be `{}` in this compiler",
+                            if is_struct {
+                                "a struct's field"
+                            } else {
+                                "a case's value"
+                            },
+                            t.syntax().text().trim()
+                        ),
+                    ),
+                    None => (
+                        name.map_or_else(TextRange::default, |n| n.range),
+                        format!("`{owner}` can't be declared in this compiler"),
+                    ),
+                };
+                diags.push((file.to_string(), Diagnostic::error("P0201", range, msg)));
+            }
+        }
+        // Each is declared all the same, what couldn't be read of no type: its uses are
+        // no mistakes of their own.
+        forgiving = true;
     }
     // A struct's old names [Q7; versioning-1]: none a struct has now, none twice.
     let mut taken: Vec<String> = Vec::new();
@@ -2675,162 +2899,6 @@ pub fn declare_types_from(
         }
         if !kept.is_empty() {
             prelude.struct_were.push((name, kept));
-        }
-    }
-    // What is left names a type that doesn't exist, a trait, or itself.
-    for item in &pending {
-        let (file, name, types): (
-            &str,
-            Option<&patina_syntax::SyntaxToken>,
-            Vec<Option<ast::TypeRef<'_>>>,
-        ) = match *item {
-            Pending::Struct(file, s) => (file, s.name(), s.fields().map(|f| f.ty()).collect()),
-            Pending::Payload(file, e) => (
-                file,
-                e.name(),
-                e.cases()
-                    .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>())
-                    .collect(),
-            ),
-        };
-        let owner = name.map(|n| n.text.clone()).unwrap_or_default();
-        let is_struct = matches!(item, Pending::Struct(..));
-        let told = diags.len();
-        // Whether this compiler holds what `t` writes, once what it names is known.
-        let held = |t: Option<ast::TypeRef<'_>>| {
-            if is_struct {
-                resolve_field(
-                    prelude,
-                    file,
-                    &struct_offered,
-                    script_builtin,
-                    &alias_types,
-                    0,
-                    t,
-                )
-                .is_some()
-            } else {
-                resolve(prelude, file, &alias_types, 0, t).is_some()
-            }
-        };
-        for t in types.iter().copied() {
-            let whole = t;
-            // What a list holds is what is looked for: `[Quest]` waits on `Quest`.
-            let mut t = t;
-            let mut lists = 0;
-            while let Some(inner) = t.filter(|t| t.is_list()).and_then(|t| t.item()) {
-                t = Some(inner);
-                lists += 1;
-            }
-            // A map a struct's field holds, where it is what can't be held.
-            if let Some(m) = t.filter(|t| t.is_map() && is_struct && !held(whole)) {
-                diags.push((
-                    file.to_string(),
-                    Diagnostic::error(
-                        "P0201",
-                        m.range(),
-                        format!(
-                            "a struct's field can be a map whose keys are {} and whose values hold nothing unique",
-                            crate::items::map_keys_said(prelude)
-                        ),
-                    ),
-                ));
-                break;
-            }
-            if is_struct
-                && lists > 1
-                && let Some(t) = t
-            {
-                {
-                    diags.push((
-                        file.to_string(),
-                        Diagnostic::error(
-                            "P0201",
-                            t.range(),
-                            "a struct's field can be a list, but not a list of lists, in this compiler",
-                        ),
-                    ));
-                    break;
-                }
-            }
-            if is_struct && t.is_some_and(|t| t.is_ref()) {
-                continue;
-            }
-            let Some(n) = t.and_then(|t| t.name()) else {
-                continue;
-            };
-            // A type alias: where what it names is wrong, that is said at the alias;
-            // where it isn't, this can't hold what the alias spells out.
-            if let Some(at) = t.and_then(|t| alias_named(prelude, &alias_types, file, t)) {
-                if alias_broken(prelude, &alias_types, at, 0) {
-                    continue;
-                }
-                let (at_range, shown) = match whole {
-                    Some(w) => (w.range(), w.syntax().text().trim().to_string()),
-                    None => (n.range, n.text.clone()),
-                };
-                diags.push((
-                    file.to_string(),
-                    Diagnostic::error(
-                        "P0201",
-                        at_range,
-                        format!(
-                            "{} can't be `{shown}` in this compiler: `{}` is `{}`",
-                            if is_struct {
-                                "a struct's field"
-                            } else {
-                                "a case's value"
-                            },
-                            n.text,
-                            at.1.syntax().text().trim(),
-                        ),
-                    ),
-                ));
-                break;
-            }
-            let msg = match prelude.ty(&n.text) {
-                Some(Ty::Trait(_)) if is_struct => format!(
-                    "a field that may be missing can't be a trait in this compiler: `{}` names any struct that offers it",
-                    n.text
-                ),
-                Some(Ty::Trait(_)) => format!(
-                    "a field can't be a trait in this compiler yet: name a struct that offers `{}`",
-                    n.text
-                ),
-                Some(_) if n.text != owner => continue,
-                _ if n.text == owner => format!("`{owner}` can't hold itself"),
-                _ => format!("there is no type `{}`", n.text),
-            };
-            diags.push((file.to_string(), Diagnostic::error("P0201", n.range, msg)));
-            break;
-        }
-        // Nothing above is the reason: say it at the first field this compiler can't
-        // hold, so no struct or enum is ever left out unsaid. A field of no type is a
-        // syntax error, said already.
-        if diags.len() == told {
-            if types.iter().any(Option::is_none) {
-                continue;
-            }
-            let at = types.iter().flatten().find(|t| !held(Some(**t)));
-            let (range, msg) = match at {
-                Some(t) => (
-                    t.range(),
-                    format!(
-                        "{} can't be `{}` in this compiler",
-                        if is_struct {
-                            "a struct's field"
-                        } else {
-                            "a case's value"
-                        },
-                        t.syntax().text().trim()
-                    ),
-                ),
-                None => (
-                    name.map_or_else(TextRange::default, |n| n.range),
-                    format!("`{owner}` can't be declared in this compiler"),
-                ),
-            };
-            diags.push((file.to_string(), Diagnostic::error("P0201", range, msg)));
         }
     }
     // What each struct offers, before the traits' signatures [X3]. A dependency's
