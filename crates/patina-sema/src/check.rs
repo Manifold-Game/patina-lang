@@ -1017,7 +1017,7 @@ fn arms_end(m: ast::MatchExpr<'_>) -> Option<ArmsEnd> {
 
 /// A closure a `let` keeps (`let weak = foe => foe.health < 10`): its
 /// syntax, the names in scope where it was written, and whether a use has checked
-/// it yet (a mistake inside it is said once, at its first use) [T2].
+/// it yet (a mistake inside it is said once, at the first use that makes it) [T2].
 #[derive(Clone)]
 struct Kept {
     node: std::rc::Rc<SyntaxNode>,
@@ -9462,7 +9462,8 @@ impl Cx<'_> {
     }
 
     /// A closure a `let` keeps, given to a list function: checked here with the
-    /// names of the place it was written, its mistakes said at its first use only
+    /// names of the place it was written, each mistake said at the first use that
+    /// makes it
     /// [T2; lang-core-1].
     #[inline(never)]
     fn list_fn_kept(
@@ -9499,8 +9500,18 @@ impl Cx<'_> {
             }
         };
         self.scopes = outer;
+        // Each use checks the closure again, with its own items: a mistake an earlier
+        // use made too was said there, and one only these items make is said now.
         if kept.used {
-            self.diags.truncate(mark);
+            for d in self.diags.split_off(mark) {
+                let said = self
+                    .diags
+                    .iter()
+                    .any(|e| (e.code, e.range) == (d.code, d.range));
+                if !said {
+                    self.diags.push(d.label(n.range, "given to this list here"));
+                }
+            }
         }
         out
     }

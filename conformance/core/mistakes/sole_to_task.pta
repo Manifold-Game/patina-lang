@@ -1,0 +1,17 @@
+// A task may be cancelled before it starts, and what it was handed would vanish.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn melt(k: Key) {
+        k.destroy()
+        wait 1s
+    }
+
+    fn go() {
+        let t = start melt(Key(code: 1))
+        t.cancel()
+    }
+}

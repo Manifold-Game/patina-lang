@@ -1,0 +1,1 @@
+15:9 P0706 `k` might vanish here: it's given away on one branch above but not on the other.

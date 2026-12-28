@@ -1,0 +1,18 @@
+// A list copies what it holds, so it can't hold an enum with a `sole` value in a case.
+
+sole struct Key {
+    code: int
+}
+
+enum Drop {
+    key(k: Key)
+    nothing
+}
+
+actor Vault {
+    fn go() -> int {
+        let drop: Drop = .key(Key(code: 1))
+        let drops = [drop, drop]
+        return drops.count
+    }
+}

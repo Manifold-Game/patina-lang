@@ -396,6 +396,18 @@ toy host's `decisions` test checks every one.
   "would vanish here". `destroy()` spends one; a struct holding a counted unique value
   isn't destroyed (P0727), and a unique struct isn't kept in a plain `var` (P0407),
   since nothing takes it out of one. It is kept in flight and in a map's entry. <!-- proof: conformance conformance/core/sole_kept.pta; error P0721; error P0407 -->
+- An enum with a unique value in a case is unique too. A match takes the value out of
+  its case, so the arm names it and hands it on; no list and no var holds such an enum
+  (P0906, P0407). <!-- proof: conformance conformance/core/sole_flows.pta; conformance conformance/core/mistakes/sole_case_twice.pta; conformance conformance/core/mistakes/sole_case_unnamed.pta; conformance conformance/core/mistakes/sole_case_listed.pta; conformance conformance/core/mistakes/sole_case_kept.pta -->
+- A `defer` is followed on each way out of its block, after what the code there handed
+  over: it may be where a value goes, and can't use one that is gone. <!-- proof: conformance conformance/core/sole_flows.pta; conformance conformance/core/mistakes/sole_defer_twice.pta; conformance conformance/core/mistakes/sole_defer_lost.pta -->
+- The right side of `&&` and `||` may not run, so a value handed over only there might
+  vanish (P0706). An arm's `where` tests and hands nothing over (P0725), and `k?.f()`
+  hands over what `k` holds. <!-- proof: conformance conformance/core/mistakes/sole_after_or.pta; conformance conformance/core/mistakes/sole_in_where.pta; conformance conformance/core/mistakes/sole_chained_twice.pta -->
+- `start` takes no unique value (P0724): the task runs later, or never if it is
+  cancelled first, and nothing holds the value until then. <!-- proof: conformance conformance/core/mistakes/sole_to_task.pta -->
+- No reason a function fails with holds a unique value (P0702): a failed call is undone,
+  so its caller still has what it gave. <!-- proof: conformance conformance/core/mistakes/sole_in_reason.pta -->
 - Putting a unique value into a map's entry that already holds one faults the run at the
   line, which is undone: a unique struct of plain values as an amount or an item stack
   already did (Q8), since the value put in its place would end the old one unseen. The
@@ -532,7 +544,9 @@ toy host's `decisions` test checks every one.
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own
   functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. A unit or a struct offers traits with `: Name, Other` and must have every function
-  with exactly its types (P0425, P0426) [X3]. <!-- proof: conformance conformance/core/traits.pta; error P0425; error P0426; error P0435; error P0818; error P0101 -->
+  with exactly its types (P0425, P0426) [X3]. When two of its traits each give a default
+  for a function of the same name, neither answers for both: the offerer writes its own
+  (P0425). <!-- proof: conformance conformance/core/traits.pta; conformance conformance/core/mistakes/trait_two_defaults.pta; error P0425; error P0426; error P0435; error P0818; error P0101 -->
 - A trait's kind is its declaration's. `value trait Shape` is offered by structs, and
   what holds a `Shape` holds a struct's value; any other trait is a trait of things,
   offered by units, and what holds it holds a thing found in the world. A unit may offer

@@ -1,0 +1,15 @@
+// A failed call is undone, so its caller still has what it gave: a reason can't hold it too.
+
+sole struct Key {
+    code: int
+}
+
+enum Refused {
+    kept(k: Key)
+}
+
+actor Vault {
+    fn store(k: Key) -> int fails Refused {
+        fail .kept(k)
+    }
+}

@@ -1,0 +1,20 @@
+// An arm's `where` is a test: the arms after it are tried with everything still there.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn melt(k: Key) -> bool {
+        k.destroy()
+        return false
+    }
+
+    fn go(n: int) {
+        let k = Key(code: 1)
+        match n {
+            1 where melt(k) => print("one")
+            else => k.destroy()
+        }
+    }
+}

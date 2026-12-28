@@ -4551,7 +4551,32 @@ fn check_offers(
                 ) + if tf.acts { " acts" } else { "" };
                 // Code, as it is written: `engine.Body` for the engine's hidden type.
                 let want = crate::diag::as_code(&want);
+                // A default of the same name from another of its traits: neither
+                // answers for both, so the offerer writes the one that does.
+                let other = s.traits.iter().find(|&&o| {
+                    o > t
+                        && prelude.traits.get(o as usize).is_some_and(|o| {
+                            o.fns.iter().any(|f| f.has_default && f.name == tf.name)
+                        })
+                });
                 match found {
+                    None if tf.has_default && other.is_some() => {
+                        let other = prelude.trait_name(*other.expect("the other trait"));
+                        let d = Diagnostic::error(
+                            "P0425",
+                            s.at,
+                            format!(
+                                "`{}` offers `{tname}` and `{other}`, which each give a `{}` of their own, so it needs its own",
+                                s.name, tf.name
+                            ),
+                        )
+                        .help(format!("add `{want} {{ … }}` to `{}`", s.name));
+                        let d = match crate::trait_stub::edit(files, s.file, s.at, &want) {
+                            Some((at, text)) => d.fix(format!("Add `{}`", tf.name), at, text),
+                            None => d,
+                        };
+                        out.push((s.file.to_string(), d));
+                    }
                     None if tf.has_default => {}
                     None => {
                         let d = Diagnostic::error(
@@ -5479,8 +5504,22 @@ fn lasting(prelude: &HostPrelude, ty: Ty) -> Lasting {
     }
 }
 
+/// Whether `ty` is or holds an enum with a unique value in a case: a var keeps none,
+/// since the cell a unique value is kept in is named by its place, and a case's
+/// value is there only while the case is.
+fn holds_unique_case(ty: Ty) -> bool {
+    match ty {
+        Ty::Payload(_) => ty.is_unique(),
+        Ty::Opt(t) | Ty::List(t) => holds_unique_case(*t),
+        Ty::Map(kv) => holds_unique_case(kv.0) || holds_unique_case(kv.1),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_unique_case(*t)),
+        _ => false,
+    }
+}
+
 fn var_type_ok(ty: Ty) -> bool {
     match ty {
+        t if holds_unique_case(t) => false,
         Ty::Int
         | Ty::Bool
         | Ty::Str
@@ -8561,6 +8600,23 @@ fn fn_sig(
             f.fails().map_or(name.range, |t| t.range()),
             "a function fails with an enum of reasons",
         ));
+    }
+    // A failed call is undone, so what it took is its caller's again: a reason that
+    // carried it back would make two of it [A2, A6].
+    if let Some(e) = fails
+        && e.is_unique()
+    {
+        diags.push(
+            Diagnostic::error(
+                "P0702",
+                f.fails().map_or(name.range, |t| t.range()),
+                format!(
+                    "a function can't fail with {}, which holds something one of a kind",
+                    a_type(cx.prelude, e)
+                ),
+            )
+            .help("a call that fails is undone, so its caller still has what it gave: leave it out of the reason"),
+        );
     }
     // The amount its body mints: `Coins.mint(`.
     let mints = code.and_then(|b| {

@@ -1,0 +1,18 @@
+// Two traits that each give a default `size`: neither answers for both.
+
+value trait Area {
+    fn width() -> int
+    fn size() -> int => width() * 2
+}
+
+value trait Volume {
+    fn depth() -> int
+    fn size() -> int => depth() * 3
+}
+
+struct Box: Area, Volume {
+    side: int
+
+    fn width() -> int => side
+    fn depth() -> int => side
+}

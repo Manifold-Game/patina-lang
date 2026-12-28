@@ -1,0 +1,19 @@
+// Taking one part of a value just made loses its others.
+
+sole struct Key {
+    code: int
+}
+
+sole struct Pair {
+    left: Key
+    right: Key
+}
+
+actor Vault {
+    fn cut() -> Pair => Pair(left: Key(code: 1), right: Key(code: 2))
+
+    fn go() {
+        let left = cut().left
+        left.destroy()
+    }
+}

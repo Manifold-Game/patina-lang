@@ -1,0 +1,18 @@
+// Nothing takes a `sole` value out of a var, so an enum that may hold one isn't kept there.
+
+sole struct Key {
+    code: int
+}
+
+enum Drop {
+    key(k: Key)
+    nothing
+}
+
+actor Vault {
+    var last: Drop = .nothing
+
+    fn go() {
+        print("ready")
+    }
+}

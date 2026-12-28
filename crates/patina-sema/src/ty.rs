@@ -696,7 +696,7 @@ impl Ty {
 
     /// Whether a value of this type can't be copied, only handed over, and can't
     /// vanish [A6, A9]: a conserved unit, a host type of a unique layout (an item
-    /// stack), and a struct, an optional or a list holding one [B7].
+    /// stack), and a struct, an enum's case, an optional or a list holding one [B7].
     pub fn is_unique(self) -> bool {
         match self {
             Ty::Conserved(_) => true,
@@ -705,6 +705,10 @@ impl Ty {
             // time, as each of its items is [A6; B7].
             Ty::Opt(t) | Ty::List(t) => t.is_unique(),
             Ty::Struct(s) => s.unique || s.fields.iter().any(|(_, t)| t.is_unique()),
+            Ty::Payload(p) => p
+                .cases
+                .iter()
+                .any(|(_, fields)| fields.iter().any(|(_, t)| t.is_unique())),
             _ => false,
         }
     }
