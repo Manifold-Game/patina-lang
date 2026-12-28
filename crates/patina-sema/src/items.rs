@@ -4998,7 +4998,16 @@ pub fn trait_waits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Dia
 
 /// A type's name with the prelude's names, for messages.
 pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
-    struct N<'a>(&'a HostPrelude);
+    type_name_with(prelude, &[], ty)
+}
+
+/// [`type_name`], a conserved type's name read from `conserved`, the mod's own in order.
+pub(crate) fn type_name_with(
+    prelude: &HostPrelude,
+    conserved: &[(String, TextRange, String)],
+    ty: Ty,
+) -> String {
+    struct N<'a>(&'a HostPrelude, &'a [(String, TextRange, String)]);
     impl crate::ty::Names for N<'_> {
         fn host_type_name(&self, id: u16) -> String {
             self.0.type_name(id)
@@ -5009,8 +5018,9 @@ pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
         fn unit_name(&self, _: u16) -> String {
             "?".into()
         }
-        fn conserved_name(&self, _: u16) -> String {
-            "?".into()
+        fn conserved_name(&self, id: u16) -> String {
+            let named = self.1.get(usize::from(id));
+            named.map_or_else(|| "?".into(), |(name, ..)| name.clone())
         }
         fn trait_name(&self, id: u16) -> String {
             self.0.trait_name(id)
@@ -5022,7 +5032,7 @@ pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
             crate::diag::host_named(self.0.words().host(), name)
         }
     }
-    ty.name(&N(prelude))
+    ty.name(&N(prelude, conserved))
 }
 
 pub(crate) fn capitalize(s: &str) -> String {
@@ -5049,6 +5059,12 @@ fn type_name_check(kind: &str, name: &SyntaxToken, diags: &mut Vec<Diagnostic>) 
         .help("start it with a capital letter: only values, fields and functions start with a small one")
         .fix(format!("rename it `{fixed}`"), name.range, fixed),
     );
+}
+
+/// Whether the fix of error `code` writes a declared name another way, so that its uses
+/// are to follow it.
+pub fn respells(code: &str) -> bool {
+    matches!(code.strip_prefix("P0"), Some("401" | "405"))
 }
 
 /// A value's name starts with a small letter [C8]: a var, a setting, a function, a
@@ -9768,27 +9784,67 @@ pub fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>) -> Opt
     let mut best: Option<(usize, &str)> = None;
     for c in candidates {
         let d = distance(word, c);
-        if d <= 2.max(word.len() / 3) && best.is_none_or(|(b, _)| d < b) {
+        // More than half of a short word changed is another word: `nil` isn't `n`.
+        let near = d <= 2.max(word.len() / 3) && 2 * d <= word.len().max(c.len());
+        if near && best.is_none_or(|(b, _)| d < b) {
             best = Some((d, c));
         }
     }
     best.map(|(_, c)| c)
 }
 
+/// A name another language gives something Patina writes otherwise, met where a value
+/// is wanted: what it is written as, when a word stands for it, and how to say it.
+pub(crate) fn other_languages_name(word: &str) -> Option<(&'static str, &'static str)> {
+    Some(match word {
+        "null" | "nil" | "None" | "undefined" | "NULL" => {
+            ("none", "a value that isn't there is `none`")
+        }
+        "True" | "TRUE" => ("true", "it is written `true`"),
+        "False" | "FALSE" => ("false", "it is written `false`"),
+        _ => return None,
+    })
+}
+
+/// A function another language gives every program, which Patina writes otherwise: how.
+pub(crate) fn other_languages_fn(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "not" => "write `!` before what it turns round: `!a`",
+        "len" | "length" | "size" | "count" => {
+            "a string's length is `s.length`, and how many a list or a map holds is `xs.count`"
+        }
+        "str" | "string" | "tostring" | "to_string" => {
+            "a value becomes text inside a string: `\"{n}\"`"
+        }
+        "int" => "a float becomes a whole number with `round(x)`, `floor(x)` or `ceil(x)`",
+        "float" => "a whole number is taken as a float wherever one is wanted",
+        "range" => "a range is `0 until n`, or `1..n` with its end",
+        "sleep" | "delay" => "code waits where it stands: `wait 2s`",
+        "println" | "printf" | "echo" | "log" => "a line for the log is `print(\"…\")`",
+        _ => return None,
+    })
+}
+
+/// How many letters are changed, added, left out, or swapped with the one beside them
+/// between `a` and `b`.
 fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
+    // Three rows of the table: the row above the last one is what a swap comes from.
+    let mut above: Vec<usize> = Vec::new();
+    let mut last: Vec<usize> = (0..=b.len()).collect();
     for i in 1..=a.len() {
-        let mut prev = row[0];
-        row[0] = i;
+        let mut row = vec![i];
         for j in 1..=b.len() {
-            let cur = row[j];
-            row[j] = (row[j] + 1)
+            let mut d = (last[j] + 1)
                 .min(row[j - 1] + 1)
-                .min(prev + usize::from(a[i - 1] != b[j - 1]));
-            prev = cur;
+                .min(last[j - 1] + usize::from(a[i - 1] != b[j - 1]));
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d = d.min(above[j - 2] + 1);
+            }
+            row.push(d);
         }
+        above = std::mem::replace(&mut last, row);
     }
-    row[b.len()]
+    last[b.len()]
 }

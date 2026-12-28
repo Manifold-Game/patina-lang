@@ -126,6 +126,12 @@ there and wasn't. A fault isn't a reason: no caller handles it. The run is undon
 nothing after it runs, and the host reports it with its line. The host goes on running;
 the next run starts from the state the last good run left.
 
+A host stops a run that uses more than it allows, as a fault too: a loop that never
+ends, a function that calls itself without end, a list, map or string that grows past
+the memory a run may use (2 GiB at most). Such a fault says which it was, and has no
+line. `patina run` allows two thousand million steps and calls nested up to 10,000 deep;
+another host's limits are its own.
+
 ```patina
 actor Doomed {
     saved var ticks = 0

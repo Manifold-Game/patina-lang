@@ -578,6 +578,16 @@ fn fire(tier: &mut dyn Tier, t: &mut Transcript, f: &Fire) -> Result<bool, Strin
     }
 }
 
+/// Why a run stopped whose calls nested too deep.
+pub const TOO_DEEP: &str = "calls nested too deep: does a function call itself without end?";
+/// Why a run stopped that never would have.
+pub const TOO_LONG: &str = "the run was stopped, as it was still going after two thousand million steps: does a loop never end?";
+/// Why a run stopped that had no memory left.
+pub const TOO_BIG: &str =
+    "the run used all the memory it may, 2 GiB: does a list, a map or a string keep growing?";
+/// How much memory a module that ran out of it has at the least.
+pub const LOTS: usize = 1 << 30;
+
 /// What faulted, then where and why when the module said (`Bank.tick:
 /// scripts/main.pta:9: split of 10 from a value that holds 5`).
 fn faulted(what: String, tier: &mut dyn Tier) -> String {

@@ -703,9 +703,44 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
     Ok(linker)
 }
 
+/// The most a run may do before it is stopped as one that never ends, in wasmi's fuel
+/// (about one for each instruction): a few seconds of work.
+const FUEL: u64 = 2_000_000_000;
+
+/// The engine a project runs in: each run's work is counted ([`FUEL`]), and calls nest
+/// ten times deeper than wasmi's own limit of 1,000, which a function that walks a list
+/// by calling itself reaches.
+fn engine() -> Engine {
+    let mut c = wasmi::Config::default();
+    c.consume_fuel(true);
+    c.set_max_recursion_depth(10_000);
+    c.set_max_stack_height(16 << 20);
+    Engine::new(&c)
+}
+
+/// Why a run stopped when its module said nothing: `e`, and how many bytes of memory the
+/// module had then. `None` when `e` says no more than that it stopped.
+fn unsaid(e: &wasmi::Error, memory: usize) -> Option<String> {
+    use wasmi::TrapCode as T;
+    let why = match e.as_trap_code() {
+        Some(T::StackOverflow) => super::TOO_DEEP,
+        Some(T::OutOfFuel) => super::TOO_LONG,
+        // The allocator traps when no more memory is to be had, which is at 2 GiB.
+        Some(T::UnreachableCodeReached | T::MemoryOutOfBounds) if memory >= super::LOTS => {
+            super::TOO_BIG
+        }
+        Some(_) => return None,
+        None => return Some(e.to_string()),
+    };
+    Some(why.to_string())
+}
+
 /// Each of `cores` instantiated in a fresh store holding `host`.
 fn instantiate(engine: &Engine, cores: &[Vec<u8>], host: Host) -> Result<Store<Host>, String> {
     let mut st = Store::new(engine, host);
+    // What the host itself asks of a module (its memory, its state) is no run, and is
+    // not counted.
+    st.set_fuel(u64::MAX).map_err(|e| e.to_string())?;
     for (i, core) in cores.iter().enumerate() {
         let module =
             Module::new(engine, core).map_err(|e| format!("wasmi refuses the module: {e}"))?;
@@ -776,7 +811,7 @@ impl Wasm {
         router: Router,
         store: crate::run::store::Store,
     ) -> Result<Wasm, String> {
-        let engine = Engine::default();
+        let engine = engine();
         let cores: Vec<Vec<u8>> = mods.iter().map(|(_, c)| c.clone()).collect();
         let host = Host {
             lines: Vec::new(),
@@ -850,7 +885,21 @@ impl Wasm {
         let router = &mut self.store.data_mut().router;
         router.clear();
         router.enter(m, 0).map_err(Stop::Broken)?;
+        let fuel =
+            |st: &mut Store<Host>, n| (st.set_fuel(n)).map_err(|e| Stop::Broken(e.to_string()));
+        fuel(&mut self.store, FUEL)?;
         let r = f(&mut self.store, &e);
+        fuel(&mut self.store, u64::MAX)?;
+        if let Err(e) = &r
+            && self.store.data().fault.is_none()
+        {
+            let mods = self.store.data().mods.clone();
+            let most = (mods.iter())
+                .map(|x| x.memory.data_size(&self.store))
+                .max()
+                .unwrap_or(0);
+            self.store.data_mut().fault = unsaid(e, most);
+        }
         self.store.data_mut().router.clear();
         if r.is_err() {
             self.store.data_mut().ledger.abort();
@@ -1050,3 +1099,7 @@ impl Tier for Wasm {
         self.store.data().ledger.cells()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/src/run/wasm_test.rs"]
+mod tests;

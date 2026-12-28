@@ -684,7 +684,8 @@ pub fn check_mod(
         .map_or("persist", |(w, _)| w.as_str());
     for u in units.iter().filter(|u| u.foreign.is_none()) {
         for v in &u.vars {
-            if let Some(d) = var_refusal(limits, persist_word, u, v) {
+            let ty = crate::items::type_name_with(prelude, conserved, v.ty);
+            if let Some(d) = var_refusal(limits, persist_word, u, v, &ty) {
                 out.push((u.file.clone(), d));
             }
         }
@@ -714,12 +715,14 @@ pub fn check_mod(
 }
 
 /// What the host refuses of var `v` of unit `u`: a value it can't keep between runs
-/// (P0985), else a persisted var of a type it doesn't keep (P0987).
+/// (P0985), else a persisted var of a type it doesn't keep (P0987). `ty` is its type's
+/// name.
 fn var_refusal(
     limits: &Limits,
     persist_word: &str,
     u: &UnitSig,
     v: &crate::items::VarSig,
+    ty: &str,
 ) -> Option<Diagnostic> {
     if v.ty.is_error() {
         return None;
@@ -736,7 +739,7 @@ fn var_refusal(
                 v.name_range,
                 format!(
                     "`{}` would keep a unique value as `{}`, and this host's ledger keeps one only as a var's own value or a map's value",
-                    v.name, v.ty
+                    v.name, ty
                 ),
             )
             .help("keep it in a var of its own type, or in a map by a key (`[int: T]`)")
@@ -746,7 +749,7 @@ fn var_refusal(
                 v.name_range,
                 format!(
                     "`{}` would keep a unique value (its type is `{}`), and this host can't keep one between runs",
-                    v.name, v.ty
+                    v.name, ty
                 ),
             )
             .help("hold the unique value in a local while a run uses it, and keep its plain fields in the var")
@@ -756,7 +759,7 @@ fn var_refusal(
                 v.name_range,
                 format!(
                     "this host can't keep a var of type `{}` between runs: it keeps numbers, quantities, bools, strings, enums, structs, entities, optionals, lists and maps of these, and its handles and points",
-                    v.ty
+                    ty
                 ),
             )
         };
@@ -773,7 +776,7 @@ fn var_refusal(
             u.name, v.name
         ),
         Persisted::Values => {
-            let ty = a(&v.ty.to_string());
+            let ty = a(ty);
             let (article, ty) = ty.split_once(' ').unwrap_or(("a", &ty));
             format!(
                 "`{}.{}` is marked `{persist_word}`, and this host's store can't keep {article} `{ty}`: it keeps numbers, quantities, bools, strings and enums, and structs, optionals, lists and maps of them",

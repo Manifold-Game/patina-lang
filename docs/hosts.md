@@ -792,7 +792,12 @@ that bounded:
   state is lost, because the state is the host's or the snapshot's.
 - **Runaway code.** A handler that never ends is the host's to stop. Under wasmtime, give
   each run a fuel budget (`Config::consume_fuel`, `Store::set_fuel`) and treat running
-  out as a fault. The Bevy host's default is ten million per handler.
+  out as a fault. The Bevy host's default is ten million per handler; `patina run`'s is
+  two thousand million.
+- **Too deep, too long, too big.** These trap without a word from the module. A host tells
+  them by the engine's trap code (`StackOverflow`, `OutOfFuel`, and an `unreachable` or a
+  memory access out of bounds once the memory is near 2 GiB) and says so, as the toy's
+  `run::wasm` does.
 - **A resumed call that faults** traps the whole resume: nothing it changed is kept, and
   the call stays paused where it was. Stop resuming that handle (the Bevy host sets its
   wake to `-1`) rather than fault on every frame.
@@ -1092,7 +1097,7 @@ way, and its own code starts it as any call that waits.
 
 A toolchain for another language joins in two directions:
 
-1. **It writes an interface** for the mods it builds: version 3 text whose header names
+1. **It writes an interface** for the mods it builds: version 4 text whose header names
    it as the producer (`producer=cargo-mod/0.3.1`). It says what a Patina mod's says,
    code apart (P0239): a unique struct, whose rule (handed over, never copied) its own
    side keeps; a struct offering a trait, whose calls the host routes to its mod; and a

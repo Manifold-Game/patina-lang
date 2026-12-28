@@ -223,6 +223,13 @@ impl ComponentTier {
         let e = h.pools[m][0];
         let r = f(&mut self.store, e);
         let h = self.store.data_mut();
+        // What the host refused, when the module said nothing.
+        if let Err(e) = &r
+            && h.fault.is_none()
+            && e.downcast_ref::<wasmtime::Trap>().is_none()
+        {
+            h.fault = Some(e.root_cause().to_string());
+        }
         h.router.clear();
         h.levels.clear();
         if r.is_err() {

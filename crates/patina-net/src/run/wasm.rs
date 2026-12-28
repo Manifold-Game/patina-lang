@@ -264,6 +264,13 @@ impl NetWasm {
         let e = h.pools[m][0].clone();
         let r = f(&mut self.store, &e);
         let h = self.store.data_mut();
+        // What the host refused, when the module said nothing.
+        if let Err(e) = &r
+            && h.fault.is_none()
+            && e.as_trap_code().is_none()
+        {
+            h.fault = Some(e.to_string());
+        }
         h.router.clear();
         h.levels.clear();
         if r.is_err() {

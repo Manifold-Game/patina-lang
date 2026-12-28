@@ -186,3 +186,57 @@ actor Tag: Named {
 "
     );
 }
+
+/// The fix of a name written with the wrong first letter respells each use of it.
+#[test]
+fn a_respelled_name_is_respelled_everywhere() {
+    for (text, then) in [
+        (
+            "actor A {\n    var Clicks = 0\n    on tick {\n        Clicks += 1\n        print(\"{Clicks}\")\n    }\n}\nactor B {\n    needs a: A\n    fn seen() -> int => a.Clicks\n}\n",
+            "actor A {\n    var clicks = 0\n    on tick {\n        clicks += 1\n        print(\"{clicks}\")\n    }\n}\nactor B {\n    needs a: A\n    fn seen() -> int => a.clicks\n}\n",
+        ),
+        (
+            "actor A {\n    on tick {\n        let Big = 3\n        print(\"{Big + Big}\")\n    }\n}\n",
+            "actor A {\n    on tick {\n        let big = 3\n        print(\"{big + big}\")\n    }\n}\n",
+        ),
+        (
+            "struct spot {\n    x: int\n}\nactor A {\n    var next: spot? = none\n    on start {\n        next = spot(x: 1)\n    }\n}\n",
+            "struct Spot {\n    x: int\n}\nactor A {\n    var next: Spot? = none\n    on start {\n        next = Spot(x: 1)\n    }\n}\n",
+        ),
+    ] {
+        let (said, analysis) = checked(text);
+        let d = (said.iter())
+            .find(|d| matches!(d.code, "P0401" | "P0405"))
+            .unwrap_or_else(|| panic!("{said:?}"));
+        let fix = patina_lsp::rename::everywhere(&analysis, &d.file, &d.fixes[0])
+            .unwrap_or_else(|| panic!("no fix for all of {text}"));
+        let mut edits = fix.edits.clone();
+        edits.sort_by_key(|e| std::cmp::Reverse(e.range.start));
+        let mut out = text.to_string();
+        for e in edits {
+            assert_eq!(e.file, None);
+            out.replace_range(e.range.start as usize..e.range.end as usize, &e.insert);
+        }
+        assert_eq!(out, then);
+        assert_eq!(checked(&out).0, [], "{out}");
+    }
+}
+
+#[test]
+fn after_on_the_editor_offers_everything_a_handler_hears() {
+    let text = "trait Weighs {\n    event tipped\n}\nactor Door {\n    pub event opened\n}\nactor Bell {\n    needs door: Door\n    event rang\n    on start {\n        emit rang\n    }\n}\n";
+    let (_, analysis) = checked(text);
+    let at = text.find("on start").unwrap() as u32;
+    let offered = patina_lsp::complete::events(&analysis, "scripts/main.pta", at);
+    let labels: Vec<&str> = offered.iter().map(|i| i.label.as_str()).collect();
+    for want in [
+        "start",
+        "every",
+        "tick",
+        "rang",
+        "door.opened",
+        "Weighs.tipped",
+    ] {
+        assert!(labels.contains(&want), "{want}: {labels:?}");
+    }
+}

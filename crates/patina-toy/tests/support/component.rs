@@ -588,6 +588,16 @@ impl ComponentTier {
         router.enter(m, 0).map_err(Stop::Broken)?;
         let r = f(&mut self.store, e);
         self.store.data_mut().router.clear();
+        // What the module said, else why the engine or the host stopped it.
+        if let Err(e) = &r
+            && self.store.data().fault.is_none()
+        {
+            self.store.data_mut().fault = match e.downcast_ref::<wasmtime::Trap>() {
+                Some(wasmtime::Trap::StackOverflow) => Some(patina_toy::run::TOO_DEEP.to_string()),
+                Some(_) => None,
+                None => Some(e.root_cause().to_string()),
+            };
+        }
         if r.is_err() {
             // A run that trapped left its transactions open.
             self.store.data_mut().ledger.abort();

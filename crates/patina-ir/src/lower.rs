@@ -6115,48 +6115,31 @@ impl Lw<'_> {
         vec![]
     }
 
-    /// `out.add(q)`: a list one row longer, the old rows copied and `q` written
-    /// after them, kept in `out`'s slots. Each add copies the list: a list a run
-    /// builds is short (a chapter's quests) [rung 13].
+    /// `out.add(q)`: a list one row longer, `q` written after the old rows, kept in
+    /// `out`'s slots. The rows stay where they are when they end the heap
+    /// ([`crate::lists::PUSH`]), and are copied otherwise.
     #[inline(never)]
     fn expr_list_add(&mut self, local: LocalId, item: &TE) -> Vec<Operand> {
         let vals = self.expr(item);
         let slots = self.slots[local.0 as usize].clone();
         let (ptr, n) = (slots[0], slots[1]);
-        let stride = list_stride(item.ty) as i32;
+        let stride = list_stride(item.ty);
+        let new = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::lists::PUSH.into()),
+            args: vec![
+                Operand::Local(ptr),
+                Operand::Local(n),
+                Operand::I32(stride as i32),
+            ],
+            results: vec![new],
+        });
+        let at = self.row_at(Operand::Local(new), Operand::Local(n), stride);
+        self.store_row(item.ty, at, 0, vals);
         let more = self.set(
             ValTy::I32,
             Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(n), Operand::I32(1)),
         );
-        let bytes = self.set(
-            ValTy::I32,
-            Expr::Bin(BinOp::Mul, ValTy::I32, more.clone(), Operand::I32(stride)),
-        );
-        let new = self.temp(ValTy::I32);
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::runtime::ALLOC.into()),
-            args: vec![bytes, Operand::I32(8)],
-            results: vec![new],
-        });
-        let old = self.set(
-            ValTy::I32,
-            Expr::Bin(
-                BinOp::Mul,
-                ValTy::I32,
-                Operand::Local(n),
-                Operand::I32(stride),
-            ),
-        );
-        self.emit(Inst::Copy {
-            dst: Operand::Local(new),
-            src: Operand::Local(ptr),
-            len: old.clone(),
-        });
-        let at = self.set(
-            ValTy::I32,
-            Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(new), old),
-        );
-        self.store_row(item.ty, at, 0, vals);
         self.emit(Inst::Set(ptr, Expr::Op(Operand::Local(new))));
         self.emit(Inst::Set(n, Expr::Op(more)));
         vec![]

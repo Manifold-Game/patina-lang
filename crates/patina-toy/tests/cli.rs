@@ -376,3 +376,27 @@ fn run_takes_an_entry_with_no_folder() {
     assert_eq!(code, 2);
     assert!(err.contains("`run` doesn't take `.`"), "{err}");
 }
+
+#[test]
+fn a_run_past_the_hosts_limits_says_which() {
+    for (name, body, why) in [
+        (
+            "deep",
+            "    fn f(n: int) -> int => f(n + 1) + 1\n    on start {\n        print(\"{f(0)}\")\n    }",
+            "calls nested too deep",
+        ),
+        (
+            "big",
+            "    on start {\n        var s = \"aaaaaaaaaaaaaaaa\"\n        for i in 1..40 { s = \"{s}{s}\" }\n        print(\"{s.length}\")\n    }",
+            "used all the memory it may",
+        ),
+    ] {
+        let dir = project(name, &format!("actor A {{\n{body}\n}}\n"));
+        let (code, out, err) = toy(&["run", dir.to_str().unwrap(), "--ticks", "0"]);
+        assert_eq!(code, 1, "{out}{err}");
+        assert!(
+            out.contains("! fault in A.start: ") && out.contains(why),
+            "{out}{err}"
+        );
+    }
+}

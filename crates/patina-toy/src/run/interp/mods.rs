@@ -688,6 +688,13 @@ impl Mods<'_> {
         })
     }
 
+    /// A call the host refuses, which faults the run that made it: `why`, kept for the
+    /// host to say, as the built tiers' hosts keep it.
+    fn refuse(&self, why: String) -> Trap {
+        self.host.borrow_mut().fault = Some(why.clone());
+        fault(why)
+    }
+
     /// [`calls::CALL`]: routed to the world that serves it, which serves it in a run
     /// of its own; its answer's bytes put in the caller's memory.
     fn call(&self, args: &[Val], mem: &mut Memory, heap: &mut u32) -> Result<Vec<Val>, Trap> {
@@ -700,7 +707,7 @@ impl Mods<'_> {
             .router
             .borrow()
             .route(unit as u64, function as u64, handle as u64)
-            .map_err(fault)?;
+            .map_err(|why| self.refuse(why))?;
         self.serve_routed(&routed, handle, &bytes, mem, heap)
     }
 
@@ -724,7 +731,7 @@ impl Mods<'_> {
             .router
             .borrow()
             .route_struct(&key, function, &bytes)
-            .map_err(fault)?;
+            .map_err(|why| self.refuse(why))?;
         self.serve_routed(&routed, 0, &bytes, mem, heap)
     }
 
@@ -760,15 +767,15 @@ impl Mods<'_> {
             .router
             .borrow_mut()
             .enter_routed(routed, handle as u64)
-            .map_err(fault)?;
+            .map_err(|why| self.refuse(why))?;
         if spare > 0 {
             let answer = self.serve_aside(of, (unit, function, handle), &bytes);
             self.router.borrow_mut().leave();
             return give_answer(answer?, mem, heap);
         }
-        let mut world = self.worlds[target]
-            .try_borrow_mut()
-            .map_err(|_| fault(format!("a call into `{}`, which is running", self.ids[of])))?;
+        let mut world = self.worlds[target].try_borrow_mut().map_err(|_| {
+            self.refuse(format!("a call into `{}`, which is running", self.ids[of]))
+        })?;
         // Part of the caller's transaction: the world kept as it was first.
         if self.host.borrow().entered.entering(target) {
             let saved = world.save();

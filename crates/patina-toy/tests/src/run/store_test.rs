@@ -36,3 +36,29 @@ fn a_line_it_cannot_read_is_left_out() {
     assert_eq!(store.len(), 1);
     assert_eq!(get(&store, "A.z"), Some(3));
 }
+
+#[test]
+fn a_key_with_any_text_in_it_comes_back() {
+    let keys = [
+        "a=b",
+        " a",
+        "a ",
+        "two\nlines",
+        "\r",
+        "",
+        "\"q\"",
+        "back\\slash=",
+        "plain key",
+        "\\n",
+        "a\"b",
+    ];
+    let mut store = Store::new();
+    for (i, k) in keys.iter().enumerate() {
+        set(&mut store, k, i as i64);
+        save(&mut store, &format!("{k}!"), vec![0xde, i as u8]);
+    }
+    assert_eq!(read(&write(&store)), store);
+    // One a line holds as it is stays as it is.
+    assert!(write(&store).contains("\nplain key = 8\n"));
+    assert_eq!(read("\"never ends = 3\n\"a\" 4\n"), Store::new());
+}

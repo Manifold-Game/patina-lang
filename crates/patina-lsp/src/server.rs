@@ -1160,6 +1160,7 @@ impl Server {
             .map(|d| d.text.clone())
             .unwrap_or_default();
         let lines = Lines::new(&text);
+        let analysis = self.roots.get(root).and_then(|m| m.analysis.clone());
         for d in diags.iter().filter(|d| !d.fixes.is_empty()) {
             let touches = d.range.start <= want.end && want.start <= d.range.end;
             if !touches {
@@ -1176,6 +1177,16 @@ impl Server {
             };
             let lsp = convert::diagnostic(d, &lines, enc, uri, &mut text_for);
             for fix in &d.fixes {
+                let fix = match (&analysis, d.code) {
+                    (Some(a), code) if patina_sema::items::respells(code) => {
+                        match rename::everywhere(a, &d.file, fix) {
+                            Some(whole) => whole,
+                            None => continue,
+                        }
+                    }
+                    _ => fix.clone(),
+                };
+                let fix = &fix;
                 if let Some(edit) = convert::workspace_edit(fix, uri, &text, enc, &mut text_for) {
                     actions.push(json!({
                         "title": fix.title,

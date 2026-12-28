@@ -588,7 +588,7 @@ impl Parser {
         let error = self
             .likely_mistake()
             .unwrap_or_else(|| SyntaxError::new(NOT_PATINA, range, message));
-        self.errors.push(error);
+        self.push_error(error);
     }
 
     /// An error of its own code at the next token, said once as [`Self::error_here`]
@@ -722,7 +722,151 @@ impl Parser {
             });
             return Some(e);
         }
-        None
+        self.other_languages_word(at)
+    }
+
+    /// A word or sign of another language at the token `at`, said with what Patina
+    /// writes for it: `a and b`, `elif`, `a ? b : c`, `# a comment`, `'text'`.
+    fn other_languages_word(&self, at: usize) -> Option<SyntaxError> {
+        let t = &self.tokens[at];
+        let before = self.tokens[..at].iter().rev().find(|t| !t.kind.is_trivia());
+        let follows =
+            before.is_some_and(|b| !matches!(b.kind, K::Newline | K::LineBreak) && b.text != "{");
+        let said = |range: TextRange, message: &str, help: &str, fix: Option<&str>| {
+            let mut e = SyntaxError::new(NOT_PATINA, range, message.to_string());
+            e.help = Some(help.to_string());
+            e.fix = fix.map(|insert| SyntaxFix {
+                title: match insert {
+                    "" => "take it out".to_string(),
+                    _ => format!("write `{insert}`"),
+                },
+                range,
+                insert: insert.to_string(),
+            });
+            Some(e)
+        };
+        match t.text.as_str() {
+            "and" if follows => said(
+                t.range,
+                "Patina writes `&&` for \"and\"",
+                "`a && b` is true when both are",
+                Some("&&"),
+            ),
+            "or" if follows => said(
+                t.range,
+                "Patina writes `||` for \"or\"",
+                "`a || b` is true when either is",
+                Some("||"),
+            ),
+            "elif" | "elsif" | "elseif" if before.is_some_and(|b| b.text == "}") => {
+                let message = format!("there is no `{}` in Patina: write `else if`", t.text);
+                said(
+                    t.range,
+                    &message,
+                    "`if a { … } else if b { … } else { … }`",
+                    Some("else if"),
+                )
+            }
+            "then" if follows => said(
+                t.range,
+                "an `if` has no `then` in Patina",
+                "its `{ … }` comes straight after the condition: `if a { … }`",
+                Some(""),
+            ),
+            "?" if follows => said(
+                t.range,
+                "there is no `a ? b : c` in Patina",
+                "an `if` is a value: `if a { b } else { c }`",
+                None,
+            ),
+            "#" => said(
+                t.range,
+                "`#` starts no comment in Patina",
+                "a comment starts with `//` and runs to the end of the line",
+                Some("//"),
+            ),
+            "'" => said(
+                t.range,
+                "text goes between `\"` marks in Patina",
+                "write `\"text\"`; a value goes into it in braces: `\"{n} left\"`",
+                None,
+            ),
+            ">" if before.is_some_and(|b| b.text == "<" && b.range.end == t.range.start) => said(
+                TextRange::new(t.range.start - 1, t.range.end),
+                "Patina writes `!=` for \"isn't equal to\"",
+                "`a != b` is true when they differ",
+                Some("!="),
+            ),
+            _ => None,
+        }
+    }
+
+    /// A line that starts with the word another language declares a local or a
+    /// function with (`const q = 3`, `function f() { … }`): one error, with what
+    /// Patina writes, and the line is no code the checker reads. Whether it was one.
+    fn other_languages_line(&mut self) -> bool {
+        let Some(t) = self.peek().filter(|t| t.kind == K::Ident) else {
+            return false;
+        };
+        let (insert, help) = match t.text.as_str() {
+            "const" | "local" | "auto" | "val" => (
+                "let",
+                "`let` names a value that stays as it is, and `var` one that changes",
+            ),
+            "function" | "func" | "def" | "fun" => (
+                "fn",
+                "a function is written beside the vars, not inside another's code: `fn name() { … }`",
+            ),
+            _ => return false,
+        };
+        let (range, word) = (t.range, t.text.clone());
+        if self.peek_nth(1).is_none_or(|n| n.kind != K::Ident) {
+            return false;
+        }
+        let mut e = SyntaxError::new(
+            NOT_PATINA,
+            range,
+            format!("there is no `{word}` in Patina: write `{insert}`"),
+        );
+        e.help = Some(help.to_string());
+        e.fix = Some(SyntaxFix {
+            title: format!("write `{insert}`"),
+            range,
+            insert: insert.to_string(),
+        });
+        self.push_error(e);
+        self.skip_broken(true);
+        true
+    }
+
+    /// `not a`: the word some languages write for `!`, before the value it turns
+    /// round. One error, with the fix, and the value stands as it is. `not(a)` reads as
+    /// a call, which the checker answers.
+    fn not_word(&mut self) {
+        let Some(t) = self.peek().filter(|t| t.text == "not") else {
+            return;
+        };
+        let range = t.range;
+        let value = self.peek_nth(1).filter(|n| {
+            let word =
+                n.kind == K::Ident && !is_reserved(&n.text) && binary_power(&n.text).is_none();
+            word || n.text == "!"
+        });
+        let Some(value) = value else {
+            return;
+        };
+        let whole = TextRange::new(range.start, value.range.start);
+        let mut e = SyntaxError::new(NOT_PATINA, range, "Patina writes `!` for \"not\"");
+        e.help = Some("`!a` is true when `a` is false".to_string());
+        e.fix = Some(SyntaxFix {
+            title: "write `!`".to_string(),
+            range: whole,
+            insert: "!".to_string(),
+        });
+        self.push_error(e);
+        self.start(K::Error);
+        self.bump();
+        self.finish();
     }
 
     /// A condition (`if`, `while`): an expression. An `=` after it is the `==` it
@@ -2258,6 +2402,9 @@ impl Parser {
     }
 
     fn statement(&mut self) {
+        if self.other_languages_line() {
+            return;
+        }
         if self.at("let") || self.at("var") {
             self.start(K::LetStmt);
             self.bump();
@@ -2691,6 +2838,7 @@ impl Parser {
             self.finish();
             return ok;
         }
+        self.not_word();
         self.postfix()
     }
 

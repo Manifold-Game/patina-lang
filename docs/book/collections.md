@@ -395,8 +395,7 @@ good run left.
 ## How big a collection may grow
 
 A list kept in a var holds at most 65,536 items. A run may use only so much memory.
-When its lists, maps or text grow past that, the run stops at the line it was on, and
-the error says so. A host may keep fewer kinds of value in a var than the toy does. The
+When its lists, maps or text grow past that, the run stops, and the error says so. A host may keep fewer kinds of value in a var than the toy does. The
 [Hosts](hosts.md) chapter says where hosts differ.
 
 ## In the reference

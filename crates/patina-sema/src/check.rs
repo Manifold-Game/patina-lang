@@ -4218,7 +4218,13 @@ impl Cx<'_> {
             t.range,
             format!("there is nothing called `{}` here", t.text),
         );
-        if let Some(c) = closest(&t.text, names.iter().map(String::as_str)) {
+        if let Some((meant, help)) = crate::items::other_languages_name(&t.text) {
+            d = d.help(help).fix(
+                format!("change it to `{meant}`"),
+                t.range,
+                meant.to_string(),
+            );
+        } else if let Some(c) = closest(&t.text, names.iter().map(String::as_str)) {
             d = d.help(format!("did you mean `{c}`?")).fix(
                 format!("change it to `{c}`"),
                 t.range,
@@ -13294,7 +13300,9 @@ impl Cx<'_> {
             t.range,
             format!("there is no function `{}`", t.text),
         );
-        if let Some(c) = closest(&t.text, known.into_iter()) {
+        if let Some(help) = crate::items::other_languages_fn(&t.text) {
+            d = d.help(help);
+        } else if let Some(c) = closest(&t.text, known.into_iter()) {
             d = d.help(format!("did you mean `{c}`?")).fix(
                 format!("change it to `{c}`"),
                 t.range,

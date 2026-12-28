@@ -74,18 +74,21 @@ pub fn save(store: &mut Store, key: &str, bytes: Vec<u8>) {
 }
 
 /// A store as `target/store.txt` writes it ([`write`]): a `key = value` line each,
-/// the value a whole number or `bytes ` and the bytes in hex. A line it can't read is
-/// left out.
+/// the value a whole number or `bytes ` and the bytes in hex. A key the line would
+/// misread is written in quotes ([`key_of`]). A line it can't read is left out.
 pub fn read(text: &str) -> Store {
     text.lines()
         .filter_map(|l| {
-            let (k, v) = l.split_once('=')?;
+            let (k, v) = match l.strip_prefix('"') {
+                Some(quoted) => unquote(quoted)?,
+                None => l.split_once('=').map(|(k, v)| (k.trim().to_string(), v))?,
+            };
             let v = v.trim();
             let kept = match v.strip_prefix("bytes ") {
                 Some(hex) => Kept::Bytes(unhex(hex)?),
                 None => Kept::Whole(v.parse().ok()?),
             };
-            Some((k.trim().to_string(), kept))
+            Some((k, kept))
         })
         .collect()
 }
@@ -94,14 +97,60 @@ pub fn read(text: &str) -> Store {
 pub fn write(store: &Store) -> String {
     store
         .iter()
-        .map(|(k, v)| match v {
-            Kept::Whole(n) => format!("{k} = {n}\n"),
-            Kept::Bytes(b) => {
-                let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-                format!("{k} = bytes {hex}\n")
+        .map(|(k, v)| {
+            let k = key_of(k);
+            match v {
+                Kept::Whole(n) => format!("{k} = {n}\n"),
+                Kept::Bytes(b) => {
+                    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                    format!("{k} = bytes {hex}\n")
+                }
             }
         })
         .collect()
+}
+
+/// `key` as its line writes it: as it is, or in quotes when the line would be read as
+/// another key's (one with an `=`, a line end or a quote in it, spaces around it, or
+/// nothing at all).
+fn key_of(key: &str) -> String {
+    let plain = !key.is_empty() && key == key.trim() && !key.contains(['=', '\n', '\r', '"']);
+    if plain {
+        return key.to_string();
+    }
+    let mut out = String::from("\"");
+    for c in key.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '"' | '\\' => out.extend(['\\', c]),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The key a line's `text` writes after its opening quote ([`key_of`]), and what
+/// follows its `=`.
+fn unquote(text: &str) -> Option<(String, &str)> {
+    let mut key = String::new();
+    let mut chars = text.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => {
+                let v = text[i + 1..].trim_start().strip_prefix('=')?;
+                return Some((key, v));
+            }
+            '\\' => key.push(match chars.next()?.1 {
+                'n' => '\n',
+                'r' => '\r',
+                c => c,
+            }),
+            c => key.push(c),
+        }
+    }
+    None
 }
 
 /// The bytes `hex` spells, two digits each.

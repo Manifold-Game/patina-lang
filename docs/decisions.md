@@ -650,7 +650,7 @@ toy host's `decisions` test checks every one.
 
 ## Interfaces and the value encoding
 
-- An interface is a Patina file (`patina-interface 2`) with a header naming its producer,
+- An interface is a Patina file (`patina-interface 4`) with a header naming its producer,
   edition and namespace; a bad header or an unknown edition is P0239. Marks are syntax
   (`@waits`, `@computes_only`, `@key(ns:name)`, a host's own in its profile), written
   only in an interface: a mark in a mod's own script is P0234, since the checker works

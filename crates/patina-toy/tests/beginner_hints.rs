@@ -293,3 +293,56 @@ fn a_loop_that_never_waits_offers_both_fixes() {
         "P0821 This loop never waits, so it would run forever in one tick. | help: if the loop should change `fuel`, change it inside the loop, as in `fuel -= 1`; if it waits for something else to change it, use `wait until fuel <= 0`, which pauses until then while the rest of the world carries on"
     );
 }
+
+/// Another language's word for something Patina writes otherwise: one error, which says
+/// what Patina writes.
+#[test]
+fn another_languages_words_are_answered_with_patinas() {
+    let on_start = |line: &str| {
+        actor(&format!(
+            "    var a = true\n    var b = false\n    var n = 3\n    var o: int? = none\n    on start {{\n        {line}\n    }}"
+        ))
+    };
+    for (line, code, holds) in [
+        ("if a and b { n = 1 }", "P0101", "fix: `and` -> `&&`"),
+        ("if a or b { n = 1 }", "P0101", "fix: `or` -> `||`"),
+        ("if not a { n = 1 }", "P0101", "fix: `not ` -> `!`"),
+        ("if not(a) { n = 1 }", "P0208", "write `!` before"),
+        ("o = null", "P0203", "fix: `null` -> `none`"),
+        ("o = nil", "P0203", "fix: `nil` -> `none`"),
+        ("a = True", "P0203", "fix: `True` -> `true`"),
+        (
+            "if a { n = 1 } elif b { n = 2 }",
+            "P0101",
+            "fix: `elif` -> `else if`",
+        ),
+        ("if a then { n = 1 }", "P0101", "fix: `then` -> ``"),
+        ("let q = a ? 1 : 2", "P0101", "`if a { b } else { c }`"),
+        ("# a comment", "P0101", "fix: `#` -> `//`"),
+        ("if n <> 3 { n = 1 }", "P0101", "fix: `<>` -> `!=`"),
+        ("print('x')", "P0101", "text goes between `\"` marks"),
+        ("const q = 3", "P0101", "fix: `const` -> `let`"),
+        ("n = len(\"abc\")", "P0208", "`s.length`"),
+        ("print(str(n))", "P0208", "`\"{n}\"`"),
+    ] {
+        let said = lines(&on_start(line));
+        assert_eq!(said.len(), 1, "{line}: {said:?}");
+        assert!(
+            said[0].starts_with(code) && said[0].contains(holds),
+            "{line}: {said:?}"
+        );
+    }
+    // A name of the mod's own that another language gives a meaning is a name.
+    let script =
+        actor("    var and = 1\n    var then = 2\n    on start {\n        and += then\n    }");
+    assert_eq!(lines(&script), [] as [String; 0]);
+}
+
+/// The likeliest name is offered only when most of the word is there.
+#[test]
+fn a_name_most_of_it_changed_is_not_offered() {
+    let script = actor("    var n = 3\n    on start {\n        n = qx\n    }");
+    assert_eq!(lines(&script), ["P0203 there is nothing called `qx` here"]);
+    let script = actor("    var count = 3\n    on start {\n        count = cuont\n    }");
+    assert!(lines(&script)[0].contains("did you mean `count`?"));
+}

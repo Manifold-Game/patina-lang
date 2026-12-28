@@ -1,1 +1,1 @@
-! fault in shop::Tile.double
+! fault in shop::Tile.double: a call into `shop`, which is running already: a run can't be called back into

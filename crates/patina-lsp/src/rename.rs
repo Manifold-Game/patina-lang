@@ -70,6 +70,51 @@ pub struct Renamed {
     pub notes: Vec<String>,
 }
 
+/// The quick fix `fix` of `rel`, one that respells a name where it is declared (P0401,
+/// P0405), made to respell it everywhere the mod names it: the declaration alone would
+/// leave every use naming nothing. `None` when some use can't be told from another
+/// thing's.
+pub fn everywhere(a: &Analysis, rel: &str, fix: &patina_sema::Fix) -> Option<patina_sema::Fix> {
+    let [one] = fix.edits.as_slice() else {
+        return Some(fix.clone());
+    };
+    let own = &a.files[..a.own_files];
+    let (_, text, _) = own.iter().find(|(p, ..)| p == rel)?;
+    let old = text.get(one.range.start as usize..one.range.end as usize)?;
+    let decl = definition(a, rel, text, one.range);
+    let mut edits = Vec::new();
+    for (file, text, parse) in own {
+        let mut found = Vec::new();
+        each_token(&parse.tree, &mut |t| {
+            if t.kind == K::Ident && t.text == old {
+                found.push(t.range);
+            }
+        });
+        for range in found {
+            let here = file == rel && range == one.range;
+            if !here {
+                // Naming nothing, it most likely names this: a type spelled as a value
+                // reads as one where it is built (`spot(x: 1)`). A member's name goes
+                // by what it is of, which isn't known then.
+                match definition(a, file, text, range) {
+                    None if text[..range.start as usize].ends_with('.') => return None,
+                    Some(place) if decl.as_ref() != Some(&place) => continue,
+                    _ => {}
+                }
+            }
+            edits.push(patina_sema::Edit {
+                range,
+                insert: one.insert.clone(),
+                file: (file != rel).then(|| file.clone()),
+            });
+        }
+    }
+    Some(patina_sema::Fix {
+        title: fix.title.clone(),
+        edits,
+    })
+}
+
 /// What can be renamed under the cursor in `rel`: the range of the name there and
 /// its name as it is now. `Ok(None)`: no name. `Err`: a name that can't be renamed,
 /// and why.

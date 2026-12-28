@@ -1,0 +1,20 @@
+// A list may grow one item at a time as far as a run likes: the rows it has are not
+// copied for each.
+// run: call Counter.go
+actor Counter {
+    fn go() -> int {
+        var xs = [0]
+        for i in 1..30000 {
+            xs.add(i)
+        }
+        // A list that shares its rows keeps its own when the other grows.
+        var a = [1, 2]
+        var b = a
+        a.add(3)
+        b.add(4)
+        a.add(5)
+        print("{a[2] ?? 0} {a.count} {b[2] ?? 0} {b.count}")
+        print("{xs.count} {xs.last ?? 0}")
+        return xs[12345] ?? 0
+    }
+}
