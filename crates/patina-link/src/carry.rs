@@ -26,7 +26,8 @@
 //! field saved as a type it can't take, a case its enum lost) starts at its
 //! default, and with none the item drops out of its list or map, as an entity that
 //! is gone does ([`Carried::DropsOut`]). A list or a map of plain values (ints,
-//! strings) is compared whole, as its type written deeply ([`deep`]).
+//! strings) is compared as its type written deeply ([`deep`]), and widened item by
+//! item as a var is (`[int]` into `[float]`, [`Carry::Inside`]).
 //!
 //! A paused call goes on in the new build when the new build has the wait it is
 //! stopped at, and every wait of the calls it is inside: the same function, the
@@ -132,6 +133,10 @@ pub enum Carry {
     IntToFloat,
     /// A `T` made a `T?` that holds it.
     Optional,
+    /// A list, a map or an optional of this type, what it holds widened: each `int`
+    /// in it made a `float`, each `T` a `T?` (`[int]` to `[float]`, `int` to
+    /// `float?`).
+    Inside(Ty),
 }
 
 /// What became of one var, or one unit, when a build read state saved by another.
@@ -395,23 +400,42 @@ pub fn saved_type(ty: Ty, prelude: &HostPrelude) -> String {
 
 /// The saved types ([`saved_type`]) a var of type `ty` takes, and how: its own as
 /// it is (a struct's or an enum's parts by name); an `int` into a `float`; a `T`
-/// into a `T?`.
+/// into a `T?`; and a list, a map or an optional of one of those, item by item.
 pub fn sources(ty: Ty, prelude: &HostPrelude) -> Vec<(String, Carry)> {
     let mut out: Vec<(String, Carry)> = saved_types(ty, prelude)
         .into_iter()
         .map(|t| (t, Carry::Same))
         .collect();
-    if ty == Ty::Float {
-        out.push((Ty::Int.to_string(), Carry::IntToFloat));
-    }
-    if let Ty::Opt(t) = ty {
-        out.extend(
-            saved_types(*t, prelude)
-                .into_iter()
-                .map(|t| (t, Carry::Optional)),
-        );
+    for from in narrower(ty) {
+        let how = match ty {
+            Ty::Float => Carry::IntToFloat,
+            Ty::Opt(t) if *t == from => Carry::Optional,
+            _ => Carry::Inside(from),
+        };
+        out.extend(saved_types(from, prelude).into_iter().map(|t| (t, how)));
     }
     out
+}
+
+/// The types a value of `ty` is widened from, itself or in what it holds: an `int`
+/// for a `float` and a `T` for a `T?`, in a list, a map's values and an optional too.
+fn narrower(ty: Ty) -> Vec<Ty> {
+    match ty {
+        Ty::Float => vec![Ty::Int],
+        Ty::Opt(t) => {
+            let inner = narrower(*t);
+            std::iter::once(*t)
+                .chain(inner.iter().copied())
+                .chain(inner.iter().map(|t| Ty::opt(*t)))
+                .collect()
+        }
+        Ty::List(t) => narrower(*t).into_iter().map(Ty::list).collect(),
+        Ty::Map(kv) => narrower(kv.1)
+            .into_iter()
+            .map(|v| Ty::map(kv.0, v))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The saved types ([`saved_type`]) that are `ty` as it is: its own, then, for a

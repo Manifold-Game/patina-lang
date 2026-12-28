@@ -511,7 +511,7 @@ impl Events {
         }
         vec![
             self.nested.begin_fn(RUN_BEGIN, self.len),
-            self.nested.end_fn(RUN_END, self.len, |_, _| {}),
+            self.nested.end_fn(RUN_END, self.len, |_, _| {}, |_, _| {}),
         ]
     }
 

@@ -1,0 +1,21 @@
+// A release that renames a saved var keeps what the store holds under the old name
+// (`saved var coins = 0 was gold`), and saves it under the new one from then on. A
+// var renamed twice is found under its older name too.
+// run: ticks 3, release 1, call Purse.report
+
+actor Purse {
+    saved var gold = 0
+    saved var gems = 0
+
+    on tick { gold += 5; gems += 2 }
+}
+
+// next version
+actor Purse {
+    saved var coins = 0 was gold
+    saved var jewels = 0 was stones, gems
+
+    on tick { coins += 1; jewels += 1 }
+
+    fn report() { print("{coins} coins, {jewels} jewels") }
+}

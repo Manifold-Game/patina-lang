@@ -1,0 +1,28 @@
+// A timer whose code waits isn't run again while it is still going. When a new
+// version drops that paused call (its code changed around the wait), the timer is no
+// longer going, so it runs again at its next time.
+// run: ticks 9, swap 3
+
+actor Door {
+    var opened = 0
+
+    on every 2t {
+        opened += 1
+        print("open {opened} at {clock.now()}")
+        wait 0.3s
+        print("shut at {clock.now()}")
+    }
+}
+
+// next version
+actor Door {
+    var opened = 0
+
+    on every 2t {
+        let slow = 0.3s
+        opened += 1
+        print("open {opened} at {clock.now()}")
+        wait slow
+        print("shut at {clock.now()}")
+    }
+}

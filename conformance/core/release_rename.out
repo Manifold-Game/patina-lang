@@ -1,0 +1,8 @@
+~ released
+7 coins, 4 jewels
+= 0
+store Purse--version = 2
+store Purse.coins = 7
+store Purse.gems = 2
+store Purse.gold = 5
+store Purse.jewels = 4

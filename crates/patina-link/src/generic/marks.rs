@@ -64,19 +64,27 @@ impl Marks {
         b.finish()
     }
 
-    /// `name(ok)`: the innermost nested run ends. When it failed, `undo` is given
+    /// How deep the runs are nested, as a number that grows with each begin.
+    pub(super) fn depth(&self) -> Operand {
+        Operand::Global(self.depth)
+    }
+
+    /// `name(ok)`: the innermost nested run ends. `ended` is given `ok`, the depth
+    /// ([`Marks::depth`]) already the one around it. When it failed, `undo` is given
     /// the length its begin kept (what it added is past it), then the list `len` is
     /// cut back to it.
     pub(super) fn end_fn(
         &self,
         name: &str,
         len: GlobalId,
+        ended: impl FnOnce(&mut FnBuilder, Local),
         undo: impl FnOnce(&mut FnBuilder, Local),
     ) -> Function {
         let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![]);
         let ok = b.param(0);
         let depth = b.bin32(BinOp::Sub, Operand::Global(self.depth), i32c(4));
         b.emit(Inst::SetGlobal(self.depth, l(depth)));
+        ended(&mut b, ok);
         let failed = b.bin32(BinOp::Eq, l(ok), i32c(0));
         b.if_(l(failed), |b| {
             let at = b.bin32(BinOp::Add, Operand::Global(self.at), l(depth));

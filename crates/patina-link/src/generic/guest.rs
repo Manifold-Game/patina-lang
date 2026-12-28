@@ -140,3 +140,13 @@ pub(super) fn print_fns(m: &mut Module, print: Option<BindingId>) -> Vec<Functio
 pub fn key(unit: &UnitSig, var: &str) -> String {
     format!("{}.{var}", unit.name)
 }
+
+/// The keys a persisted var is looked for under, the first that keeps anything: its
+/// own ([`key`]), then those of its old names, newest first (`saved var coins = 0 was
+/// gold`), which only a release before the rename wrote.
+pub fn keys(unit: &UnitSig, var: &patina_sema::items::VarSig) -> Vec<String> {
+    std::iter::once(&var.name)
+        .chain(&var.was)
+        .map(|name| key(unit, name))
+        .collect()
+}

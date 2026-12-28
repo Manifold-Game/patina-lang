@@ -682,6 +682,7 @@ fn decode_unit(
                 let tasks = b.bin32(BinOp::Add, l(vars), l(vn));
                 let end = b.bin32(BinOp::Add, l(at), l(n));
                 b.call_fn(paused::DECODE, vec![i32c(ci as i32), l(tasks), l(end)], &[]);
+                b.call_fn(paused::SETTLE, vec![i32c(ci as i32), l(f)], &[]);
             }
         });
     });

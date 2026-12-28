@@ -100,7 +100,7 @@ impl<'c> InterpMods<'c> {
         }
         for (w, mut was) in old {
             let mut now = self.mods.worlds[w].borrow_mut();
-            now.world.take_tasks(&mut was.world);
+            now.take_tasks(&mut was.world);
         }
         Ok(())
     }

@@ -233,10 +233,21 @@ pub(super) fn load(b: &mut FnBuilder, m: &mut Module, key: &str) -> [Local; 3] {
 }
 
 /// In a frame's making: unit `c`'s persisted vars, each read into frame `f` from
-/// what the store keeps for it (else it keeps its starting value).
+/// what the store keeps for it, under its own name or an old one ([`guest::keys`])
+/// (else it keeps its starting value).
 pub(super) fn load_vars(b: &mut FnBuilder, m: &mut Module, f: Local, c: &UnitSig) {
     for v in c.vars.iter().filter(|v| v.persist) {
-        let [some, p, n] = load(b, m, &guest::key(c, &v.name));
+        let keys = guest::keys(c, v);
+        let [some, p, n] = load(b, m, &keys[0]);
+        for was in &keys[1..] {
+            let none = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(some));
+            b.if_(l(none), |b| {
+                let old = load(b, m, was);
+                for (to, from) in [some, p, n].into_iter().zip(old) {
+                    b.assign(to, patina_ir::Expr::Op(l(from)));
+                }
+            });
+        }
         b.if_(l(some), |b| {
             b.call_fn(
                 &decoder_name(&c.name, &v.name),

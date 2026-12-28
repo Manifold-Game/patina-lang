@@ -186,6 +186,9 @@ struct Host {
     /// The tasks `Task.cancel` was given since a world last took them, each with
     /// the index of the mod whose world it is ([`mods`]).
     cancels: Vec<(usize, i64)>,
+    /// How many of them there were at each open transaction's begin: one undone takes
+    /// back the tasks it cancelled.
+    cancel_marks: Vec<usize>,
     /// The toy's seeded draw: what `random(…)` gives.
     dice: super::stage::Dice,
     /// The toy's ledger: where stocks are kept.
@@ -249,8 +252,9 @@ pub struct Interp<'c> {
     values: BTreeMap<String, Vec<Ty>>,
     /// The events the mod's code waits for, by that name.
     waited: BTreeSet<String>,
-    /// The persisted vars: each unit's name, the var's, and its key.
-    saved: Vec<(String, String, String)>,
+    /// The persisted vars: each unit's name, the var's, and the keys it is looked for under,
+    /// the first the one it is saved under.
+    saved: Vec<(String, String, Vec<String>)>,
     /// How much of the world's log the runner has read.
     seen: usize,
     /// Each waiting timer's code (`<timer>#body`, by its function id): its unit and
@@ -459,9 +463,12 @@ impl<'c> Interp<'c> {
     /// keeps a value of a type it doesn't take, keeps its starting value.
     fn load_saved(&mut self) {
         use patina_link::generic::persist;
-        for (unit, var, key) in self.saved.clone() {
-            let kept = store::load(&self.host.borrow().store, &key);
-            let Some(bytes) = kept else { continue };
+        for (unit, var, keys) in self.saved.clone() {
+            let kept = keys.iter().find_map(|key| {
+                let bytes = store::load(&self.host.borrow().store, key)?;
+                Some((key, bytes))
+            });
+            let Some((key, bytes)) = kept else { continue };
             let frame = self.world.m.host.frames[self.world.mod_.unit(&unit)].0;
             let m = &mut self.world.m;
             let at = m.host.alloc_bytes(&mut m.mem, &bytes);
@@ -840,8 +847,8 @@ impl<'c> Interp<'c> {
                 });
             }
             for v in u.vars.iter().filter(|v| v.persist) {
-                let key = patina_link::generic::guest::key(u, &v.name);
-                saved.push((u.name.clone(), v.name.clone(), key));
+                let keys = patina_link::generic::guest::keys(u, v);
+                saved.push((u.name.clone(), v.name.clone(), keys));
             }
         }
         let waited =
@@ -913,6 +920,18 @@ impl<'c> Interp<'c> {
         }
     }
 
+    /// `old`'s paused calls taken over ([`World::take_tasks`]). A waiting timer whose
+    /// task was dropped is let go: it runs again (T5).
+    fn take_tasks(&mut self, old: &mut World<'_>) {
+        self.world.take_tasks(old);
+        for (unit, var) in self.timers.values() {
+            let task = self.world.var(unit, var)[0].i64();
+            if !self.world.tasks.iter().any(|t| t.id == task) {
+                self.world.set_var(unit, var, &[Val::I64(0)]);
+            }
+        }
+    }
+
     /// The backend's pass ([`patina_link::generic::paused`]): the tasks due at `now`,
     /// chosen before any runs, each resumed in the order they were started. One that
     /// ended lets its waiting timer go (T5).
@@ -971,11 +990,12 @@ impl<'c> Interp<'c> {
             self.host.borrow_mut().fault = Some(why.into());
             return Err(Stop::Fault);
         }
-        for (unit, var, key) in self.saved.clone() {
+        for (unit, var, keys) in self.saved.clone() {
+            let key = &keys[0];
             let bytes = self
                 .saved_bytes(&unit, &var)
                 .map_err(|t| Stop::Broken(format!("`{key}` written for the store: {t:?}")))?;
-            store::save(&mut self.host.borrow_mut().store, &key, bytes);
+            store::save(&mut self.host.borrow_mut().store, key, bytes);
         }
         // Beside them, the version they are kept at.
         for (ci, u) in self.units.iter().enumerate() {
@@ -1202,7 +1222,7 @@ impl Tier for Interp<'_> {
         }
         fresh.world.m.host.now = self.world.m.host.now;
         swap::carry_vars((self.units, &self.world), (fresh.units, &mut fresh.world))?;
-        fresh.world.take_tasks(&mut self.world);
+        fresh.take_tasks(&mut self.world);
         fresh.next = std::mem::take(&mut self.next);
         fresh.next_kept = std::mem::take(&mut self.next_kept);
         if !fresh.next_kept.is_empty() {

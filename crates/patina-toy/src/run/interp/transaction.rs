@@ -58,6 +58,8 @@ pub(super) fn begin(host: &Rc<RefCell<Host>>) {
     h.ledger.begin();
     let sent = h.outbox.len();
     h.entered.begin(sent);
+    let cancels = h.cancels.len();
+    h.cancel_marks.push(cancels);
 }
 
 /// The innermost transaction ends, kept when `keep`; undone, what it changed is put
@@ -66,6 +68,11 @@ pub(super) fn begin(host: &Rc<RefCell<Host>>) {
 pub(super) fn end(host: &Rc<RefCell<Host>>, keep: bool) -> bool {
     let mut h = host.borrow_mut();
     let kept = h.ledger.end(keep);
+    if let Some(cancels) = h.cancel_marks.pop()
+        && !(keep && kept)
+    {
+        h.cancels.truncate(cancels);
+    }
     if let Some(u) = h.entered.end(keep && kept) {
         undo(&mut h, u);
     }
@@ -76,6 +83,10 @@ pub(super) fn end(host: &Rc<RefCell<Host>>, keep: bool) -> bool {
 pub(super) fn abort(host: &Rc<RefCell<Host>>) {
     let mut h = host.borrow_mut();
     h.ledger.abort();
+    let marks = std::mem::take(&mut h.cancel_marks);
+    if let Some(cancels) = marks.first() {
+        h.cancels.truncate(*cancels);
+    }
     if let Some(u) = h.entered.abort() {
         undo(&mut h, u);
     }

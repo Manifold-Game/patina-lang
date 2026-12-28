@@ -825,11 +825,13 @@ needed: the new build's decoders carry what they are given.
   default around it (a case its enum lost, a new field with no default) drops out of its
   list or map, as an entity that is gone does, and so does a map's entry whose enum key
   another entry kept already holds (two cases renamed into one keep the first). A list
-  or a map of plain values (ints, strings) is kept whole when its type is the same.
+  or a map of plain values (ints, strings) is kept, and what it holds is widened as a
+  var is (`[int]` into `[float]`, `[string: int]` into `[string: int?]`), however deep.
 - **Paused calls** go on in the new code from the wait they are stopped at, when the new
   build has that wait: the same function, the same place in it, the same locals, for
   every frame of the call. Else the call is dropped, so a call never resumes into code
-  that moved (M4).
+  that moved (M4). A timer whose waiting code was dropped is no longer running, so it
+  runs again at its next time.
 - **Conserved amounts** stay in the host's ledger, in cells named by the unit and the
   var (`Bank.vault`, `Bank.jars/7`), so a swap that renames a var keeping them must
   move its cells: `patina_link::carry::cell_moves(old, new)` compares the two builds

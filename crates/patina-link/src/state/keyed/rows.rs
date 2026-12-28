@@ -19,7 +19,7 @@ use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Inst, Local, MemTy, UnOp, ValTy, runtime};
 use patina_sema::{HostPrelude, Ty};
 
-use super::{add, decode_part, encode_part, part_size};
+use super::{add, decode_from, encode_part, part_size};
 use crate::codec::{VARINT_WRITE, gone_cells, read_varint32, row_gone};
 
 /// The bytes of a varint count, at most: a `u32`'s five.
@@ -86,18 +86,19 @@ pub fn size_var(b: &mut FnBuilder, ty: Ty, prelude: &HostPrelude, f: Local, offs
     }
 }
 
-/// A value of keyed type `ty`, saved as the var's own type, read at `p` into the var
-/// at byte `offset` of frame `f`.
+/// A value saved as `from`, read at `p` into the var of type `ty` at byte `offset` of
+/// frame `f`: the var's own type, of a keyed one, or a list or a map it is widened from
+/// ([`crate::carry::Carry::Inside`]).
 pub fn decode_var(
     b: &mut FnBuilder,
-    ty: Ty,
+    (from, ty): (Ty, Ty),
     prelude: &HostPrelude,
     (p, f): (Local, Local),
     offset: u32,
 ) {
     match ty {
         Ty::List(_) | Ty::Map(_) => {
-            let got = decode_rows(b, ty, prelude, p);
+            let got = decode_rows(b, (from, ty), prelude, p);
             Slot::Var(offset).store(b, f, got);
         }
         t => super::decode(b, t, prelude, (p, f), (offset, &mut 0), None),
@@ -130,16 +131,17 @@ pub(super) fn size_cells(
     size_slot(b, ty, prelude, (f, Slot::Cells(at)))
 }
 
-/// [`super::decode`] of a list or a map into the two cells from byte `at` of `f`.
+/// [`super::decode`] of a list or a map, saved as `from`, into the two cells from byte
+/// `at` of `f`.
 pub(super) fn decode_cells(
     b: &mut FnBuilder,
-    ty: Ty,
+    (from, ty): (Ty, Ty),
     prelude: &HostPrelude,
     (p, f): (Local, Local),
     at: u32,
     k: &mut u32,
 ) {
-    let got = decode_rows(b, ty, prelude, p);
+    let got = decode_rows(b, (from, ty), prelude, p);
     Slot::Cells(at).store(b, f, got);
     *k += 2;
 }
@@ -212,10 +214,16 @@ fn size_slot(b: &mut FnBuilder, ty: Ty, prelude: &HostPrelude, (f, slot): (Local
     total
 }
 
-/// A list's or a map's rows read at `p`, in the call's heap: where they are, and how
-/// many were kept. A map's rows follow a fresh header; an empty map is no rows.
-fn decode_rows(b: &mut FnBuilder, ty: Ty, prelude: &HostPrelude, p: Local) -> (Local, Local) {
+/// A list's or a map's rows, saved as `from`'s, read at `p` as `ty`'s, in the call's
+/// heap: where they are, and how many were kept. A map's rows follow a fresh header; an empty map is no rows.
+fn decode_rows(
+    b: &mut FnBuilder,
+    (from, ty): (Ty, Ty),
+    prelude: &HostPrelude,
+    p: Local,
+) -> (Local, Local) {
     use patina_ir::maps::{CAP_AT, HEADER, INDEX_AT, LOW_AT, READ_AT, TABLE_AT};
+    let (saved, _) = row_of(from);
     let (parts, stride) = row_of(ty);
     let map = matches!(ty, Ty::Map(_));
     let n = read_varint32(b, p);
@@ -244,8 +252,8 @@ fn decode_rows(b: &mut FnBuilder, ty: Ty, prelude: &HostPrelude, p: Local) -> (L
             b.store(MemTy::I64, l(row), 0, i64c(0));
         }
         let mut k = 0;
-        for t in &parts {
-            decode_part(b, *t, prelude, (p, row), (0, &mut k), Some(lost));
+        for (s, t) in saved.iter().zip(&parts) {
+            decode_from(b, (*s, *t), prelude, (p, row), (0, &mut k), Some(lost));
         }
         if map {
             drop_unkeyable(b, (parts[0], parts[1]), (rows, row, stride), lost);
