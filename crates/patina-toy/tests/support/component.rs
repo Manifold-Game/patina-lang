@@ -362,7 +362,7 @@ impl ComponentTier {
                     let h = s.data_mut();
                     let m = h.router.innermost().map_or(0, |(m, _)| m);
                     let said = h.sites.get(m).map_or(why.clone(), |t| t.say(site, &why));
-                    h.fault = Some(said);
+                    h.fault = Some(h.router.said_by(m, said));
                     Ok(())
                 },
             )

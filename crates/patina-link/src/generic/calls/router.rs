@@ -422,6 +422,15 @@ impl Router {
         self.running.clear();
     }
 
+    /// What mod `m` said of a fault of its code (its file and line, then why), with the
+    /// mod named when there are others: each has a `scripts/main.pta`.
+    pub fn said_by(&self, m: usize, said: String) -> String {
+        match self.mods.get(m) {
+            Some((id, _)) if self.mods.len() > 1 => format!("in `{id}`, {said}"),
+            _ => said,
+        }
+    }
+
     /// The mods, by index: each one's id.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.mods.iter().map(|(m, _)| m.as_str())

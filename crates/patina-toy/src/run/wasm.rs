@@ -478,7 +478,7 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
                 let m = h.router.innermost().map_or(0, |(m, _)| m);
                 let site = (known != 0).then_some(site as u32);
                 let said = h.sites.get(m).map_or(why.clone(), |s| s.say(site, &why));
-                h.fault = Some(said);
+                h.fault = Some(h.router.said_by(m, said));
                 Ok(())
             },
         )

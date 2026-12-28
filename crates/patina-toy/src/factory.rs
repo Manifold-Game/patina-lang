@@ -150,7 +150,13 @@ fn scripts(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<(
     entries.sort();
     for p in entries {
         if p.is_dir() {
-            scripts(root, &p, out)?;
+            // A hidden folder is a tool's own (`.history`): the editor passes it over too.
+            let hidden = p
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+            if !hidden {
+                scripts(root, &p, out)?;
+            }
         } else if p.extension().is_some_and(|x| x == "pta") {
             let text = std::fs::read_to_string(&p).map_err(|e| failed(&p, &e))?;
             let rel = p.strip_prefix(root).unwrap_or(&p);
@@ -338,6 +344,11 @@ impl ToyHost {
             file.file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
         });
+        if !crate::mods::is_mod_id(&module) {
+            return Err(format!(
+                "`{module}` can't be a mod's id, which is letters, digits, `_` and `-`: name the mod with `--mod`"
+            ));
+        }
         let path = file.to_string_lossy().replace('\\', "/");
         let diags = patina_db::check_interface(self.backend(), &path, &module, &data);
         let text = String::from_utf8_lossy(&data);

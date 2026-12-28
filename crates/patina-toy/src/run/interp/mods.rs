@@ -320,6 +320,7 @@ impl<'c> InterpMods<'c> {
     ) -> InterpMods<'c> {
         let host = Rc::new(RefCell::new(Host {
             store,
+            several: compiled.len() > 1,
             ..Host::default()
         }));
         let mods = Rc::new_cyclic(|me: &Weak<Mods<'c>>| {
@@ -369,7 +370,10 @@ impl<'c> InterpMods<'c> {
         profile: &Profile,
         find: FindHook,
     ) -> Result<InterpMods<'c>, String> {
-        let host = Rc::new(RefCell::new(Host::default()));
+        let host = Rc::new(RefCell::new(Host {
+            several: codes.len() > 1,
+            ..Host::default()
+        }));
         let places: Vec<(usize, Option<u64>)> = (0..codes.len())
             .flat_map(|m| nodes.iter().map(move |(h, _)| (m, Some(*h))))
             .collect();

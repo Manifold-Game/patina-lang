@@ -193,6 +193,17 @@ fn interface_check_reads_a_hand_written_interface() {
         out.ends_with("the interface of `belts` reads clean\n"),
         "{out}"
     );
+    let (code, _, err) = toy(&[
+        "interface",
+        "check",
+        good.to_str().unwrap(),
+        "--mod",
+        "Bad Id",
+    ]);
+    assert!(
+        code != 0 && err.contains("`Bad Id` can't be a mod's id"),
+        "{err}"
+    );
     let bad = dir.join("code.pta");
     std::fs::write(
         &bad,
@@ -399,4 +410,14 @@ fn a_run_past_the_hosts_limits_says_which() {
             "{out}{err}"
         );
     }
+}
+
+#[test]
+fn a_hidden_folders_scripts_are_passed_over() {
+    let dir = project("hidden", "actor A {\n    on start { print(\"one\") }\n}\n");
+    let kept = dir.join("scripts/.history");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("a.pta"), "actor A { }\n").unwrap();
+    let (code, out, err) = toy(&["check", dir.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}{err}");
 }

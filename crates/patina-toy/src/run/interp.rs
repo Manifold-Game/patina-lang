@@ -178,6 +178,9 @@ struct Host {
     /// Why the last run faulted, and where (`scripts/main.pta:9: …`), as the built
     /// tiers' modules say it through `guest.fault`.
     fault: Option<String>,
+    /// Whether other mods run beside it, so a fault names the mod it is in, as the
+    /// built tiers' router does ([`Router::said_by`]).
+    several: bool,
     store: Store,
     now: i64,
     /// The tasks `Task.cancel` was given since a world last took them, each with
@@ -915,7 +918,11 @@ impl<'c> Interp<'c> {
                 Some(f) if *line > 0 => format!("{}:{line}: {reason}", f.path),
                 _ => reason.clone(),
             };
-            self.host.borrow_mut().fault = Some(why);
+            let mut h = self.host.borrow_mut();
+            h.fault = Some(match h.several {
+                true => format!("in `{}`, {why}", self.prefix),
+                false => why,
+            });
         }
         stop(t, body)
     }

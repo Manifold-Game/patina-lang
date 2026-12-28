@@ -215,7 +215,7 @@ fn linker(engine: &Engine) -> Result<Linker<Host>, wasmi::errors::LinkerError> {
                 .sites
                 .get(h.calling())
                 .map_or(why.clone(), |s| s.say(site, &why));
-            h.fault = Some(said);
+            h.fault = Some(h.router.said_by(h.calling(), said));
             Ok(())
         },
     )?;

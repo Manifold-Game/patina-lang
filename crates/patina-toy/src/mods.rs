@@ -99,7 +99,7 @@ pub fn parse(src: &str) -> Result<Vec<ModSpec>, String> {
 }
 
 /// Whether `id` can be a mod's id here: letters, digits, `_` and `-`.
-fn is_mod_id(id: &str) -> bool {
+pub(crate) fn is_mod_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .chars()

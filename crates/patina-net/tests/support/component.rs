@@ -443,7 +443,7 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<Host>> {
                 .sites
                 .get(h.calling())
                 .map_or(why.clone(), |s| s.say(site, &why));
-            h.fault = Some(said);
+            h.fault = Some(h.router.said_by(h.calling(), said));
             Ok(())
         },
     )?;
