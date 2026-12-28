@@ -1,0 +1,37 @@
+// Lists and maps whose items may be `none`: an item that is `none` and no item at all
+// both read as `none`, and an item that is there reads as itself, by every way in.
+// run: call Rows.go
+
+actor Rows {
+    var kept: [int?] = [1, none]
+
+    fn show(what: string, n: int?) { print("{what}: {n ?? -1}") }
+
+    fn go() -> int {
+        let xs: [int?] = [none, 3]
+        show("at 0", n: xs[0])
+        show("at 1", n: xs[1])
+        show("past it", n: xs[9])
+        show("first", n: xs.first)
+        show("last", n: xs.last)
+        if let a = xs[1] { print("bound {a}") }
+        if let a = xs.first { print("bound {a}") } else { print("nothing bound") }
+        for x in xs { print("item {x ?? 77}") }
+        let words: [string?] = ["a", none]
+        print("{words.first ?? "no"} {words[1] ?? "no"} {words.last ?? "no"}")
+        if kept[1] == none { print("kept a none") }
+        kept[1] = 8
+        kept.add(none)
+        kept.insert(5, at: 0)
+        show("removed", n: kept.remove(at: 2))
+        var named: [string: string?] = [:]
+        named["a"] = none
+        named["b"] = "bee"
+        print("{named["a"] ?? "no"} {named["b"] ?? "no"} {named["c"] ?? "no"} {named.count}")
+        if named.contains("a") { print("holds a") }
+        for k, v in named { print("{k} is {v ?? "none"}") }
+        let there = xs.filter((x) => x != none)
+        show("filtered", n: there.first)
+        return kept.count
+    }
+}

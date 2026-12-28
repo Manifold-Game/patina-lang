@@ -1,0 +1,31 @@
+// The item a list's `first`, `last`, `max_by` or `min_by` gives, of a type whose `none`
+// needs no word of its own: an enum's case is the case that was in the list.
+// run: call Hand.go
+
+enum Suit { clubs, hearts, spades }
+
+actor Hand {
+    fn worth(s: Suit) -> int {
+        return match s {
+            .clubs => 1
+            .hearts => 2
+            .spades => 3
+        }
+    }
+
+    fn show(what: string, s: Suit?) {
+        if let one = s { print("{what}: {worth(one)}") } else { print("{what}: none") }
+    }
+
+    fn go() {
+        let hand: [Suit] = [.spades, .clubs, .hearts]
+        let empty: [Suit] = []
+        show("first", s: hand.first)
+        show("last", s: hand.last)
+        show("most", s: hand.max_by((s) => worth(s)))
+        show("least", s: hand.min_by((s) => worth(s)))
+        show("first of none", s: empty.first)
+        show("last of none", s: empty.last)
+        show("most of none", s: empty.max_by((s) => worth(s)))
+    }
+}

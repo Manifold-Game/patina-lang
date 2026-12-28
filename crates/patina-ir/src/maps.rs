@@ -33,7 +33,10 @@
 
 use std::collections::BTreeSet;
 
+use patina_sema::Ty;
+
 use crate::build::{FnBuilder, i32c, i64c, l};
+use crate::frame::FrameLayout;
 use crate::{BinOp, Callee, Expr, Function, Inst, Local, MemTy, UnOp, ValTy, runtime};
 
 /// The bytes before a map's rows: how many rows there is room for ([`CAP_AT`]),
@@ -638,5 +641,35 @@ fn column() -> Function {
         b.emit(Inst::Br(0));
     });
     b.ret(vec![l(new)]);
+    b.finish()
+}
+
+/// `patina.frames.share(table)` ([`crate::SHARE_FRAMES`]) for frames laid out as
+/// `layouts`, in the table's order: each map a var holds marked as read
+/// ([`READ_AT`]). A frame the run did not open is 0 in the table, and passed over.
+pub fn share_frames(layouts: &[FrameLayout]) -> Function {
+    let mut b = FnBuilder::new(crate::SHARE_FRAMES, vec![ValTy::I32], vec![]);
+    let table = b.param(0);
+    for (c, layout) in layouts.iter().enumerate() {
+        let maps: Vec<u32> = layout.slots[..layout.vars]
+            .iter()
+            .filter(|s| matches!(s.ty, Ty::Map(_)))
+            .map(|s| s.offset)
+            .collect();
+        if maps.is_empty() {
+            continue;
+        }
+        let frame = b.load(MemTy::I32, l(table), crate::lower::ctx_offset(c as u16));
+        b.if_(l(frame), |b| {
+            for at in maps {
+                let rows = b.load(MemTy::I32, l(frame), at);
+                b.if_(l(rows), |b| {
+                    let header = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
+                    b.store(MemTy::I32, l(header), READ_AT, i32c(1));
+                });
+            }
+        });
+    }
+    b.ret(vec![]);
     b.finish()
 }

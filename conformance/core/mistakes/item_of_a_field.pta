@@ -1,0 +1,14 @@
+// An item is set through the `var` the list is kept in: a list inside a struct is
+// changed with the struct, and says so rather than nothing happening.
+
+struct Bag {
+    items: [int]
+}
+
+actor Pack {
+    fn go() -> int {
+        var bag = Bag(items: [1, 2])
+        bag.items[0] = 9
+        return bag.items[0] ?? -1
+    }
+}

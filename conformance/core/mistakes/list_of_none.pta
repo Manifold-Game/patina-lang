@@ -1,0 +1,8 @@
+// `none` says nothing of what a list holds.
+
+actor Rows {
+    fn go() -> int {
+        let xs = [none]
+        return xs.count
+    }
+}

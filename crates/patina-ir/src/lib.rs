@@ -515,6 +515,11 @@ pub enum ConservedOp {
 /// A function that saves every frame of a run's table and gives a token for
 /// [`RESTORE_FRAMES`]: the host backend provides it, since it knows the frames.
 pub const SAVE_FRAMES: &str = "patina.frames.save";
+/// Mark the maps of every frame in the run's table as read (`table: i32`), before
+/// [`SAVE_FRAMES`] in a mod with a map var: a saved frame says where a map's rows are,
+/// so a change the call makes, to its own unit's map or another's, is made in new
+/// rows. [`maps::share_frames`] makes it; the backend adds it to the module.
+pub const SHARE_FRAMES: &str = "patina.frames.share";
 /// Put the frames [`SAVE_FRAMES`] saved back: a failed call leaves no trace (A2).
 pub const RESTORE_FRAMES: &str = "patina.frames.restore";
 /// Write the run's frames back to the host before a call on another entity, so

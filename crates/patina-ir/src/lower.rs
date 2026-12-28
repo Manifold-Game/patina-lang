@@ -143,6 +143,9 @@ pub struct Names {
     /// the frame its part is read into [D3]. Every unit's, in a mod with
     /// client code.
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
+    /// Whether any unit keeps a map in a var: the frames are shared before they are
+    /// saved ([`crate::SHARE_FRAMES`]).
+    pub map_vars: bool,
     /// Of those units' vars, the ones only the entity's owner's machine has
     /// (`sync(owner)`), by unit and var: a read asks first whether this
     /// machine has them ([`crate::OWNERS_PART`]).
@@ -381,6 +384,9 @@ impl Names {
                 .all_members()
                 .map(|m| (m.id, m.name.clone()))
                 .collect(),
+            map_vars: units
+                .iter()
+                .any(|c| c.vars.iter().any(|v| matches!(v.ty, Ty::Map(_)))),
             need_layouts: if units.iter().any(|c| c.local_side.is_some()) {
                 units
                     .iter()
@@ -676,7 +682,9 @@ fn ceil_div(n: i128, d: i128) -> i128 {
 
 /// A `T?` that is there, from `T`'s values.
 fn some_of(inner: Ty, vals: Vec<Operand>) -> Vec<Operand> {
-    if inner.has_niche() {
+    // `T??` is `T?` ([`Ty::opt`]): an item of a `[int?]` that is there already says
+    // whether it holds a value.
+    if inner.has_niche() || matches!(inner, Ty::Opt(_)) {
         return vals;
     }
     let mut v = vec![Operand::I32(1)];
@@ -1440,9 +1448,11 @@ impl Lw<'_> {
         true
     }
 
-    /// A value's flat values from the cells at `at + offset`, eight bytes each.
+    /// A value's flat values from the cells at `at + offset`, eight bytes each. A map
+    /// kept in the row is held twice from here on, by the row and by who reads it
+    /// ([`Self::share_map`]).
     fn load_row(&mut self, ty: Ty, at: Operand, offset: u32) -> Vec<Operand> {
-        flat(ty)
+        let vals: Vec<Operand> = flat(ty)
             .into_iter()
             .enumerate()
             .map(|(k, t)| {
@@ -1456,7 +1466,9 @@ impl Lw<'_> {
                     },
                 )
             })
-            .collect()
+            .collect();
+        self.share_map(ty, &vals);
+        vals
     }
 
     /// A value's flat values into the cells at `at + offset`.
@@ -3516,9 +3528,7 @@ impl Lw<'_> {
             e.range,
         );
         let row = self.row_at(v[0].clone(), at, list_stride(item));
-        let out = self.load_row(item, row, 0);
-        self.share_map(item, &out);
-        out
+        self.load_row(item, row, 0)
     }
 
     /// What a list is asked [T3], written where it is asked: a loop over the list's
@@ -3736,9 +3746,7 @@ impl Lw<'_> {
                 }
                 let then = self.out.pop().expect("the branch");
                 self.emit_if(some.clone(), then, vec![]);
-                let mut r = vec![some];
-                r.extend(out.into_iter().map(Operand::Local));
-                r
+                self.found_or_none(item, some, out)
             }
             ListFn::Contains => {
                 // The value once, then each item against it with `==`: the first
@@ -4204,11 +4212,7 @@ impl Lw<'_> {
                         Expr::Un(UnOp::ExtendU, ValTy::I32, Operand::Local(found)),
                     )],
                     ListFn::Filter => vec![Operand::Local(kept), Operand::Local(found)],
-                    _ => {
-                        let mut r = vec![Operand::Local(found)];
-                        r.extend(best.into_iter().map(Operand::Local));
-                        r
-                    }
+                    _ => self.found_or_none(item, Operand::Local(found), best),
                 }
             }
         }
@@ -5480,28 +5484,19 @@ impl Lw<'_> {
             self.share_map(e.ty, &v);
             return v;
         }
-        if matches!(e.ty, Ty::Map(_)) {
-            let v: Vec<Operand> = slots
-                .into_iter()
-                .map(|l| {
-                    let t = self.f.ty_of(l);
-                    self.set(t, Expr::Op(Operand::Local(l)))
-                })
-                .collect();
-            self.share_map(e.ty, &v);
-            return v;
-        }
         // A `var` can be assigned by what is worked out next (a later
         // operand, a later argument, the statement's own assignment), so
         // its value is copied now: a value is what it was when it was
         // worked out (call A).
-        slots
+        let v: Vec<Operand> = slots
             .into_iter()
             .map(|l| {
                 let t = self.f.ty_of(l);
                 self.set(t, Expr::Op(Operand::Local(l)))
             })
-            .collect()
+            .collect();
+        self.share_map(e.ty, &v);
+        v
     }
 
     /// A needed unit's synced var, read by client code [P6; rung 14]: from that
@@ -6066,6 +6061,25 @@ impl Lw<'_> {
         }
     }
 
+    /// The `T?` of an item a list was looked through for: `vals`, when `found`. A type
+    /// whose `none` is a value of its own (an enum's, an optional's) has no word before
+    /// its values to say so in.
+    fn found_or_none(&mut self, item: Ty, found: Operand, vals: Vec<Local>) -> Vec<Operand> {
+        if item.has_niche() || matches!(item, Ty::Opt(_)) {
+            let out = self.opt_temps(item);
+            let there = out
+                .iter()
+                .zip(&vals)
+                .map(|(o, v)| Inst::Set(*o, Expr::Op(Operand::Local(*v))))
+                .collect();
+            self.emit_if(found, there, vec![]);
+            return out.into_iter().map(Operand::Local).collect();
+        }
+        let mut out = vec![found];
+        out.extend(vals.into_iter().map(Operand::Local));
+        out
+    }
+
     /// Whether `index` (an int) is a place in a list of `n` items, and the place as
     /// an `i32`: one unsigned compare, so a place below 0 is outside too.
     fn list_place(&mut self, index: Operand, n: Operand) -> (Operand, Operand) {
@@ -6126,9 +6140,7 @@ impl Lw<'_> {
         }
         let at = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, i[0].clone()));
         let row = self.row_at(v[0].clone(), at, list_stride(item));
-        let out = self.load_row(item, row, 0);
-        self.share_map(item, &out);
-        out
+        self.load_row(item, row, 0)
     }
 
     /// `xs[i] = v`: new rows, the old ones copied and row `i` written; a place
@@ -6145,9 +6157,11 @@ impl Lw<'_> {
         };
         let item = list.ty.item().unwrap_or(Ty::Error);
         let stride = list_stride(item);
-        let v = self.expr(list);
+        // The list is read last: the index and the value may change it, and what
+        // they did stays (`xs[0] = xs.remove(at: last) ?? 0`).
         let i = self.expr(index);
         let x = self.expr(value);
+        let v = self.expr(list);
         if v.len() < 2 || i.is_empty() {
             return v;
         }
@@ -8072,17 +8086,18 @@ impl Lw<'_> {
     /// The run's frames saved into `saved`, for a failed call to put back
     /// ([`crate::SAVE_FRAMES`]). A frame holds where each of its maps' rows are,
     /// and a change to a map is made in its rows when no one else reads them
-    /// ([`crate::maps::ROOM`]): so the maps of the unit's vars are marked as read
-    /// first, and a change the call makes is made in new rows, leaving the rows the
+    /// ([`crate::maps::ROOM`]): so the maps of every unit's vars are marked as read
+    /// first ([`crate::SHARE_FRAMES`]), and a change the call makes, to this unit's
+    /// map or to one of a unit it needs, is made in new rows, leaving the rows the
     /// saved frame names as they were. A value put in place of a key's, an entry
     /// taken out and one added are all undone with the frame [A2, A5].
     fn save_frames(&mut self, saved: Local) {
-        for i in 0..self.layout.vars {
-            let slot = self.layout.var(i);
-            if matches!(slot.ty, Ty::Map(_)) {
-                let vals = self.load_slot(slot);
-                self.share_map(slot.ty, &vals);
-            }
+        if self.names.map_vars {
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::SHARE_FRAMES.into()),
+                args: vec![Operand::Local(CTX)],
+                results: vec![],
+            });
         }
         self.emit(Inst::Call {
             callee: Callee::Func(crate::SAVE_FRAMES.into()),

@@ -1,0 +1,10 @@
+a map of maps: 5 of 1
+a list, first: 5 of 1
+a list, last: 6 of 1
+a list, looped: 5 of 1
+an optional: 5 of 1
+a struct's field: 5 of 1
+taken from a list: 5 of 1
+taken from a map: 5 of 1
+changed: 95 of 1
+= 0

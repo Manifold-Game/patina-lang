@@ -1,0 +1,51 @@
+// `place op= e`, with a place that is an item of a list or an entry of a map: `e` is
+// worked out first, then the place is read and changed. What working `e` out did to
+// the list or the map stays.
+// run: call Shelf.go
+
+actor Shelf {
+    var order: [string] = ["ada", "bo", "cy"]
+    var xs: [int] = [1, 2, 3]
+    var m: [string: int] = [:]
+
+    on start { m["k"] = 1 }
+
+    fn grow() -> int {
+        xs.add(9)
+        xs[0] = 100
+        return 1000
+    }
+
+    fn poke() -> int {
+        m["k"] = 100
+        m["new"] = 5
+        return 1000
+    }
+
+    fn row() -> string {
+        var line = ""
+        for x in xs { line = "{line} {x}" }
+        return line
+    }
+
+    fn go() -> int {
+        // The last moved to the front: two are left.
+        order[0] = order.remove(at: order.count - 1) ?? "none"
+        print("{order.count} {order[0] ?? "?"} {order[1] ?? "?"}")
+        xs[1] = grow()
+        print("set:{row()}")
+        xs[0] += grow()
+        print("add:{row()}")
+        m["k", or: 0] += poke()
+        print("map: {m["k"] ?? -1} {m["new"] ?? -1}")
+        var held = ["k": 2.0]
+        held["k", or: 0.0] *= 3
+        held["j", or: 1.0] /= 4
+        print("scaled: {held["k"] ?? 0.0} {held["j"] ?? 0.0}")
+        var waits = [2s, 3s]
+        waits[0] *= 2
+        waits[1] /= 2
+        if (waits[0] ?? 0s) == 4s && (waits[1] ?? 0s) == 1500ms { print("times scaled") }
+        return xs.count
+    }
+}

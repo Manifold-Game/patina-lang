@@ -1,0 +1,8 @@
+first: 3
+last: 2
+most: 3
+least: 1
+first of none: none
+last of none: none
+most of none: none
+= 0

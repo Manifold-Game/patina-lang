@@ -1,0 +1,41 @@
+// A `var` flag tested again after an `if` that may have changed it is tested as it
+// is then: the first test says nothing of the second, whatever the flag held.
+// run: call Mind.go
+
+actor Mind {
+    fn act(targets: int, distance: int) -> string {
+        var near = false
+        if targets > 0 {
+            near = distance < 5
+        }
+        if near { return "attack" }
+        if targets > 0 { return "walk" }
+        return "idle"
+    }
+
+    // The same flag, starting `true`.
+    fn far(targets: int, distance: int) -> string {
+        var near = true
+        if targets > 0 {
+            near = distance < 5
+        }
+        if !near { return "walk" }
+        return "stay"
+    }
+
+    // What the flag guards can fail the run, and still does.
+    fn next(x: int, top: int) -> int {
+        var stop = false
+        if x < top {
+            stop = top < 0
+        }
+        if !stop { return x + 1 }
+        return 0
+    }
+
+    fn go() -> int {
+        print("{act(0, distance: 0)} {act(1, distance: 9)} {act(1, distance: 2)}")
+        print("{far(0, distance: 0)} {far(1, distance: 9)} {far(1, distance: 2)}")
+        return next(9223372036854775807, top: 3)
+    }
+}

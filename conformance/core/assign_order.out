@@ -1,0 +1,7 @@
+2 cy bo
+set: 100 1000 3 9
+add: 1100 1000 3 9 9
+map: 1100 5
+scaled: 6.0 0.25
+times scaled
+= 5

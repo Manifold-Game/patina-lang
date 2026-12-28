@@ -610,6 +610,9 @@ fn lower_all(
             .filter(|f| f.name == runtime::STR_EQ || f.name == runtime::INT_TO_STR),
     );
     module.functions.extend(patina_ir::maps::functions());
+    module
+        .functions
+        .push(patina_ir::maps::share_frames(&layouts));
     module.functions.extend(patina_ir::lists::functions());
     module.functions.extend(patina_ir::strings::functions());
     let maths = patina_ir::maths::functions(&mut module);

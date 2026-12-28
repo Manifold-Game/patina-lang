@@ -1,0 +1,9 @@
+// A setting's list is read and never changed.
+
+actor Pack {
+    let items: [int] = [1, 2]
+
+    fn go() {
+        items[0] = 9
+    }
+}

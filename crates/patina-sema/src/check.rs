@@ -1870,7 +1870,7 @@ impl Cx<'_> {
                 return None;
             }
             Some(_) if scales => {
-                let value = self.scale(Box::new(value), &place_name, op_tok);
+                let value = self.scale(Box::new(value), &format!("`{place_name}`"), op_tok);
                 return Some(self.assigned(through, place, op, *value, range));
             }
             Some(_) if place_ty.is_floating() => {
@@ -3250,7 +3250,7 @@ impl Cx<'_> {
                         "P0311",
                         value.range,
                         format!(
-                            "`{}` {verb} `{place}` by a plain number, but this is {what}",
+                            "`{}` {verb} {place} by a plain number, but this is {what}",
                             op.text
                         ),
                     )
@@ -5563,13 +5563,39 @@ impl Cx<'_> {
             let e = self.expr(*x, want);
             if want.is_none() && !e.ty.is_error() && e.ty != Ty::None {
                 want = Some(e.ty);
+                // `[none, 3]`: the `none` before it is of no type yet, and is held to
+                // the first item's as one after it is.
+                if let Some(none) = out.iter().find(|x: &&Expr| x.ty == Ty::None) {
+                    let (at, holds) = (none.range, e.ty.name(&self.cx));
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0301",
+                            at,
+                            "this list has a `none` in it, and nothing says its items may be missing",
+                        )
+                        .help(format!("write the type where it is kept: `[{holds}?]`"))
+                    }));
+                }
             }
             if let Some(w) = want {
                 self.expect(&e, w, "each item");
             }
             out.push(e);
         }
-        let item = want.unwrap_or(Ty::Error);
+        let Some(item) = want else {
+            // `[none]`: nothing in it says what may be missing.
+            if out.iter().all(|e: &Expr| e.ty == Ty::None) {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0906",
+                        range,
+                        "`none` alone doesn't say what this list holds",
+                    )
+                    .help("write the type where it is kept: `var scores: [int?] = [none]`")
+                }));
+            }
+            return error_expr(range);
+        };
         if item.is_unique() {
             let what = self.a(item);
             self.report(diag(|| {
@@ -10975,16 +11001,7 @@ impl Cx<'_> {
             match slot {
                 Some(e) => fields.push(e),
                 None => match sig.defaults.get(i).cloned().flatten() {
-                    // The default as a value of its own type, then as the field's (a
-                    // default for a `T?` field is there).
-                    Some(d) => {
-                        let want = shape.fields[i].1;
-                        let own = match d {
-                            Const::None => want,
-                            _ => want.inner().unwrap_or(want),
-                        };
-                        fields.push(self.coerce(const_expr(&d, own, range), want));
-                    }
+                    Some(d) => fields.push(const_expr(&d, shape.fields[i].1, range)),
                     // Its default is a mistake, reported where it is written.
                     None if stray || sig.broken.get(i) == Some(&true) => {
                         fields.push(error_expr(range))
@@ -13783,6 +13800,28 @@ impl Cx<'_> {
             }
         }
         let m = self.receiver(base);
+        // A list kept anywhere else (`p.items[0] = 4`, `bank.queue[0] = 4`, a
+        // setting's) is no place to change: said as an assignment to it is.
+        if m.ty.item().is_some() {
+            if let Some((_, _, name)) = self.place(base, None) {
+                let at = m.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0206",
+                        at,
+                        format!(
+                            "setting an item changes a list kept in a `var`, and `{name}` isn't one"
+                        ),
+                    )
+                    .help("keep it in a `var` first: `var parts = …`")
+                }));
+            }
+            self.args_alone(Some(args));
+            if let Some(v) = value {
+                self.expr(v, None);
+            }
+            return None;
+        }
         if let (Some((key_ty, value_ty)), false) = (
             m.ty.map_types(),
             matches!(m.kind, ExprKind::Var(_)) && op.is_none(),
@@ -13790,7 +13829,7 @@ impl Cx<'_> {
             return self.map_set_at(m, key_ty, value_ty, args, op, value, range);
         }
         let Some((var, key_ty, value_ty)) = self.map_of(&m) else {
-            if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) && m.ty.item().is_none() {
+            if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) {
                 let what = self.a(m.ty);
                 let at = m.range;
                 let string = m.ty == Ty::Str;
@@ -13860,45 +13899,17 @@ impl Cx<'_> {
             range: base.range(),
         };
         let index = self.list_index(args, range)?;
-        let bin = match op.map(|o| o.text.as_str()) {
-            None => None,
-            Some("+=") => Some(BinOp::Add),
-            Some("-=") => Some(BinOp::Sub),
-            Some("*=") if item == Ty::Int => Some(BinOp::Mul),
-            Some(_) => {
-                let (at, word, what) = (
-                    op.map_or(range, |o| o.range),
-                    op.map(|o| o.text.clone()).unwrap_or_default(),
-                    self.a(item),
-                );
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0305",
-                        at,
-                        format!("`{word}` doesn't work on an item of `{name}`, which holds {what}"),
-                    )
-                    .help("work the new value out and put it in: `xs[i] = …`")
-                }));
-                return None;
+        let (bin, value) = match op {
+            None => {
+                let value = self.expr(value?, Some(item));
+                self.expect(&value, item, "the item");
+                (None, value)
+            }
+            Some(op) => {
+                let (bin, value) = self.held_change(op, item, &format!("`{name}`"), value?)?;
+                (Some(bin), value)
             }
         };
-        if bin.is_some() && item != Ty::Int && !item.is_floating() && !item.is_error() {
-            let (at, word, what) = (
-                op.map_or(range, |o| o.range),
-                op.map(|o| o.text.clone()).unwrap_or_default(),
-                self.a(item),
-            );
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0305",
-                    at,
-                    format!("`{word}` works on numbers, but `{name}` holds {what}"),
-                )
-            }));
-            return None;
-        }
-        let value = self.expr(value?, Some(item));
-        self.expect(&value, item, "the item");
         Some(Stmt::Assign {
             place,
             op: None,
@@ -13914,6 +13925,60 @@ impl Cx<'_> {
             },
             range,
         })
+    }
+
+    /// `op e` on an item or an entry of type `ty` that `holder` holds: the operator,
+    /// and `e` as it takes it, by the rules of an assignment to a `var` of that type.
+    /// `*=` and `/=` scale a float or a quantity by a plain number; `/=` on an int is
+    /// refused, since it gives a float [C6, B8].
+    fn held_change(
+        &mut self,
+        op: &SyntaxToken,
+        ty: Ty,
+        holder: &str,
+        value: ast::Expr<'_>,
+    ) -> Option<(BinOp, Expr)> {
+        let bin = match op.text.as_str() {
+            "+=" => BinOp::Add,
+            "-=" => BinOp::Sub,
+            "*=" => BinOp::Mul,
+            _ => BinOp::FDiv,
+        };
+        let scales = matches!(bin, BinOp::Mul | BinOp::FDiv) && ty.is_floating();
+        let given = self.expr(value, (!scales).then_some(ty));
+        if ty.is_error() {
+            return None;
+        }
+        if ty != Ty::Int && !ty.is_floating() {
+            let what = self.a(ty);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0305",
+                    op.range,
+                    format!("`{}` works on numbers, and {holder} holds {what}", op.text),
+                )
+            }));
+            return None;
+        }
+        if bin == BinOp::FDiv && !scales {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0304",
+                    op.range,
+                    "`/=` divides exactly, which gives a float, and an int can't hold one",
+                )
+                .help("for whole-number division, work it out with `div` and put it in with `=`")
+            }));
+            return None;
+        }
+        if scales {
+            return Some((bin, *self.scale(Box::new(given), holder, op)));
+        }
+        let mut given = given;
+        if !self.coerce_zero(&mut given, ty) {
+            self.expect(&given, ty, "the value");
+        }
+        Some((bin, given))
     }
 
     /// `xs.insert(v, at: i)` and `xs.remove(at: i)` on a list kept in a `var`
@@ -14047,12 +14112,6 @@ impl Cx<'_> {
                 range,
             }));
         };
-        let bin = match op.text.as_str() {
-            "+=" => BinOp::Add,
-            "-=" => BinOp::Sub,
-            "*=" => BinOp::Mul,
-            _ => BinOp::FDiv,
-        };
         let (key, or) = self.map_key_or(args, key_ty, value_ty, range)?;
         let Some(or) = or else {
             let (at, word) = (op.range, op.text.clone());
@@ -14066,20 +14125,7 @@ impl Cx<'_> {
             }));
             return None;
         };
-        if value_ty != Ty::Int && !value_ty.is_floating() {
-            let (at, word, what) = (op.range, op.text.clone(), self.a(value_ty));
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0305",
-                    at,
-                    format!("`{word}` works on numbers, and this map holds {what}"),
-                )
-            }));
-            return None;
-        }
-        let x = self.expr(value?, Some(value_ty));
-        self.expect(&x, value_ty, "the value");
-        // The key once, in a local no source names.
+        // The key once, in a local no source names, and before the value.
         let at = key.range;
         let held = self.declare("key#", key_ty, false, at, None);
         self.pending.push(Stmt::Let {
@@ -14087,6 +14133,28 @@ impl Cx<'_> {
             init: key,
             range: at,
         });
+        let (bin, x) = self.held_change(op, value_ty, "this map", value?)?;
+        // The value before the entry is read: what working it out did to the map
+        // stays (`x op= e` works `e` out first). A value written out changes nothing.
+        let x = if matches!(
+            x.kind,
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Local(_) | ExprKind::Error
+        ) {
+            x
+        } else {
+            let (at, ty) = (x.range, x.ty);
+            let given = self.declare("value#", ty, false, at, None);
+            self.pending.push(Stmt::Let {
+                local: given,
+                init: x,
+                range: at,
+            });
+            Expr {
+                kind: ExprKind::Local(given),
+                ty,
+                range: at,
+            }
+        };
         let read_key = || Expr {
             kind: ExprKind::Local(held),
             ty: key_ty,
@@ -17157,8 +17225,20 @@ fn put_first(rest: &mut Vec<Expr>, first: Box<Expr>) {
     rest.insert(0, *first);
 }
 
-/// A constant as an expression: a parameter's default.
+/// A constant as an expression of type `ty`: a parameter's, a field's or a case
+/// value's default. For a `T?` it is there, unless it is `none`.
 fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
+    if let Ty::Opt(inner) = ty
+        && !matches!(c, Const::None)
+    {
+        let value = const_expr(c, *inner, range);
+        let kind = if inner.has_niche() {
+            value.kind
+        } else {
+            ExprKind::Some(Box::new(value))
+        };
+        return Expr { kind, ty, range };
+    }
     let kind = match c {
         Const::Int(n) => ExprKind::Int(*n),
         Const::Bool(b) => ExprKind::Bool(*b),
@@ -17169,7 +17249,7 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
         // A case with its values, each in the case's order [Q45].
         Const::Case(i, values) => ExprKind::CaseValue {
             case: *i,
-            args: match ty.inner().unwrap_or(ty) {
+            args: match ty {
                 Ty::Payload(p) => values
                     .iter()
                     .zip(p.cases.get(usize::from(*i)).map_or(&[][..], |c| &c.1[..]))
@@ -17178,10 +17258,29 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
                 _ => Vec::new(),
             },
         },
-        // (No parameter's default is a map, a list or a struct.)
-        Const::Part(_) | Const::None | Const::Empty | Const::List(_) | Const::Struct(_) => {
-            ExprKind::None
+        Const::Empty if ty.map_types().is_some() => ExprKind::EmptyMap,
+        Const::Empty => ExprKind::EmptyList,
+        Const::List(items) if items.is_empty() => ExprKind::EmptyList,
+        Const::List(items) => {
+            let item = ty.item().unwrap_or(Ty::Error);
+            ExprKind::ListOf(items.iter().map(|v| const_expr(v, item, range)).collect())
         }
+        Const::Struct(values) => {
+            let shape = match ty {
+                Ty::Struct(s) => s.fields.clone(),
+                _ => Vec::new(),
+            };
+            ExprKind::StructLit {
+                fields: values
+                    .iter()
+                    .zip(&shape)
+                    .map(|(v, (_, t))| const_expr(v, *t, range))
+                    .collect(),
+                order: (0..shape.len()).collect(),
+            }
+        }
+        // (No default is a part of a model: only a setting names one.)
+        Const::Part(_) | Const::None => ExprKind::None,
     };
     Expr { kind, ty, range }
 }

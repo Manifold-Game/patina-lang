@@ -1,0 +1,44 @@
+// A2: a failed call undoes what it did to the maps of every unit it changed, not only
+// of the one that called it: a purchase that fails leaves the shop's stock alone.
+// run: call Player.go
+
+enum No { poor }
+
+actor Ledger {
+    var sold: [string: int] = [:]
+
+    pub fn note(k: string) { sold[k, or: 0] += 1 }
+
+    pub fn of(k: string) -> int { return sold[k] ?? 0 }
+}
+
+actor Shop {
+    needs ledger: Ledger
+    var stock: [string: int] = [:]
+
+    on start { stock["sword"] = 3 }
+
+    pub fn sell(k: string, gold: int) fails No {
+        stock[k] = (stock[k] ?? 0) - 1
+        stock["mark"] = 1
+        ledger.note(k)
+        if gold < 10 { fail .poor }
+    }
+
+    pub fn show() {
+        print("stock {stock["sword"] ?? -1} of {stock.count}, sold {ledger.of("sword")}")
+    }
+}
+
+actor Player {
+    needs shop: Shop
+
+    fn go() {
+        shop.sell("sword", gold: 2) ?? print("too poor")
+        shop.show()
+        shop.sell("sword", gold: 20) ?? print("too poor")
+        shop.show()
+        shop.sell("sword", gold: 3) ?? print("too poor")
+        shop.show()
+    }
+}

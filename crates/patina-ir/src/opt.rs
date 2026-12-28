@@ -467,7 +467,7 @@ impl Env {
     fn holds_when(&self, k: u32, truth: bool) -> Option<BTreeSet<Fact>> {
         match (self.vals.get(&k), truth) {
             (Some(Operand::I32(0)), true) => return None,
-            (Some(Operand::I32(_)), false) => return None,
+            (Some(Operand::I32(n)), false) if *n != 0 => return None,
             _ => {}
         }
         let mut set = self.facts.clone();
