@@ -891,10 +891,7 @@ impl Walk<'_> {
                 WaitKind::First(arms) => {
                     let k = e.range.start;
                     let mut extra = Vec::new();
-                    let calls = arms
-                        .iter()
-                        .filter(|a| matches!(a.trigger, Trigger::Call(_)))
-                        .count();
+                    let of_calls = patina_sema::thir::race_of_calls(arms);
                     for (a, arm) in arms.iter().enumerate() {
                         match &arm.trigger {
                             Trigger::Time(x) => {
@@ -907,7 +904,7 @@ impl Walk<'_> {
                                         self.expr(x);
                                     }
                                 }
-                                if calls > 1 {
+                                if of_calls {
                                     let a = a as u32;
                                     extra.push(Live::Hidden(Hidden::RaceCallAt(k, a)));
                                     extra.push(Live::Hidden(Hidden::RaceCallEvery(k, a)));

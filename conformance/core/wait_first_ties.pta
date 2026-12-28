@@ -1,0 +1,72 @@
+// Arms of a `wait first` that happen at the same tick: the first one listed wins,
+// whatever each arm waits for. A losing call is cancelled where it waits, so only its
+// `defer`s run.
+// run: ticks 40
+
+actor Race {
+    fn job(name: string, d: time) -> int {
+        defer { print("  {name} over") }
+        wait d
+        print("  {name} done")
+        return 7
+    }
+
+    fn twice(name: string) {
+        defer { print("  {name} over") }
+        wait 0.3s
+        print("  {name} half way")
+        wait 0.3s
+        print("  {name} done")
+    }
+
+    fn go() {
+        let calls = wait first {
+            job("a", d: 0.3s) => 1
+            job("b", d: 0.3s) => 2
+            job("c", d: 0.3s) => 3
+        }
+        print("calls: {calls}")
+        let later = wait first {
+            job("a", d: 0.4s) => 1
+            job("b", d: 0.3s) => 2
+            job("c", d: 0.3s) => 3
+        }
+        print("later: {later}")
+        let call = wait first {
+            job("a", d: 0.3s) => 1
+            0.3s => 2
+        }
+        print("call before a time: {call}")
+        let timed = wait first {
+            0.3s => 1
+            job("a", d: 0.3s) => 2
+        }
+        print("time before a call: {timed}")
+        let between = wait first {
+            job("a", d: 0.3s) => 1
+            until clock.now() >= 15 => 2
+            job("b", d: 0.3s) => 3
+        }
+        print("between: {between} at {clock.now()}")
+        let part = wait first {
+            twice("a") => 1
+            0.3s => 2
+        }
+        print("part way: {part}")
+        let nested = wait first {
+            inner() => 1
+            0.3s => 2
+        }
+        print("nested: {nested}")
+    }
+
+    fn inner() {
+        let won = wait first {
+            job("in a", d: 0.3s) => 1
+            job("in b", d: 0.3s) => 2
+        }
+        print("  inner: {won}")
+    }
+
+    on start { start go() }
+}

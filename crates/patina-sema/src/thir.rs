@@ -1588,6 +1588,17 @@ pub struct RaceArm {
     pub value: Option<Expr>,
 }
 
+/// Whether a `wait first` has a call written before another of its arms. Such a call
+/// wins a tie with the arm after it, so the race keeps each call's place and resumes
+/// it before it knows whether it lost; a race whose one call is its last arm has
+/// nothing to keep but when that call is due.
+pub fn race_of_calls(arms: &[RaceArm]) -> bool {
+    let first = arms
+        .iter()
+        .position(|a| matches!(a.trigger, Trigger::Call(_)));
+    first.is_some_and(|i| i + 1 < arms.len())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Trigger {
     /// `7s =>`.

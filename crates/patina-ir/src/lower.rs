@@ -11610,26 +11610,27 @@ impl Lw<'_> {
 
     /// `wait first { … }`: the first arm to happen wins; a losing call is
     /// cancelled, so its `defer`s run [O4]. A call has happened only when it
-    /// returns, so time and `until` arms are checked before the call, at the start
-    /// as at each resume: an arm that already holds when the race starts wins
-    /// before the call's first line runs, and costs no tick. Among arms that have
-    /// happened, the first written wins.
+    /// returns: an arm that already holds when the race starts wins before the call's
+    /// first line runs, and costs no tick. Among arms that have happened, the first
+    /// written wins.
     fn race(&mut self, e: &TE, arms: &[patina_sema::thir::RaceArm]) -> Vec<Operand> {
         // The arms' bodies are lowered from a small frame of their own: they nest.
         let (win, outs) = self.race_wait(e, arms);
         self.race_arms(arms, win, outs)
     }
 
-    /// A race of two calls or more [O4], up to a winner (`win`) and the race's
-    /// value. The calls start in written order; one that returns at once has
-    /// happened, and the later ones don't start. Paused, each call's frames sit
-    /// on the task's stack after the race's own, in the reverse of the order they
-    /// paused in: a pass handles the calls in the order their frames sit (kept
-    /// in `RaceCallPos`, counted in `RaceCallFrames`), resuming a call that is
-    /// due, keeping the frames of one that is not (`keep_next`), and resuming one
-    /// that lost to be cancelled, so its `defer`s run. One that paused again in a
-    /// pass and then lost is rewound (`rewind`) to be cancelled. Among calls that
-    /// returned in one pass, the first written wins.
+    /// A race with a call written before another arm ([`patina_sema::thir::race_of_calls`])
+    /// [O4], up to a winner (`win`) and the race's value. The calls start in written
+    /// order; one that returns at once has happened, and the later ones don't start.
+    /// Paused, each call's frames sit on the task's stack after the race's own (its
+    /// place kept in `RaceCallPos`, its frames counted in `RaceCallFrames`), in the
+    /// reverse of the order they paused in, which is the written order: a pass puts
+    /// them in the written order, then handles each call in turn, resuming one that is
+    /// due, keeping the frames of one that is not (`keep_next`), and resuming one that
+    /// lost to an arm before it to be cancelled, so its `defer`s run. One that a later
+    /// arm beats is resumed first when it is due, as it wins a tie; one that paused
+    /// again, or was kept, and then lost is rewound (`rewind`) to be cancelled. So
+    /// among the arms that happened in one pass, the first written wins.
     fn race_wait_calls(
         &mut self,
         e: &TE,
@@ -11725,14 +11726,32 @@ impl Lw<'_> {
                 results,
             });
         };
+        // Whether call `j` was paused when the race last was.
+        let paused = |s: &mut Self, slot: &Slot| {
+            s.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::GeS,
+                    ValTy::I64,
+                    Operand::Local(slot.pos),
+                    Operand::I64(0),
+                ),
+            )
+        };
+        let frames = |s: &mut Self, slot: &Slot| {
+            s.set(
+                ValTy::I32,
+                Expr::Un(UnOp::Wrap, ValTy::I64, Operand::Local(slot.frames)),
+            )
+        };
         // Resume call `j` to be cancelled: it unwinds where it waits.
         let cancel = |s: &mut Self, slot: &Slot| {
             rt(s, task_rt::SET_CANCELLING, vec![Operand::I32(1)], vec![]);
             call(s, slot, 1, slot.zeros.clone());
             rt(s, task_rt::SET_CANCELLING, vec![Operand::I32(0)], vec![]);
         };
-        // After calling `j` (frames pushed from `mark`): it returned, and won if
-        // nothing has; or it paused, and is counted in this pass's order.
+        // After calling `j` (frames pushed from `mark`): it returned, and won over any
+        // arm after it; or it paused, and is counted in this pass's order.
         let after = |s: &mut Self, slot: &Slot, mark: Local| {
             let returned = s.set(
                 ValTy::I32,
@@ -11776,17 +11795,7 @@ impl Lw<'_> {
             s.emit(Inst::Set(slot.at, Expr::Op(Operand::Local(a))));
             s.emit(Inst::Set(slot.every, Expr::Op(Operand::Local(ev))));
             let paused = s.out.pop().expect("the pause");
-            // A call that returned after another arm won this pass ran to its end:
-            // the first written stays the winner.
-            let free = s.set(
-                ValTy::I32,
-                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
-            );
-            let first = s.set(
-                ValTy::I32,
-                Expr::Bin(BinOp::And, ValTy::I32, returned.clone(), free),
-            );
-            s.emit_if(first, won, vec![]);
+            s.emit_if(returned.clone(), won, vec![]);
             let again = s.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, returned));
             s.emit_if(again, paused, vec![]);
         };
@@ -11805,10 +11814,7 @@ impl Lw<'_> {
                         ),
                     );
                     s.out.push(Vec::new());
-                    let frames = s.set(
-                        ValTy::I32,
-                        Expr::Un(UnOp::Wrap, ValTy::I64, Operand::Local(slot.frames)),
-                    );
+                    let frames = frames(s, slot);
                     rt(s, task_rt::REWIND, vec![frames], vec![]);
                     cancel(s, slot);
                     let then = s.out.pop().expect("the unwind");
@@ -11954,22 +11960,12 @@ impl Lw<'_> {
             let c = self.temp(ValTy::I32);
             rt(self, task_rt::CANCELLING, vec![], vec![c]);
             self.out.push(Vec::new());
-            for p in 0..n {
-                for slot in &slots {
-                    let here = self.set(
-                        ValTy::I32,
-                        Expr::Bin(
-                            BinOp::Eq,
-                            ValTy::I64,
-                            Operand::Local(slot.pos),
-                            Operand::I64(p),
-                        ),
-                    );
-                    self.out.push(Vec::new());
-                    call(self, slot, 1, slot.zeros.clone());
-                    let then = self.out.pop().expect("the unwind");
-                    self.emit_if(here, then, vec![]);
-                }
+            for slot in slots.iter().rev() {
+                let here = paused(self, slot);
+                self.out.push(Vec::new());
+                call(self, slot, 1, slot.zeros.clone());
+                let then = self.out.pop().expect("the unwind");
+                self.emit_if(here, then, vec![]);
             }
             self.run_all_defers();
             self.leave(2);
@@ -11982,91 +11978,106 @@ impl Lw<'_> {
         for slot in &slots {
             self.emit(Inst::Set(slot.order, Expr::Op(Operand::I32(-1))));
         }
-        for p in 0..n {
-            for slot in &slots {
-                let here = self.set(
+        // The paused calls' frames put in the order the calls are written, the last
+        // written's first as they sit: each call's kept, then all of them rewound.
+        let all = self.temp(ValTy::I32);
+        self.emit(Inst::Set(all, Expr::Op(Operand::I32(0))));
+        for slot in slots.iter().rev() {
+            let here = paused(self, slot);
+            self.out.push(Vec::new());
+            let its = frames(self, slot);
+            rt(self, task_rt::KEEP_NEXT, vec![its.clone()], vec![]);
+            self.emit(Inst::Set(
+                all,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(all), its),
+            ));
+            let then = self.out.pop().expect("the keep");
+            self.emit_if(here, then, vec![]);
+        }
+        rt(self, task_rt::REWIND, vec![Operand::Local(all)], vec![]);
+        for slot in &slots {
+            let here = paused(self, slot);
+            self.out.push(Vec::new());
+            {
+                // An arm before it won.
+                let some = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+                );
+                let before = self.set(
                     ValTy::I32,
                     Expr::Bin(
-                        BinOp::Eq,
-                        ValTy::I64,
-                        Operand::Local(slot.pos),
-                        Operand::I64(p),
+                        BinOp::LtS,
+                        ValTy::I32,
+                        Operand::Local(win),
+                        Operand::I32(slot.arm as i32),
                     ),
                 );
+                let lost = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, some, before));
                 self.out.push(Vec::new());
-                {
-                    let lost = self.set(
+                cancel(self, slot);
+                let lose = self.out.pop().expect("the loss");
+                // Due: its time has come, or it waits on more than time.
+                self.out.push(Vec::new());
+                let set = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::GeS,
+                        ValTy::I64,
+                        Operand::Local(slot.at),
+                        Operand::I64(0),
+                    ),
+                );
+                let come = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(slot.at)),
+                );
+                let timed = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, set, come));
+                let due = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Or, ValTy::I32, timed, Operand::Local(slot.every)),
+                );
+                // A call paused with no time and not every tick waits on a
+                // signal (another mod's call that waits, `call-waiting`): the
+                // signal wakes the task, not the call, so the call is resumed
+                // whenever the race is, and takes its answer or pauses again
+                // [X4, M3; lists-seams S5].
+                let untimed = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::LtS,
+                        ValTy::I64,
+                        Operand::Local(slot.at),
+                        Operand::I64(0),
+                    ),
+                );
+                let due = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, due, untimed));
+                self.out.push(Vec::new());
+                let mark = self.temp(ValTy::I32);
+                rt(self, task_rt::PUSHED, vec![], vec![mark]);
+                call(self, slot, 1, slot.zeros.clone());
+                after(self, slot, mark);
+                let resume = self.out.pop().expect("the resume");
+                self.out.push(Vec::new());
+                let frames = frames(self, slot);
+                rt(self, task_rt::KEEP_NEXT, vec![frames], vec![]);
+                self.emit(Inst::Set(slot.order, Expr::Op(Operand::Local(pcount))));
+                self.emit(Inst::Set(
+                    pcount,
+                    Expr::Bin(
+                        BinOp::Add,
                         ValTy::I32,
-                        Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
-                    );
-                    self.out.push(Vec::new());
-                    cancel(self, slot);
-                    let lose = self.out.pop().expect("the loss");
-                    // Due: its time has come, or it waits on more than time.
-                    self.out.push(Vec::new());
-                    let set = self.set(
-                        ValTy::I32,
-                        Expr::Bin(
-                            BinOp::GeS,
-                            ValTy::I64,
-                            Operand::Local(slot.at),
-                            Operand::I64(0),
-                        ),
-                    );
-                    let come = self.set(
-                        ValTy::I32,
-                        Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(slot.at)),
-                    );
-                    let timed = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, set, come));
-                    let due = self.set(
-                        ValTy::I32,
-                        Expr::Bin(BinOp::Or, ValTy::I32, timed, Operand::Local(slot.every)),
-                    );
-                    // A call paused with no time and not every tick waits on a
-                    // signal (another mod's call that waits, `call-waiting`): the
-                    // signal wakes the task, not the call, so the call is resumed
-                    // whenever the race is, and takes its answer or pauses again
-                    // [X4, M3; lists-seams S5].
-                    let untimed = self.set(
-                        ValTy::I32,
-                        Expr::Bin(
-                            BinOp::LtS,
-                            ValTy::I64,
-                            Operand::Local(slot.at),
-                            Operand::I64(0),
-                        ),
-                    );
-                    let due = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, due, untimed));
-                    self.out.push(Vec::new());
-                    let mark = self.temp(ValTy::I32);
-                    rt(self, task_rt::PUSHED, vec![], vec![mark]);
-                    call(self, slot, 1, slot.zeros.clone());
-                    after(self, slot, mark);
-                    let resume = self.out.pop().expect("the resume");
-                    self.out.push(Vec::new());
-                    let frames = self.set(
-                        ValTy::I32,
-                        Expr::Un(UnOp::Wrap, ValTy::I64, Operand::Local(slot.frames)),
-                    );
-                    rt(self, task_rt::KEEP_NEXT, vec![frames], vec![]);
-                    self.emit(Inst::Set(slot.order, Expr::Op(Operand::Local(pcount))));
-                    self.emit(Inst::Set(
-                        pcount,
-                        Expr::Bin(
-                            BinOp::Add,
-                            ValTy::I32,
-                            Operand::Local(pcount),
-                            Operand::I32(1),
-                        ),
-                    ));
-                    let keep = self.out.pop().expect("the keep");
-                    self.emit_if(due, resume, keep);
-                    let go_on = self.out.pop().expect("the pass");
-                    self.emit_if(lost, lose, go_on);
-                }
-                let then = self.out.pop().expect("the place");
-                self.emit_if(here, then, vec![]);
+                        Operand::Local(pcount),
+                        Operand::I32(1),
+                    ),
+                ));
+                let keep = self.out.pop().expect("the keep");
+                self.emit_if(due, resume, keep);
+                let go_on = self.out.pop().expect("the pass");
+                self.emit_if(lost, lose, go_on);
             }
+            let then = self.out.pop().expect("the place");
+            self.emit_if(here, then, vec![]);
         }
         let won = self.set(
             ValTy::I32,
@@ -12157,7 +12168,7 @@ impl Lw<'_> {
             .filter(|(_, a)| matches!(a.trigger, Trigger::Call(_)))
             .map(|(i, _)| i)
             .collect();
-        if calls.len() > 1 {
+        if patina_sema::thir::race_of_calls(arms) {
             return self.race_wait_calls(e, arms, &calls);
         }
         let k = self.site_at(e);
