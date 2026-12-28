@@ -40,6 +40,8 @@ mod section;
 mod signals;
 mod waits;
 
+use std::collections::BTreeMap;
+
 use patina_host::BindingId;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
@@ -216,6 +218,24 @@ pub fn prefix(name: &str) -> i64 {
     i64::from(h) << 32
 }
 
+/// Each of `names`' [`prefix`], no two alike: of names that hash alike, the first in
+/// the order of the alphabet has its hash and each later one the next number free.
+pub fn prefixes(names: &[&str]) -> Vec<i64> {
+    let mut sorted: Vec<&str> = names.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut taken: BTreeMap<i64, &str> = BTreeMap::new();
+    for name in sorted {
+        let mut p = prefix(name);
+        while taken.contains_key(&p) {
+            p = (p + (1 << 32)) & i64::MAX;
+        }
+        taken.insert(p, name);
+    }
+    let of: BTreeMap<&str, i64> = taken.into_iter().map(|(p, n)| (n, p)).collect();
+    names.iter().map(|n| of[n]).collect()
+}
+
 impl<'a> Paused<'a> {
     /// The paused calls of a mod whose bodies are `bodies`: `None` when none of its
     /// code waits. A mod whose code waits on a host that resumes nothing is refused.
@@ -283,10 +303,11 @@ impl<'a> Paused<'a> {
                 );
             }
         };
+        let names: Vec<&str> = units.iter().map(|u| u.name.as_str()).collect();
         let prefixes = m.data(
-            units
-                .iter()
-                .flat_map(|u| prefix(&u.name).to_le_bytes())
+            prefixes(&names)
+                .into_iter()
+                .flat_map(i64::to_le_bytes)
                 .collect::<Vec<u8>>(),
         );
         Ok(Some(Paused {

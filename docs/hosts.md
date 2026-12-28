@@ -690,7 +690,8 @@ it adds is time:
 
 A started call's first stretch runs in a resume, never inside the run that started it.
 A task's id hashes its unit's name into the high 32 bits and counts the unit's starts in
-the low, so ids survive a save and never repeat. Each kept frame names its function, its
+the low, so ids survive a save and never repeat. Units of one mod whose names hash alike
+get a number each. Each kept frame names its function, its
 place and its shape: a build that no longer has that place drops the call when the state
 is loaded, and tells the host its wake again.
 
