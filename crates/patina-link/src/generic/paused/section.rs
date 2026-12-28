@@ -7,7 +7,8 @@
 //! - the unit's count of starts (`u32`), then how many tasks (`u32`);
 //! - each task: its id (`i64`), the tick it is due (`i64`, -1 for none), whether it
 //!   waits every resume, is cancelled and has not run, and whether an event part
-//!   follows (a byte each), and how many frames (`u32`);
+//!   follows (a byte each), how many frames (`u32`), and its place in the order the
+//!   handle's tasks were started (`i64`), whichever of its units started them;
 //! - its event part, when it has one: what it waits for of events and the event
 //!   that woke it ([`super::waits::encode_part`]);
 //! - each frame, outermost first: its function (`u32`), site (`u32`) and layout
@@ -19,7 +20,9 @@
 use patina_ir::build::{FnBuilder, i32c, l};
 use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Operand, UnOp, ValTy, runtime};
 
-use super::{AT, CANCELLED, COUNT, EVERY, FRAMES, FRESH, ID, KNOWN, PUSH, Paused, UNIT, waits};
+use super::{
+    AT, CANCELLED, COUNT, EVERY, FRAMES, FRESH, ID, KNOWN, PLACE, Paused, SEQ, UNIT, waits,
+};
 use crate::tasks::{FRAME, MAX_FRAMES};
 
 /// `patina.generic.tasks.decode(unit, bytes, end)`: unit `unit`'s section, from
@@ -30,7 +33,7 @@ pub(in crate::generic) const DECODE: &str = "patina.generic.tasks.decode";
 pub(in crate::generic) const ENCODE: &str = "patina.generic.tasks.encode";
 
 /// A task's bytes before its frames.
-const TASK_HEAD: i32 = 24;
+const TASK_HEAD: i32 = 32;
 /// A frame's bytes before its locals.
 const FRAME_HEAD: i32 = 20;
 
@@ -69,6 +72,7 @@ pub(super) fn decode(p: &Paused<'_>) -> Function {
         let fresh = b.load(MemTy::U8, l(q), 18);
         let has_part = b.load(MemTy::U8, l(q), 19);
         let nframes = b.load(MemTy::I32, l(q), 20);
+        let seq = b.load(MemTy::I64, l(q), 24);
         b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(TASK_HEAD)));
         let part = waits::decode_part(b, has_part, q, end, bad);
         b.emit(Inst::BrIf(l(bad), 1));
@@ -117,7 +121,7 @@ pub(super) fn decode(p: &Paused<'_>) -> Function {
         b.emit(Inst::BrIf(l(bad), 1));
         b.if_(l(known), |b| {
             b.assign(kept, Expr::Bin(BinOp::Add, ValTy::I32, l(kept), i32c(1)));
-            let rec = b.call_fn(PUSH, vec![], &[ValTy::I32])[0];
+            let rec = b.call_fn(PLACE, vec![l(seq)], &[ValTy::I32])[0];
             Paused::fill(
                 b,
                 rec,
@@ -193,6 +197,8 @@ pub(super) fn encode(p: &Paused<'_>) -> Function {
             b.store(MemTy::U8, l(q), 19, l(has));
             let n = b.load(MemTy::I32, l(rec), COUNT);
             b.store(MemTy::I32, l(q), 20, l(n));
+            let seq = b.load(MemTy::I64, l(rec), SEQ);
+            b.store(MemTy::I64, l(q), 24, l(seq));
             b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(TASK_HEAD)));
             b.if_(l(has), |b| waits::encode_part(b, rec, q));
             each_frame(b, rec, |b, e| {

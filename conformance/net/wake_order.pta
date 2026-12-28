@@ -1,0 +1,27 @@
+// Two parts of one node wait, and both are due on one beat: they go on in the order
+// they were started, not the order the parts are written in.
+// run: node 1 P0 P1, beats 5
+
+part P0 {
+    fn wake() {
+        wait 0.3s
+        log.line("the first part's, started second")
+    }
+
+    on beat {
+        if clock.now() == 1 {
+            start wake()
+        }
+    }
+}
+
+part P1 {
+    fn wake() {
+        wait 0.4s
+        log.line("the second part's, started first")
+    }
+
+    on start {
+        start wake()
+    }
+}

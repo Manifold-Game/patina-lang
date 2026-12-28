@@ -1089,6 +1089,15 @@ impl HostPrelude {
         Some((a, b))
     }
 
+    /// The conserved amount the mod holds under `held` (`Coins`, or `beltworks.Coins`
+    /// when the bare name is another's too): its place in [`Self::conserved_names`].
+    pub fn conserved_kind(&self, held: &str) -> Option<u16> {
+        self.conserved_names
+            .iter()
+            .position(|a| a == held)
+            .map(|i| i as u16)
+    }
+
     /// Why no type is called `name`, when two dependencies both have one [X1].
     pub fn clash(&self, name: &str) -> Option<(&str, &str)> {
         self.clashes
@@ -1855,6 +1864,86 @@ fn was_twice(old: &patina_syntax::SyntaxToken) -> Diagnostic {
     .help("a value saved under an old name becomes one thing: keep the `was` where it belongs")
 }
 
+/// The mod's type table [X1; the owner's decision, 2026-12-04]: a dependency's type,
+/// or its conserved amount, whose bare name another dependency or the mod itself also
+/// declares is held under its mod's name (`beltworks.Speed`)
+/// ([`HostPrelude::held_types`]). The mod's code names it qualified or through an
+/// `import`, and its own surface names it bare. One the host's name keeps out stays out,
+/// as before. Gives the names the mod's own files declare, and each dependency's, with
+/// its mod.
+pub fn hold_types<'a>(
+    prelude: &mut HostPrelude,
+    all: &[TypeFile<'a>],
+) -> (Vec<String>, Vec<(&'a str, String)>) {
+    // The host's words, apart from the prelude this fills in.
+    let surface = prelude.surface.clone();
+    let host = Words(&surface);
+    // The names the mod's own files declare: a dependency's type of the same name
+    // is left out, without a word.
+    let own_names: Vec<String> = all
+        .iter()
+        .filter(|f| f.origin.is_none())
+        .filter_map(|f| ast::SourceFile::cast(f.tree))
+        .flat_map(|sf| {
+            sf.enums()
+                .filter_map(|e| e.name())
+                .chain(sf.structs().filter_map(|s| s.name()))
+                .chain(sf.traits().filter_map(|t| t.name()))
+                // A type alias's name is the mod's own too [F12].
+                .chain(sf.type_aliases().filter_map(|a| a.name()))
+                .chain(
+                    host.items(sf, crate::surface::KindClass::Conserved)
+                        .filter_map(|a| a.name()),
+                )
+                .map(|n| n.text.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut dep_types: Vec<(&str, String)> = Vec::new();
+    for f in all {
+        let (Some(origin), Some(sf)) = (f.origin, ast::SourceFile::cast(f.tree)) else {
+            continue;
+        };
+        prelude
+            .type_files
+            .insert(f.path.to_string(), origin.to_string());
+        for n in sf
+            .enums()
+            .filter_map(|e| e.name())
+            .chain(sf.structs().filter_map(|s| s.name()))
+            .chain(sf.traits().filter_map(|t| t.name()))
+            .chain(
+                host.items(sf, crate::surface::KindClass::Conserved)
+                    .filter_map(|a| a.name()),
+            )
+        {
+            if !dep_types.iter().any(|(o, x)| *o == origin && *x == n.text) {
+                dep_types.push((origin, n.text.clone()));
+            }
+        }
+    }
+    for (origin, name) in &dep_types {
+        let mut others = dep_types.iter().filter(|(o, x)| x == name && o != origin);
+        let own = own_names.contains(name);
+        let other = others.next();
+        if (own || other.is_some()) && prelude.ty(name).is_none() {
+            prelude.held_types.insert(
+                (origin.to_string(), name.clone()),
+                format!("{origin}.{name}"),
+            );
+            // Two dependencies with the name, and the bare name is neither's.
+            if let (Some((o, _)), false) = (other, own)
+                && prelude.clash(name).is_none()
+            {
+                prelude
+                    .clashes
+                    .push((name.clone(), origin.to_string(), o.to_string()));
+            }
+        }
+    }
+    (own_names, dep_types)
+}
+
 /// [`declare_types`], with the surfaces of the mod's dependencies among the files
 /// [X1]. A dependency's types are in scope by their bare names. The mod's own
 /// names win, so adding a dependency never changes existing code; a name two
@@ -1875,23 +1964,6 @@ pub fn declare_types_from(
         all.iter().map(|f| (f.path, f.tree)).collect();
     let files = &files[..];
     let origin_of = |file: &str| all.iter().find(|f| f.path == file).and_then(|f| f.origin);
-    // The names the mod's own files declare: a dependency's type of the same name
-    // is left out, without a word.
-    let own_names: Vec<String> = all
-        .iter()
-        .filter(|f| f.origin.is_none())
-        .filter_map(|f| ast::SourceFile::cast(f.tree))
-        .flat_map(|sf| {
-            sf.enums()
-                .filter_map(|e| e.name())
-                .chain(sf.structs().filter_map(|s| s.name()))
-                .chain(sf.traits().filter_map(|t| t.name()))
-                // A type alias's name is the mod's own too [F12].
-                .chain(sf.type_aliases().filter_map(|a| a.name()))
-                .map(|n| n.text.clone())
-                .collect::<Vec<_>>()
-        })
-        .collect();
     // The mod's own structs: an old name can't be one of these [Q7]. A dependency's
     // struct of the name is no matter: the mod's own names win [X1].
     let own_structs: Vec<String> = all
@@ -1905,40 +1977,7 @@ pub fn declare_types_from(
                 .collect::<Vec<_>>()
         })
         .collect();
-    // The mod's type table [X1; the owner's decision, 2026-12-04]: a dependency's
-    // type whose bare name another dependency or the mod itself also declares is held
-    // under its mod's name (`beltworks.Speed`). The mod's code names it qualified or
-    // through an `import`, and its own surface names it bare. One the host's name
-    // keeps out stays out, as before.
-    let mut dep_types: Vec<(&str, String)> = Vec::new();
-    for f in all {
-        let (Some(origin), Some(sf)) = (f.origin, ast::SourceFile::cast(f.tree)) else {
-            continue;
-        };
-        prelude
-            .type_files
-            .insert(f.path.to_string(), origin.to_string());
-        for n in sf
-            .enums()
-            .filter_map(|e| e.name())
-            .chain(sf.structs().filter_map(|s| s.name()))
-            .chain(sf.traits().filter_map(|t| t.name()))
-        {
-            if !dep_types.iter().any(|(o, x)| *o == origin && *x == n.text) {
-                dep_types.push((origin, n.text.clone()));
-            }
-        }
-    }
-    for (origin, name) in &dep_types {
-        let shared =
-            own_names.contains(name) || dep_types.iter().any(|(o, x)| x == name && o != origin);
-        if shared && prelude.ty(name).is_none() {
-            prelude.held_types.insert(
-                (origin.to_string(), name.clone()),
-                format!("{origin}.{name}"),
-            );
-        }
-    }
+    let (own_names, _) = hold_types(prelude, all);
     let held_types = prelude.held_types.clone();
     // The name a file's type is declared under: held, or its own.
     let declared_as = |file: &str, name: &str| -> String {
@@ -1971,17 +2010,7 @@ pub fn declare_types_from(
                     .find(|(t, _, _)| *t == n.text.as_str())
                     .map(|(_, f, r)| (*f, *r));
                 if held_types.contains_key(&(origin.to_string(), n.text.clone())) {
-                    // Held under its mod's name; two dependencies with the name, and
-                    // the bare name is neither's.
-                    let mut of = dep_types.iter().filter(|(_, x)| *x == n.text);
-                    if let (Some((a, _)), Some((b, _))) = (of.next(), of.next())
-                        && !own_names.contains(&n.text)
-                        && prelude.clash(&n.text).is_none()
-                    {
-                        prelude
-                            .clashes
-                            .push((n.text.clone(), a.to_string(), b.to_string()));
-                    }
+                    // Held under its mod's name ([`hold_types`]).
                 } else if own_names.contains(&n.text) || prelude.ty(&n.text).is_some() {
                     left_out.push((file, n.range));
                 } else if let Some((first_file, first)) = earlier {
@@ -2237,14 +2266,14 @@ pub fn declare_types_from(
         }
         // A conserved amount (`price: Coins`): a struct holding one is unique
         // [A6; lang-core-4].
-        if p.ty(&n.text).is_none()
-            && let Some(i) = p.conserved_names.iter().position(|a| *a == n.text)
-        {
-            return Some((wrap(Ty::Conserved(i as u16)), None, false));
-        }
         // The type as the mod holds it: by its mod when qualified, a dependency's
         // own in its surface [X1].
         let named = p.type_written(file, t)?;
+        if p.ty(named).is_none()
+            && let Some(i) = p.conserved_kind(named)
+        {
+            return Some((wrap(Ty::Conserved(i)), None, false));
+        }
         match p.ty(named)? {
             // A thing found in the world, kept by its lasting form [lang-core-4].
             Ty::Trait(i) if !offered.contains(named) => Some((wrap(Ty::Thing(i)), None, false)),
@@ -2902,6 +2931,7 @@ pub fn declare_types_from(
             |owner: &str, what: &str, names: Vec<&patina_syntax::SyntaxToken>| {
                 for n in names {
                     let private = (own_names.contains(&n.text)
+                        && prelude.conserved_kind(&n.text).is_none()
                         && !prelude.publics.contains(&n.text))
                         || private_kinds.contains(&n.text);
                     if private {
@@ -3233,7 +3263,7 @@ fn alias_broken(
     type_names(Some(t), &mut names);
     names.into_iter().any(|n| {
         if p.ty(p.type_name_in(file, &n.text)).is_some()
-            || p.conserved_names.contains(&n.text)
+            || p.conserved_kind(p.type_name_in(file, &n.text)).is_some()
             || p.is_script_type(&n.text)
         {
             return false;

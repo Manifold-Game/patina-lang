@@ -1,0 +1,54 @@
+// Paused calls due on one tick go on in the order they were started, whichever actor
+// started each, after a release too.
+// run: ticks 2, release 1, ticks 6
+
+actor First {
+    pub fn go() {
+        start wake()
+    }
+
+    fn wake() {
+        wait 0.4s
+        print("the first actor's, started second")
+    }
+}
+
+actor Second {
+    needs first: First
+
+    on start {
+        start wake()
+        first.go()
+    }
+
+    fn wake() {
+        wait 0.4s
+        print("the second actor's, started first")
+    }
+}
+
+// next version
+actor First {
+    pub fn go() {
+        start wake()
+    }
+
+    fn wake() {
+        wait 0.4s
+        print("the first actor's, started second")
+    }
+}
+
+actor Second {
+    needs first: First
+
+    on start {
+        start wake()
+        first.go()
+    }
+
+    fn wake() {
+        wait 0.4s
+        print("the second actor's, started first")
+    }
+}

@@ -5299,8 +5299,21 @@ fn var_sig_in(
                 base: Some(base),
                 name: Some(n),
             } => {
-                matches!(base.kind(), ExprKind::Name(t) if cx.conserved.get(a as usize) == Some(&t.text))
-                    && n.text == "zero"
+                // As its type names it: bare, or by its mod (`beltworks.Coins.zero`).
+                let held = match base.kind() {
+                    ExprKind::Name(t) => cx.prelude.type_name_in(cx.file, &t.text),
+                    ExprKind::Field {
+                        base: Some(q),
+                        name: Some(t),
+                    } => match q.kind() {
+                        ExprKind::Name(q) => {
+                            cx.prelude.type_of_mod(cx.prelude.mod_id(&q.text), &t.text)
+                        }
+                        _ => "",
+                    },
+                    _ => "",
+                };
+                n.text == "zero" && cx.prelude.conserved_kind(held) == Some(a)
             }
             _ => false,
         });
@@ -8238,7 +8251,8 @@ pub fn imports_of(
             .iter()
             .any(|(dm, dn, _)| *dm == id && *dn == n.text);
         let held = prelude.type_of_mod(&id, &n.text);
-        let ty = prelude.ty(held).is_some() && prelude.mod_of(held) == id;
+        let ty = (prelude.ty(held).is_some() || prelude.conserved_kind(held).is_some())
+            && prelude.mod_of(held) == id;
         if !unit && !ty {
             // A type of its that the mod's own, the engine's or another dependency's
             // name keeps out of scope, or a block or an amount.

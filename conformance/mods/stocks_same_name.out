@@ -1,0 +1,6 @@
+own 1, struck 20 and 300, banked 4000
+= 4321
+ledger bank::Till.kept = 4000
+ledger user::Purse.more = 300
+ledger user::Purse.own = 1
+ledger user::Purse.struck = 20

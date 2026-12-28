@@ -1024,15 +1024,9 @@ impl Db {
         // A dependency's `pub amount`s, after the mod's own: the mod's code names
         // them, mints one where its owner grants that, and hands them to the
         // owner's functions [X4; rung 13]. Each with its mod.
+        // One whose name the mod or another dependency has too is held under its mod's
+        // name, as a type is: two mods' `Coins` are two amounts [X1].
         let mut conserved_owners: Vec<(usize, String)> = Vec::new();
-        for (_, module, _, parse) in &surfaces {
-            for a in patina_sema::items::conserved_of(&parse.tree, host) {
-                if !conserved.contains(&a) {
-                    conserved_owners.push((conserved.len(), module.clone()));
-                    conserved.push(a);
-                }
-            }
-        }
         {
             use patina_sema::prelude::TypeFile;
             let trees: Vec<TypeFile<'_>> = surfaces
@@ -1048,6 +1042,17 @@ impl Db {
                     origin: None,
                 }))
                 .collect();
+            patina_sema::prelude::hold_types(&mut prelude, &trees);
+            for (_, module, _, parse) in &surfaces {
+                for a in patina_sema::items::conserved_of(&parse.tree, host) {
+                    let held = prelude.type_of_mod(module, &a).to_string();
+                    if !conserved.contains(&held) {
+                        prelude.origins.insert(held.clone(), module.clone());
+                        conserved_owners.push((conserved.len(), module.clone()));
+                        conserved.push(held);
+                    }
+                }
+            }
             // A struct's field may name a conserved amount [A6; lang-core-4].
             prelude.conserved_names = conserved.clone();
             for (file, d) in patina_sema::prelude::declare_types_from(&mut prelude, &trees) {

@@ -70,7 +70,8 @@ toy host's `decisions` test checks every one.
   may be any word [X1]. A mod whose id has a `-` is named in code with `_` there
   (`import base_logic.Zone`), and an id with `_` and one with `-` that code writes alike
   are an error where named, naming both (P0609) [the owner's decisions, 2026-12-04 and
-  2026-12-05]. <!-- proof: error P0609; error P0608; error P0232 -->
+  2026-12-05]. A conserved amount is named so too: two mods' `Coins` are two amounts,
+  and neither is handed where the other is wanted. <!-- proof: error P0609; error P0608; error P0232; conformance conformance/mods/stocks_same_name.pta; test crates/patina-toy/tests/stock_names.rs::one_mods_stock_is_not_anothers -->
 
 ## Units and their members
 

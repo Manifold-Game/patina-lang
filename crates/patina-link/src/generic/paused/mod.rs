@@ -31,6 +31,7 @@
 //! | 40 | it is still kept (0 once it ended) |
 //! | 44 | it is due in this pass |
 //! | 48 | what it waits for of events, and the event that woke it ([`waits`]) |
+//! | 80 | its place in the order the handle's tasks were started (`i64`), which the table is in |
 //!
 //! A task may wait for an answer another run sends, as it waits for an event
 //! ([`signals`]): a call of another mod's function that waits.
@@ -104,6 +105,9 @@ pub(super) const EARLIEST: &str = "patina.generic.tasks.earliest";
 pub(super) const PASS: &str = "patina.generic.tasks.pass";
 /// `patina.generic.tasks.push() -> record`: a new record at the table's end.
 const PUSH: &str = "patina.generic.tasks.push";
+/// `patina.generic.tasks.place(seq) -> record`: a new record where the `seq`th task
+/// started belongs in the table.
+const PLACE: &str = "patina.generic.tasks.place";
 /// `patina.generic.tasks.call(function, ctx, handle) -> status`: the function a
 /// task's outermost frame names, resumed; 3 when the mod has no such function.
 const CALL: &str = "patina.generic.tasks.call";
@@ -129,8 +133,10 @@ const FRAMES: u32 = 32;
 const COUNT: u32 = 36;
 const KEPT: u32 = 40;
 const DUE: u32 = 44;
-/// A task record's size: the fields above, then [`waits`]'.
-const REC: i32 = 80;
+/// Where its order of starting is: past [`waits`]' fields.
+const SEQ: u32 = 80;
+/// A task record's size: the fields above, [`waits`]' among them.
+const REC: i32 = 88;
 
 /// What a run is told when its calls that wait are nested past the most.
 const TOO_DEEP: &[u8] = b"calls that wait are nested too deep (at most 32)";
@@ -340,6 +346,7 @@ impl<'a> Paused<'a> {
         out.extend([
             self.clear(),
             self.push(),
+            self.place(),
             self.nested.begin_fn(RUN_BEGIN, self.len),
             self.run_end(),
             self.start_task(),
@@ -529,7 +536,38 @@ impl<'a> Paused<'a> {
         b.finish()
     }
 
-    /// Fill a new record (from [`PUSH`]) with a kept task's fields.
+    /// [`PLACE`]: the record at the table's end, read from its unit's state with its
+    /// order of starting `seq`, moved up to its place in that order. Each unit keeps
+    /// its own tasks, so the table is put together unit by unit.
+    fn place(&self) -> Function {
+        let mut b = FnBuilder::new(PLACE, vec![ValTy::I64], vec![ValTy::I32]);
+        let seq = b.param(0);
+        b.call_fn(PUSH, vec![], &[ValTy::I32]);
+        let i = b.bin32(BinOp::Sub, Operand::Global(self.len), i32c(1));
+        b.loop_(|b| {
+            let first = b.bin32(BinOp::LeS, l(i), i32c(0));
+            b.emit(Inst::BrIf(l(first), 1));
+            let above = b.bin32(BinOp::Sub, l(i), i32c(1));
+            let above = self.rec(b, l(above));
+            let its = b.load(MemTy::I64, l(above), SEQ);
+            let placed = b.bin64(BinOp::LeS, l(its), l(seq));
+            b.emit(Inst::BrIf(l(placed), 1));
+            let here = self.rec(b, l(i));
+            b.emit(Inst::Copy {
+                dst: l(here),
+                src: l(above),
+                len: i32c(REC),
+            });
+            b.assign(i, Expr::Bin(BinOp::Sub, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        let rec = self.rec(&mut b, l(i));
+        b.store(MemTy::I64, l(rec), SEQ, l(seq));
+        b.ret(vec![l(rec)]);
+        b.finish()
+    }
+
+    /// Fill a new record (from [`PUSH`] or [`PLACE`]) with a kept task's fields.
     #[allow(clippy::too_many_arguments)]
     fn fill(
         b: &mut FnBuilder,
@@ -587,7 +625,17 @@ impl<'a> Paused<'a> {
         b.store(MemTy::I64, l(frame), 8, l(b.param(4)));
         b.store(MemTy::I32, l(frame), 16, l(b.param(5)));
         b.store(MemTy::I32, l(frame), 20, l(b.param(6)));
+        // Started after every task of the table, which is in the order of starting.
+        let seq = b.set(ValTy::I64, Expr::Op(i64c(1)));
+        let some = b.bin32(BinOp::GtS, Operand::Global(self.len), i32c(0));
+        b.if_(l(some), |b| {
+            let last = b.bin32(BinOp::Sub, Operand::Global(self.len), i32c(1));
+            let last = self.rec(b, l(last));
+            let its = b.load(MemTy::I64, l(last), SEQ);
+            b.assign(seq, Expr::Bin(BinOp::Add, ValTy::I64, l(its), i64c(1)));
+        });
         let rec = b.call_fn(PUSH, vec![], &[ValTy::I32])[0];
+        b.store(MemTy::I64, l(rec), SEQ, l(seq));
         Self::fill(
             &mut b,
             rec,

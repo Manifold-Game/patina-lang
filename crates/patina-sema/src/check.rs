@@ -4944,11 +4944,8 @@ impl Cx<'_> {
         }
         // `Coins.zero` anywhere but a var's starting value: an amount appears only
         // through `mint`, so an empty one is a var's start alone [O7].
-        if let AK::Name(t) = b.kind()
-            && self.lookup(&t.text).is_none()
-            && self.cx.conserved.contains(&t.text)
-        {
-            return self.conserved_field(t, n, range);
+        if self.conserved_expr(b).is_some() {
+            return self.conserved_field(b, n, range);
         }
         // `Axis.yaw`: an enum case; `beltworks.Speed.fast` of a dependency's enum
         // by its mod [X1].
@@ -12747,9 +12744,7 @@ impl Cx<'_> {
             AK::Field {
                 base: Some(base),
                 name: Some(m),
-            } if matches!(base.kind(), AK::Name(t) if self.cx.conserved.contains(&t.text)) => {
-                Callee::Mint(base, m)
-            }
+            } if self.conserved_expr(base).is_some() => Callee::Mint(base, m),
             // `Step.keep(velocity)`.
             AK::Field {
                 base: Some(base),
@@ -14291,27 +14286,22 @@ impl Cx<'_> {
     /// `Coins.zero` (or another member) read as a value of a conserved type `t`: an
     /// empty amount is only a var's starting value (P0701), and nothing else of the
     /// type is a value.
-    fn conserved_field(&mut self, t: &SyntaxToken, n: &SyntaxToken, range: TextRange) -> Expr {
+    fn conserved_field(&mut self, b: ast::Expr<'_>, n: &SyntaxToken, range: TextRange) -> Expr {
+        let t = b.0.text().trim().to_string();
         let d = if n.text == "zero" {
             Diagnostic::error(
                 "P0701",
                 range,
                 format!(
-                    "`{}.zero` is only a var's starting value: an amount is made with `mint`",
-                    t.text
+                    "`{t}.zero` is only a var's starting value: an amount is made with `mint`"
                 ),
             )
             .help(format!(
-                "start a var with it (`var balance: {0} = {0}.zero`); in code, `c.split(0)` gives an empty one",
-                t.text
+                "start a var with it (`var balance: {t} = {t}.zero`); in code, `c.split(0)` gives an empty one"
             ))
         } else {
-            Diagnostic::error("P0206", n.range, format!("{} has no `{}`", t.text, n.text)).help(
-                format!(
-                    "{} are made with `{}.mint(n, reason: \"…\")`",
-                    t.text, t.text
-                ),
-            )
+            Diagnostic::error("P0206", n.range, format!("{t} has no `{}`", n.text))
+                .help(format!("{t} are made with `{t}.mint(n, reason: \"…\")`"))
         };
         self.report(diag(|| d));
         error_expr(range)
@@ -14324,26 +14314,16 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Expr {
-        let AK::Name(t) = base.kind() else {
-            unreachable!()
-        };
-        let am = self
-            .cx
-            .conserved
-            .iter()
-            .position(|a| *a == t.text)
-            .unwrap_or(0) as u16;
+        let am = self.conserved_expr(base).unwrap_or(0);
+        let t = base.0.text().trim().to_string();
         if m.text != "mint" {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0206",
                     m.range,
-                    format!("{} has no function `{}`", t.text, m.text),
+                    format!("{t} has no function `{}`", m.text),
                 )
-                .help(format!(
-                    "{} are made with `{}.mint(n, reason: \"…\")`",
-                    t.text, t.text
-                ))
+                .help(format!("{t} are made with `{t}.mint(n, reason: \"…\")`"))
             }));
             return error_expr(range);
         }
@@ -14355,7 +14335,7 @@ impl Cx<'_> {
             &mut self.counting,
             args.first()
                 .and_then(|x| x.value())
-                .map(|v| (v.range(), t.text.to_lowercase(), false)),
+                .map(|v| (v.range(), t.to_lowercase(), false)),
         );
         let mut checked = self.args("mint", &params, args, range);
         self.counting = before;
@@ -14415,6 +14395,42 @@ impl Cx<'_> {
             };
         }
         out
+    }
+
+    /// The conserved amount `e` names, as [`Self::type_expr`] finds a type: `Coins`, or
+    /// `beltworks.Coins`, a dependency's by its mod [O7, X1].
+    fn conserved_expr(&self, e: ast::Expr<'_>) -> Option<u16> {
+        let prelude = self.cx.prelude;
+        let held = match e.kind() {
+            AK::Name(t) if self.lookup(&t.text).is_none() => {
+                prelude.type_name_in(&self.unit.file, &t.text)
+            }
+            AK::Field {
+                base: Some(b),
+                name: Some(n),
+            } => {
+                let AK::Name(q) = b.kind() else {
+                    return None;
+                };
+                let [id] = prelude.mods_written(&q.text)[..] else {
+                    return None;
+                };
+                if self.lookup(&q.text).is_some()
+                    || self.unit.var(&q.text).is_some()
+                    || self.unit.setting(&q.text).is_some()
+                    || self.unit.need(&q.text).is_some()
+                {
+                    return None;
+                }
+                let held = prelude.type_of_mod(id, &n.text);
+                if prelude.mod_of(held) != id {
+                    return None;
+                }
+                held
+            }
+            _ => return None,
+        };
+        prelude.conserved_kind(held)
     }
 
     /// The type expression `e` names, where it names one rather than a value:
