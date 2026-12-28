@@ -94,11 +94,7 @@ fn transcript(src: &str) -> Result<String, String> {
     let mut compiled = Vec::new();
     for (text, built) in texts.iter().zip(&builds) {
         // What each unit's upgrade reads, as the build found it in the ledger.
-        let reads: BTreeMap<_, _> = built
-            .units
-            .iter()
-            .filter_map(|u| Some((u.name.clone(), u.upgrade.as_ref()?.old_fields.clone())))
-            .collect();
+        let reads = built.upgrade_reads.clone();
         compiled.push(
             run::interp::compile_reading(text, reads).map_err(|r| match r {
                 Refused::Mistakes(d) => format!("the front end: {}", render(text, &d)),

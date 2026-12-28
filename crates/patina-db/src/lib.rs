@@ -990,6 +990,10 @@ impl Db {
             .filter_map(|i| Some((i.module.clone(), i.missing.clone()?)))
             .collect();
         prelude.optional = self.optional_deps.clone();
+        prelude.other_toolchain = (self.interfaces.iter())
+            .filter(|(_, i)| !i.producer.is_patina())
+            .map(|(m, _)| m.clone())
+            .collect();
         // Where the mod and each dependency key what they declare [K1].
         prelude.key_namespaces = self
             .interfaces
@@ -1247,11 +1251,12 @@ impl Db {
                 // type an `extend` adds to are held under the type's name, by as many
                 // holders as there are places that add some (the struct itself, an
                 // `extend` in each file): those are not declared twice.
-                if let Some(first) = units
-                    .iter()
-                    .chain(&editor)
-                    .find(|x| x.name == c.name && (x.is_attached() || c.is_attached()))
-                {
+                // A glue mod's `extend candles.Candle` is a holder for the dependency's
+                // unit, whatever the mod's own are called.
+                let glue = |x: &UnitSig| x.glue_for.is_some();
+                if let Some(first) = units.iter().chain(&editor).find(|x| {
+                    x.name == c.name && (x.is_attached() || c.is_attached()) && !glue(x) && !glue(c)
+                }) {
                     diagnostics.push(
                         Diagnostic::error(
                             "P0404",
@@ -1304,6 +1309,19 @@ impl Db {
                 let held = prelude.unit_name("", Some(module), &c.name);
                 // A glue mod's holder for it shares its name [crossmod-1 G].
                 if units.iter().any(|x| x.name == held && x.glue_for.is_none()) {
+                    continue;
+                }
+                if found.iter().any(|x| x.name == held) {
+                    if prelude.other_toolchain.contains(module) {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "P0404",
+                                c.name_range,
+                                format!("`{}` is declared twice", c.name),
+                            )
+                            .in_file(path),
+                        );
+                    }
                     continue;
                 }
                 let mut c = c.clone();
@@ -1639,7 +1657,7 @@ impl Db {
                                     .and_then(saved_cases);
                                 let ty = match cases {
                                     Some(cases) if cases != prelude.enums[e].cases => {
-                                        let name = format!("{t} as saved");
+                                        let name = format!("{t}{}", patina_sema::prelude::AS_SAVED);
                                         let at = match saved_enums
                                             .iter()
                                             .position(|(n, c)| *n == name && *c == cases)

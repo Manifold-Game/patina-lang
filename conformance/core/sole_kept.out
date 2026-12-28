@@ -1,3 +1,5 @@
 ~ `Vault.melted` is new: it starts at its starting value
 key 21, purse of 5 with 6
 = 216
+store Vault--version = 1
+store Vault.purses = <29 bytes>

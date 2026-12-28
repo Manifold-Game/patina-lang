@@ -62,6 +62,13 @@ pub fn parse(src: &str) -> Result<Vec<ModSpec>, String> {
         let id = words
             .next()
             .ok_or_else(|| format!("`{}` names no mod", line.trim()))?;
+        // A mod's files are named by its id, so an id is a name and never a path.
+        if !is_mod_id(id) {
+            return Err(format!(
+                "`{}`: `{id}` can't be a mod's id, which is letters, digits, `_` and `-`",
+                line.trim()
+            ));
+        }
         let mut spec = ModSpec {
             id: id.to_string(),
             ..ModSpec::default()
@@ -89,6 +96,14 @@ pub fn parse(src: &str) -> Result<Vec<ModSpec>, String> {
         out.push(spec);
     }
     Ok(out)
+}
+
+/// Whether `id` can be a mod's id here: letters, digits, `_` and `-`.
+fn is_mod_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// A database over host `backend` for mod `spec`, its dependencies' interfaces from

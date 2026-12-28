@@ -110,7 +110,11 @@ pub(super) fn calls(
 }
 
 /// That every persisted var of the mod is one the host keeps.
-pub(super) fn check(units: &[UnitSig], persist: Option<&Persist>) -> Result<(), String> {
+pub(super) fn check(
+    units: &[UnitSig],
+    persist: Option<&Persist>,
+    ledger: bool,
+) -> Result<(), String> {
     for c in units {
         for v in c.vars.iter().filter(|v| v.persist) {
             match persist {
@@ -120,7 +124,7 @@ pub(super) fn check(units: &[UnitSig], persist: Option<&Persist>) -> Result<(), 
                         guest::key(c, &v.name)
                     ));
                 }
-                Some(_) if !patina_sema::limits::kept_in_store(v.ty) => {
+                Some(_) if !patina_sema::limits::kept_in_store(v.ty, ledger) => {
                     return Err(format!(
                         "`{}` is persisted, and this host's store can't keep a `{}`",
                         guest::key(c, &v.name),

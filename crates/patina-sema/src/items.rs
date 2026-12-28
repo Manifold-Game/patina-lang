@@ -3568,7 +3568,19 @@ pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
             }
         };
         let target = found.or(per_handle).expect("one was found");
+        // Held under the name the mod holds the dependency's under (`candles.Candle`
+        // when another has a `Candle` too), so two mods' units of one name, or one
+        // of the mod's own, each have a holder of their own [X1].
+        let held = units[target].name.clone();
         let c = &mut units[gi];
+        if c.name != held {
+            for f in &mut c.fns {
+                if let Some(rest) = f.qualified.strip_prefix(&format!("{}.", c.name)) {
+                    f.qualified = format!("{held}.{rest}");
+                }
+            }
+            c.name = held;
+        }
         c.holder = Holder::Extend(ty);
         for f in &mut c.fns {
             if let Some(me) = f.params.first_mut().filter(|p| p.name == "self") {
@@ -5096,10 +5108,13 @@ fn var_sig(
     local_side: bool,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<VarSig> {
-    if broken(v.syntax()) {
-        return var_sig_in(v, members, cx, local_side, &mut Vec::new());
-    }
-    var_sig_in(v, members, cx, local_side, diags)
+    let mut sig = if broken(v.syntax()) {
+        var_sig_in(v, members, cx, local_side, &mut Vec::new())
+    } else {
+        var_sig_in(v, members, cx, local_side, diags)
+    }?;
+    sig.persist |= crate::limits::kept_with_conserved(&cx.prelude.limits, sig.ty);
+    Some(sig)
 }
 
 fn var_sig_in(
@@ -6859,6 +6874,23 @@ fn setting_sig_in(
             }
         },
     };
+    if ty == Ty::None {
+        diags.push(
+            Diagnostic::error(
+                "P0412",
+                e.range(),
+                format!(
+                    "`{}` starts as `none`, so say what it holds otherwise",
+                    name.text
+                ),
+            )
+            .help(format!(
+                "give it a type, `let {}: Type? = none`, with `Type` what it holds when it isn't `none`, such as `int`",
+                name.text
+            )),
+        );
+        return None;
+    }
     let init_text = cx
         .src
         .get(e.range().start as usize..e.range().end as usize)
@@ -9435,6 +9467,10 @@ fn param_default(
         return None;
     }
     match written(d, Some(ty), cx.prelude, diags) {
+        // A whole number written out is that float, as anywhere one is wanted [B8].
+        Written::Value(Const::Int(n), Ty::Int, _) if inner == Ty::Float => {
+            Some(Const::float(n as f64))
+        }
         Written::Value(c, t, _) if t == ty || t == inner || (t == Ty::None && ty != inner) => {
             Some(c)
         }

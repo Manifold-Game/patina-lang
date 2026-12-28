@@ -65,7 +65,8 @@ pub fn saved_part(c: &UnitSig, releasing: Releasing<'_>) -> Option<SavedPart> {
 /// A kept var's kind in a copy's bytes, or in the host's store, in the core's
 /// words for kinds, as the reload check converts them ([`patina_db`]'s `conversion`): `I64`, `F64`, `Bool`,
 /// `String`, `EntityRef`, `Option(…)`, `List(…)`, `Record(<struct>)` and
-/// `Enum(<enum>)`; a map is `List(Map(…,…))`, its keys and values by their kinds
+/// `Enum(<case>|<case>(<kind>,…))`, so a release that changes an enum's cases is a new
+/// version, and an `upgrade(old)` reads an old case by its name; a map is `List(Map(…,…))`, its keys and values by their kinds
 /// as the copy's codecs carry them, and any other value is `Value(<type>)`, which converts to nothing else.
 pub fn copy_kind(ty: Ty, prelude: &HostPrelude) -> String {
     let named = |t: Ty| carry::saved_type(t, prelude).replace(' ', "_");
@@ -83,17 +84,30 @@ pub fn copy_kind(ty: Ty, prelude: &HostPrelude) -> String {
             copy_kind(kv.1, prelude)
         ),
         Ty::Struct(s) => format!("Record({})", s.name),
-        Ty::Enum(_) | Ty::Payload(_) => {
-            let n = named(ty);
-            format!("Enum({})", n.strip_prefix("enum_").unwrap_or(&n))
+        Ty::Enum(i) => {
+            let cases = prelude.enums.get(usize::from(i)).map(|e| e.cases.join("|"));
+            format!("Enum({})", cases.unwrap_or_default())
+        }
+        Ty::Payload(p) => {
+            let cases = p.cases.iter().map(|(case, fields)| {
+                let kinds: Vec<String> = (fields.iter())
+                    .map(|(_, t)| copy_kind(*t, prelude))
+                    .collect();
+                match kinds.is_empty() {
+                    true => case.clone(),
+                    false => format!("{case}({})", kinds.join(",")),
+                }
+            });
+            format!("Enum({})", cases.collect::<Vec<_>>().join("|"))
         }
         t => format!("Value({})", named(t)),
     }
 }
 
 /// Whether an `upgrade(old)` on a host that keeps copies reads an older copy's var
-/// of type `ty`: a number, a bool or text, which a copy or a store keeps as a plain value. An
-/// old field of another type reads as none.
+/// of type `ty`: a number, a bool or text, which a copy or a store keeps as a plain
+/// value, or an enum whose cases carry nothing, kept by its case's name. An old field of
+/// another type reads as none.
 pub fn old_readable(ty: Ty) -> bool {
     matches!(
         ty,
@@ -110,6 +124,7 @@ pub fn old_readable(ty: Ty) -> bool {
             | Ty::Bool
             | Ty::Str
             | Ty::Text
+            | Ty::Enum(_)
     )
 }
 
@@ -211,7 +226,7 @@ pub(super) fn functions(
                     let [p, n] = super::keep::loaded_state(&mut b, at.record, ci, at.waits);
                     Some(old_in(&mut b, [p, n], (name, *ty), prelude))
                 }
-                // An upgrade reads plain values: an older field of another type
+                // An upgrade reads plain values and enums: an older field of another type
                 // reads as none.
                 _ => None,
             };
@@ -263,6 +278,10 @@ fn old_in(
         b.if_(l(same), |b| {
             let q = b.bin32(BinOp::Add, l(r[0]), i32c(8));
             let q = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
+            if let Ty::Enum(i) = ty {
+                state::keyed::read_case(b, i, prelude, q, (out[0], out[1]));
+                return;
+            }
             let vals = state::read_plain(b, ty, q);
             b.assign(out[0], patina_ir::Expr::Op(i32c(1)));
             for (o, v) in out[1..].iter().zip(vals) {

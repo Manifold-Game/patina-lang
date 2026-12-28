@@ -86,6 +86,26 @@ fn is_case(
     is
 }
 
+/// The case of enum `i` whose key is at `p`, as [`encode`] writes it: `to`'s first is
+/// set when the enum has the case, and its second is the case.
+pub fn read_case(
+    b: &mut FnBuilder,
+    i: u16,
+    prelude: &HostPrelude,
+    p: Local,
+    (matched, case): (Local, Local),
+) {
+    let name = b.load(MemTy::I64, l(p), 0);
+    let enum_name = (prelude.enums.get(usize::from(i))).map_or("", |e| e.name.as_str());
+    for (ci, c) in cases(i, prelude).iter().enumerate() {
+        let is = is_case(b, name, prelude, enum_name, c);
+        b.if_(l(is), |b| {
+            b.assign(case, patina_ir::Expr::Op(i32c(ci as i32)));
+            b.assign(matched, patina_ir::Expr::Op(i32c(1)));
+        });
+    }
+}
+
 /// The cells the fields take.
 fn width(fields: &[(String, Ty)]) -> u32 {
     fields
@@ -328,22 +348,13 @@ pub fn decode(
             )
         }
         Ty::Enum(i) => {
-            let name = b.load(MemTy::I64, l(p), 0);
+            let matched = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+            let case = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+            read_case(b, i, prelude, p, (matched, case));
             let len = b.load(MemTy::I32, l(p), 8);
             advance(b, p, i32c(12));
             advance(b, p, l(len));
-            let enum_name = prelude
-                .enums
-                .get(usize::from(i))
-                .map_or(String::new(), |e| e.name.clone());
-            let matched = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
-            for (ci, case) in cases(i, prelude).iter().enumerate() {
-                let is = is_case(b, name, prelude, &enum_name, case);
-                b.if_(l(is), |b| {
-                    b.store(MemTy::I32, l(f), at(*k), i32c(ci as i32));
-                    b.assign(matched, patina_ir::Expr::Op(i32c(1)));
-                });
-            }
+            b.if_(l(matched), |b| b.store(MemTy::I32, l(f), at(*k), l(case)));
             lose_unless(b, lost, matched);
             *k += 1;
         }

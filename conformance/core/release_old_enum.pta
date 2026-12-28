@@ -1,0 +1,39 @@
+// An upgrade reads an old enum by its case's name: today's enum when the release's
+// cases are today's, else the enum as it was saved, a removed case among its cases.
+// run: ticks 1, release 1, call Keeper.report
+
+enum Weather { calm, gale }
+enum Mood { glad, cross }
+
+actor Keeper {
+    saved var weather: Weather = .calm
+    saved var temper: Mood = .glad
+    on tick {
+        weather = .gale
+        temper = .cross
+    }
+}
+// next version
+enum Weather { storm, calm }
+enum Mood { glad, cross }
+
+actor Keeper {
+    saved var weather: Weather = .calm
+    saved var mood: Mood = .glad
+    saved var moved = 0
+
+    upgrade(old) {
+        if let w = old.weather {
+            if w == .gale {
+                weather = .storm
+                moved += 1
+            }
+        }
+        mood = old.temper ?? .glad
+    }
+
+    fn report() -> int {
+        print("{weather}, {mood}")
+        return moved
+    }
+}

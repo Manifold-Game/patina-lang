@@ -1,0 +1,34 @@
+// run: call Finder.go
+// `a ?? b ?? c` is the first of them there is: `b` may be missing or fail as `a` may,
+// and each is worked out only when the ones before it gave nothing.
+
+enum Lost {
+    dark
+}
+
+actor Finder {
+    fn near(k: int) -> int? {
+        print("near {k}")
+        return if k > 1 { none } else { k }
+    }
+
+    fn far(k: int) -> int fails Lost {
+        print("far {k}")
+        if k > 1 {
+            fail .dark
+        }
+        return k
+    }
+
+    fn any() -> int {
+        let found = near(5) ?? far(6) ?? return 77
+        return found
+    }
+
+    fn go() {
+        print("{near(2) ?? near(3) ?? 9}")
+        print("{near(1) ?? near(3) ?? 9}")
+        print("{far(2) ?? near(0) ?? far(1) ?? 9}")
+        print("{any()}")
+    }
+}

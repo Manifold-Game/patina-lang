@@ -1,0 +1,39 @@
+// run: call Meter.go
+// A whole number beside a float is that float (`-1 < y`, a parameter's default), every
+// quantity compares with `==`, a list's item scales in place, and `none` beside a value
+// in an `if` makes a value that may be missing.
+
+struct Gust {
+    speed: speed
+}
+
+actor Meter {
+    fn sum(x: float = 1, y: float? = 2, z: float = -3) -> float => x + (y ?? 0.0) + z
+
+    fn go() {
+        print("{sum()}")
+        let y = 0.5
+        if -1 < y {
+            print("above -1")
+        }
+        let still = 0m/s
+        if still == 0 {
+            print("still")
+        }
+        if Gust(speed: still) != Gust(speed: 2m/s) {
+            print("windy")
+        }
+        let often = 3 / 1s
+        if often == often {
+            print("as often")
+        }
+        var xs = [1.0, 2.0]
+        xs[0] *= 3.0
+        xs[1] /= 4.0
+        print("{xs[0] ?? 0.0} {xs[1] ?? 0.0}")
+        let empty = true
+        let gone = if empty { none } else { 3 }
+        let here = if empty { 3 } else { none }
+        print("{gone ?? 9} {here ?? 9}")
+    }
+}

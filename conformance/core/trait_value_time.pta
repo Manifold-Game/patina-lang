@@ -1,0 +1,30 @@
+// A struct offering a value trait keeps its times: as a trait value a time is text,
+// read back to the millisecond.
+// run: call Clock.go
+
+value trait Pace {
+    fn every() -> time
+}
+
+struct Slow: Pace {
+    gap: time
+    extra: time = 250ms
+    fn every() -> time => gap + extra
+}
+
+struct Quick: Pace {
+    fn every() -> time => 5ms
+}
+
+actor Clock {
+    fn show(p: Pace) {
+        print("{p.every()}")
+    }
+
+    fn go() -> int {
+        show(Slow(gap: 2min))
+        show(Slow(gap: 1.5s, extra: 0s))
+        show(Quick())
+        return 1
+    }
+}

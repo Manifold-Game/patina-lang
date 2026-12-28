@@ -2546,6 +2546,47 @@ pub fn waits_for_event(stmts: &[Stmt]) -> bool {
     found
 }
 
+/// The local or var of the unit's own that `n` itself changes: an assignment, or a
+/// change to a list, a map or an amount where it is kept (`xs.add(1)`,
+/// `m.remove(k)`, `purse.merge(c)`). What a call it makes changes is not in it.
+pub fn changes(n: &Node<'_>) -> Option<Place> {
+    let e = match n {
+        Node::Stmt(Stmt::Assign { place, .. }) => return Some(place.clone()),
+        Node::Stmt(Stmt::MapSet { var, .. }) => return Some(Place::Var(*var)),
+        Node::Stmt(_) => return None,
+        Node::Expr(e) => e,
+    };
+    let local = |e: &Expr| match &e.kind {
+        ExprKind::Local(id) => Some(Place::Local(*id)),
+        ExprKind::Var(i) => Some(Place::Var(*i)),
+        _ => None,
+    };
+    match &e.kind {
+        ExprKind::ListEdit { place, .. } => Some(place.clone()),
+        ExprKind::ListAdd { local, .. } | ExprKind::MapPut { local, .. } => {
+            Some(Place::Local(*local))
+        }
+        ExprKind::MapKey {
+            op: MapOp::Remove,
+            var,
+            ..
+        } => Some(Place::Var(*var)),
+        ExprKind::MapAt {
+            op: MapOp::Remove,
+            home,
+            ..
+        } => match home {
+            MapHome::Local(id) => Some(Place::Local(*id)),
+            MapHome::Value(m) => local(m),
+        },
+        ExprKind::ConservedVar { op, var, .. } if *op != ConservedUse::Value => {
+            Some(Place::Var(*var))
+        }
+        ExprKind::ConservedHeld { op, target, .. } if *op != ConservedUse::Value => local(target),
+        _ => None,
+    }
+}
+
 /// Visit every statement and expression of `stmts`, each before what is inside it.
 /// `visit` says whether to go on inside the one it is given.
 pub fn walk<'s>(stmts: &'s [Stmt], visit: &mut dyn FnMut(Node<'s>) -> bool) {

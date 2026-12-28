@@ -40,7 +40,9 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
                         || n.starts_with(patina_ir::DATA_DECODE)
                         || n.starts_with(patina_ir::TRAIT_NAMES)
                         || n.starts_with(patina_ir::TRAIT_KEY)
-                        || n.starts_with(codec::DATA_BYTES))
+                        || n.starts_with(codec::DATA_BYTES)
+                        || n == codec::data_time::READ
+                        || n == codec::data_time::WRITE)
                 {
                     wanted.insert(n.clone());
                 }
@@ -50,7 +52,12 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
             return Ok(());
         }
         for n in wanted {
-            let f = if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
+            let f = if n == codec::data_time::READ {
+                // A time in a trait value's struct, which is text in its bytes.
+                codec::data_time::read_fn(m)
+            } else if n == codec::data_time::WRITE {
+                codec::data_time::write_fn()
+            } else if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
                 let t = trait_index(&n, t)?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
                 // Its own structs' keys too: a value of one that crossed to another

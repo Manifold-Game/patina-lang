@@ -1,0 +1,12 @@
+// The amount a var keeps stays in it: another var takes a part `split` takes out.
+
+stock Coins
+
+actor Vault {
+    var kept: Coins = Coins.zero
+    var till: Coins = Coins.zero
+
+    fn go() {
+        till.merge(kept)
+    }
+}

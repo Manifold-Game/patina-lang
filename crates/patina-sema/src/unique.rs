@@ -672,6 +672,62 @@ impl Pass<'_> {
         }
     }
 
+    /// `v` is changed where it is, `how` (`split`), at `at`: a look can't be. Whether
+    /// it was one.
+    fn changed_look(&mut self, v: &Val, how: &str, at: TextRange) -> bool {
+        let s = match v {
+            Val::Look(s) => s.clone(),
+            Val::Place(id, path, _) => {
+                let mut under = self.under(*id, path).into_iter();
+                match under.find_map(|k| self.get(&k)) {
+                    Some(State::Look(s)) => s,
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+        let what = self.written(at).unwrap_or_else(|| "it".into());
+        let d = if let Some(f) = &s.of_fn {
+            Diagnostic::error(
+                "P0720",
+                at,
+                format!("`{what}` is {how} here, but `{f}` is a struct's function, which reads what it is given and changes nothing."),
+            )
+            .help("Change it where the value is held, outside the struct's function.")
+        } else {
+            let (m, k, value) = (&s.map, &s.key, &s.value);
+            let (read, out) = match &s.list {
+                Some(read) => (read.clone(), format!("{m}.remove(at: {k})")),
+                None => (format!("{m}[{k}]"), format!("{m}.remove({k})")),
+            };
+            Diagnostic::error(
+                "P0720",
+                at,
+                format!("`{read}` only gives a look at the {value}, but `{what}` is {how} here."),
+            )
+            .help(format!(
+                "A look can be read, not changed. Take the {value} out with `{out}`, change it, and put it back."
+            ))
+        };
+        self.say(0, at, d);
+        true
+    }
+
+    /// P0720: the amount a unit's var keeps, read whole as a value (`eat(v)`,
+    /// `v.merge(w)`): it stays in its var, and `split` takes some of it out.
+    fn whole_conserved(&mut self, var: usize, at: TextRange) {
+        let name = &self.b.unit.vars[var].name;
+        let d = Diagnostic::error(
+            "P0720",
+            at,
+            format!("`{name}` stays in its var: only what `split` takes out of it is handed on."),
+        )
+        .help(format!(
+            "`{name}.split(n)` takes `n` out, and `{name}.split({name}.value)` all of it; `{name}.value` says how much it holds."
+        ));
+        self.say(0, at, d);
+    }
+
     /// a1: a look, or a part of one, handed over.
     fn handed_look(&mut self, s: &Source, place: &str, to: Option<String>, at: TextRange) {
         let point = s.name.unwrap_or(at);
@@ -1704,6 +1760,7 @@ impl Pass<'_> {
                 match op {
                     // `into.merge(other)` keeps `into`.
                     ConservedUse::Merge => {
+                        self.changed_look(&t, "merged into", target.range);
                         self.read(&t, None);
                         for (v, a) in vals.into_iter().zip(args) {
                             self.take(v, None, a.range);
@@ -1717,9 +1774,11 @@ impl Pass<'_> {
                     }
                     // A split keeps the rest where it was.
                     ConservedUse::Split => {
+                        let look = self.changed_look(&t, "split", target.range);
                         self.read(&t, None);
                         vals.iter().for_each(|v| self.read(v, None));
-                        Val::Fresh
+                        // What a look would have given isn't there to lose.
+                        if look { Val::Plain } else { Val::Fresh }
                     }
                     ConservedUse::Value => {
                         self.read(&t, Some(e));
@@ -2342,6 +2401,10 @@ impl Pass<'_> {
                         self.read(&v, None);
                     }
                 }
+                Val::Plain
+            }
+            ExprKind::Var(i) if matches!(e.ty, Ty::Conserved(_)) => {
+                self.whole_conserved(*i, e.range);
                 Val::Plain
             }
             ExprKind::Int(_)

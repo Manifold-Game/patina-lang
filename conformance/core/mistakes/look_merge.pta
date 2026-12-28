@@ -1,0 +1,13 @@
+// A stock read where a map keeps it is only looked at: nothing is put in it.
+
+stock Coins
+
+actor Bank {
+    var owed: [int: Coins] = [:]
+
+    fn go() {
+        if let c = owed[1] {
+            c.merge(Coins.mint(1, reason: "found"))
+        }
+    }
+}

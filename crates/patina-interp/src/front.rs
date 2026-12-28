@@ -19,6 +19,7 @@ use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{Module, runtime};
 use patina_sema::dialect::{Dialect, MadeIn, ModSigs};
 use patina_sema::limits::Limits;
+use patina_sema::prelude::EnumSig;
 use patina_sema::surface::SurfaceProfile;
 use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
 use patina_sema::{
@@ -43,10 +44,33 @@ pub struct Front {
     limits: Limits,
     /// What each unit's `upgrade(old)` may read, by unit: the old fields a build
     /// found in its shape ledger ([`Front::with_upgrade_reads`]).
-    upgrade_reads: BTreeMap<String, Vec<(String, Ty)>>,
+    upgrade_reads: UpgradeReads,
     /// Which of the host's bindings code that computes only may call, as the
     /// host's backend says ([`Front::with_reads`]).
     reads: Vec<(BindingId, bool)>,
+}
+
+/// What a build found in its shape ledger for the `upgrade(old)`s of a script, which
+/// the front end, reading no ledger, is given ([`Front::with_upgrade_reads`]).
+#[derive(Clone, Debug, Default)]
+pub struct UpgradeReads {
+    /// Each unit's old fields, by the unit's name.
+    fields: BTreeMap<String, Vec<(String, Ty)>>,
+    /// The enums as older releases saved them (`Weather as saved`), which the build
+    /// numbered after the script's own.
+    enums: Vec<EnumSig>,
+}
+
+impl UpgradeReads {
+    /// What a build of `units` found, the enums it read as saved `enums`.
+    pub fn of(enums: Vec<EnumSig>, units: &[UnitSig]) -> UpgradeReads {
+        UpgradeReads {
+            fields: (units.iter())
+                .filter_map(|u| Some((u.name.clone(), u.upgrade.as_ref()?.old_fields.clone())))
+                .collect(),
+            enums,
+        }
+    }
 }
 
 impl std::fmt::Debug for Front {
@@ -80,7 +104,7 @@ impl Front {
             dialect,
             assets: Assets::default(),
             limits: Limits::default(),
-            upgrade_reads: BTreeMap::new(),
+            upgrade_reads: UpgradeReads::default(),
             reads: Vec::new(),
         }
     }
@@ -98,7 +122,7 @@ impl Front {
     /// names for it: what a build of the same script found in its shape ledger
     /// (`patina_sema::UpgradeSig::old_fields`). The front end reads no ledger of its
     /// own, so without them every `old.…` is a var no release saved.
-    pub fn with_upgrade_reads(mut self, reads: BTreeMap<String, Vec<(String, Ty)>>) -> Self {
+    pub fn with_upgrade_reads(mut self, reads: UpgradeReads) -> Self {
         self.upgrade_reads = reads;
         self
     }
@@ -315,7 +339,7 @@ fn typed(
     dialect: &dyn Dialect,
     src: &str,
     assets: &Assets,
-    upgrade_reads: &BTreeMap<String, Vec<(String, Ty)>>,
+    upgrade_reads: &UpgradeReads,
 ) -> Typed {
     let parse = parse_file(src);
     let mut diagnostics: Vec<Diagnostic> = parse.errors.iter().map(Diagnostic::syntax).collect();
@@ -404,8 +428,9 @@ fn typed(
     for (_, d) in patina_sema::items::trait_waits(&prelude, &units) {
         diagnostics.push(d);
     }
+    prelude.enums.extend(upgrade_reads.enums.iter().cloned());
     for c in &mut units {
-        if let (Some(u), Some(reads)) = (&mut c.upgrade, upgrade_reads.get(&c.name)) {
+        if let (Some(u), Some(reads)) = (&mut c.upgrade, upgrade_reads.fields.get(&c.name)) {
             u.old_fields = reads.clone();
         }
     }

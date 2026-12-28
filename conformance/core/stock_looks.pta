@@ -1,0 +1,38 @@
+// Reading an amount where a map keeps it is a look: `.value` says what the entry's
+// cell holds, and the amount stays there.
+// run: call Bank.go
+
+stock Coins
+sole struct Box {
+    label: string
+    coins: Coins
+    fn words() -> string => "{label}: {coins.value}"
+}
+
+actor Bank {
+    var owed: [int: Coins] = [:]
+    var boxes: [int: Box] = [:]
+    fn go() -> int {
+        owed[1] = Coins.mint(3, reason: "a loan")
+        owed[2] = Coins.mint(4, reason: "a loan")
+        boxes[7] = Box(label: "red", coins: Coins.mint(5, reason: "savings"))
+        print("{owed[1]?.value ?? -1} {owed[9]?.value ?? -1} {boxes[7]?.coins.value ?? -1}")
+        if let c = owed[2] {
+            print("two holds {c.value}")
+        }
+        if let b = boxes[7] {
+            print("{b.words()}")
+        }
+        var total = 0
+        for k, c in owed {
+            total += c.value
+        }
+        for k, b in boxes {
+            total += b.coins.value
+        }
+        let taken = owed.remove(1) ?? return -1
+        print("taken {taken.value}")
+        taken.burn("paid back")
+        return total
+    }
+}

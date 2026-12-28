@@ -167,9 +167,11 @@ pub enum Persisted {
 /// again. Numbers, quantities, bools, strings and enums, a host's flat values of
 /// numbers (a place), and structs, optionals, lists and maps of these. Not what
 /// stands for something only while the host runs (an entity, a thing, a host's
-/// handle, a task, a moment on its clock), nor a unique value, a function or a
-/// trait value.
-pub fn kept_in_store(ty: Ty) -> bool {
+/// handle, a task, a moment on its clock), nor a function or a trait value. On a host
+/// that keeps a ledger (`ledger`), a unique value too, where it is kept between runs
+/// ([`kept_between_runs`]): its amounts are in their cells, and the rest is plain.
+pub fn kept_in_store(ty: Ty, ledger: bool) -> bool {
+    let kept_in_store = |t: Ty| kept_in_store(t, ledger);
     if kept_flat(ty) {
         return true;
     }
@@ -190,7 +192,8 @@ pub fn kept_in_store(ty: Ty) -> bool {
         | Ty::Squared(_) => true,
         t if t.is_carrier() => false,
         Ty::Host(_) => ty.is_float_vector(),
-        Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, t)| kept_in_store(*t)),
+        Ty::Conserved(_) => ledger,
+        Ty::Struct(s) => (ledger || !s.unique) && s.fields.iter().all(|(_, t)| kept_in_store(*t)),
         Ty::Payload(p) => p
             .cases
             .iter()
@@ -199,6 +202,26 @@ pub fn kept_in_store(ty: Ty) -> bool {
         Ty::Map(kv) => kept_in_store(kv.0) && kept_in_store(kv.1),
         _ => false,
     }
+}
+
+/// Whether a var of type `ty` is persisted without a modifier to say so, on a host
+/// whose limits are `limits`: a map whose values keep amounts, where the host's store
+/// keeps the vars a modifier marks ([`Persisted::Values`]). The amounts are in the
+/// host's ledger, each in the cell of its entry's key (`Bank.boxes/7`), and the ledger
+/// outlives a release: without its keys, what they hold would be in no var's hands.
+pub fn kept_with_conserved(limits: &Limits, ty: Ty) -> bool {
+    fn holds_conserved(ty: Ty) -> bool {
+        match ty {
+            Ty::Conserved(_) => true,
+            Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_conserved(*t)),
+            _ => false,
+        }
+    }
+    limits.persisted == Persisted::Values
+        && !limits.lacks(Lack::KeptUnique)
+        && matches!(ty, Ty::Map(kv) if holds_conserved(kv.1))
+        && kept_between_runs(ty, true)
+        && kept_in_store(ty, true)
 }
 
 /// Whether nothing of unit `unit` outlives a release on a host whose limits are
@@ -744,7 +767,7 @@ fn var_refusal(
     }
     let message = match limits.persisted {
         Persisted::Any => return None,
-        Persisted::Values if kept_in_store(v.ty) => return None,
+        Persisted::Values if kept_in_store(v.ty, ledger) => return None,
         Persisted::Nothing => format!(
             "`{}.{}` is marked `{persist_word}`, and this host has no store to keep it in",
             u.name, v.name

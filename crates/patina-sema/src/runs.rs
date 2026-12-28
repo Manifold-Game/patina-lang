@@ -117,6 +117,20 @@ pub fn members_of<'a>(
         crate::items::Holder::Struct(_) => {
             sf.structs().find(|s| named(s.name()))?.members().collect()
         }
+        // A glue mod's, for the unit of the mod its blocks name: its holder has the
+        // name the mod holds that unit under, which may not be the one written [X1].
+        crate::items::Holder::Extend(_) if comp.glue_for.is_some() => {
+            let glue = comp.glue_for.as_ref()?;
+            sf.extends()
+                .filter(|e| {
+                    let path = e.path();
+                    let module = (path.len() > 1).then(|| path[0].text.as_str());
+                    path.last().is_some_and(|n| n.text == glue.name)
+                        && module == glue.module.as_deref()
+                })
+                .flat_map(|e| e.members())
+                .collect()
+        }
         // Every `extend` block of the type in the file, in order: the checker holds
         // them as one.
         crate::items::Holder::Extend(_) => sf

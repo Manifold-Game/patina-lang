@@ -249,7 +249,16 @@ impl ComponentTier {
     /// store's [`Host`].
     fn link_ledger(linker: &mut Linker<Host>, i: usize) -> wasmtime::Result<()> {
         type Cx<'a> = StoreContextMut<'a, Host>;
-        let spent = |e: patina_toy::run::ledger::Spent| wasmtime::Error::msg(e.to_string());
+        // What the ledger refuses traps the run, saying why.
+        fn answered<T>(
+            s: &mut Cx<'_>,
+            r: Result<T, patina_toy::run::ledger::Refused>,
+        ) -> wasmtime::Result<T> {
+            r.map_err(|e| {
+                s.data_mut().fault = Some(e.to_string());
+                wasmtime::Error::msg(e.to_string())
+            })
+        }
         let mut t = linker.instance("toy:host/transactions@0.1.0")?;
         t.func_wrap("begin", |mut s: Cx<'_>, (): ()| {
             let h = s.data_mut();
@@ -283,26 +292,31 @@ impl ComponentTier {
             "put",
             move |mut s: Cx<'_>, (_handle, c, held): (u64, String, u32)| {
                 let key = cell(&s, &c);
-                s.data_mut().ledger.put(&key, held).map_err(spent)
+                let r = s.data_mut().ledger.put(&key, held);
+                answered(&mut s, r)
             },
         )?;
         l.func_wrap("value", move |s: Cx<'_>, (_handle, c): (u64, String)| {
             Ok((s.data().ledger.value(&cell(&s, &c)),))
         })?;
         l.func_wrap("split", move |mut s: Cx<'_>, (held, count): (u32, i64)| {
-            Ok((s.data_mut().ledger.split(held, count).map_err(spent)?,))
+            let r = s.data_mut().ledger.split(held, count);
+            Ok((answered(&mut s, r)?,))
         })?;
         l.func_wrap("merge", move |mut s: Cx<'_>, (into, other): (u32, u32)| {
-            s.data_mut().ledger.merge(into, other).map_err(spent)
+            let r = s.data_mut().ledger.merge(into, other);
+            answered(&mut s, r)
         })?;
         l.func_wrap(
             "burn",
             move |mut s: Cx<'_>, (held, _reason): (u32, String)| {
-                s.data_mut().ledger.burn(held).map_err(spent)
+                let r = s.data_mut().ledger.burn(held);
+                answered(&mut s, r)
             },
         )?;
-        l.func_wrap("held-value", move |s: Cx<'_>, (held,): (u32,)| {
-            Ok((s.data().ledger.held_value(held).map_err(spent)?,))
+        l.func_wrap("held-value", move |mut s: Cx<'_>, (held,): (u32,)| {
+            let r = s.data().ledger.held_value(held);
+            Ok((answered(&mut s, r)?,))
         })?;
         Ok(())
     }
@@ -346,13 +360,19 @@ impl ComponentTier {
             },
         )
         .map_err(err)?;
-        kept.func_wrap("load", |s: StoreContextMut<'_, Host>, (key,): (String,)| {
-            Ok((toy_store::load(&s.data().store, &key),))
-        })
+        // A `saved` var's key is its mod's own, as a ledger's cell is.
+        kept.func_wrap(
+            "load",
+            move |s: StoreContextMut<'_, Host>, (key,): (String,)| {
+                let key = Ledger::cell(&s.data().prefixes[i], &key);
+                Ok((toy_store::load(&s.data().store, &key),))
+            },
+        )
         .map_err(err)?;
         kept.func_wrap(
             "save",
-            |mut s: StoreContextMut<'_, Host>, (key, value): (String, Vec<u8>)| {
+            move |mut s: StoreContextMut<'_, Host>, (key, value): (String, Vec<u8>)| {
+                let key = Ledger::cell(&s.data().prefixes[i], &key);
                 toy_store::save(&mut s.data_mut().store, &key, value);
                 Ok(())
             },

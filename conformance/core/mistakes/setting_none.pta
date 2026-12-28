@@ -1,0 +1,7 @@
+// A setting's type is its first value's, and `none` alone has none.
+
+actor Door {
+    let owner = none
+
+    fn go() -> bool => true
+}

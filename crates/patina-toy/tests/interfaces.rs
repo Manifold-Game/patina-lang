@@ -680,3 +680,105 @@ pub struct Speed: Fast {
         ["P0503 `Fast.sped`'s thing is a thing offering `Fast`, so it can't be a value of `Fast`"]
     );
 }
+
+#[test]
+fn another_toolchains_interface_is_told_all_that_is_wrong_in_it() {
+    // What Patina's own build refuses, no build refused here.
+    let said = |body: &str, code: &str, what: &str| {
+        let found = foreign(body);
+        assert!(
+            matches!(&found[..], [one] if one.starts_with(code) && one.contains(what)),
+            "{body}: {found:?}"
+        );
+    };
+    said(
+        "pub enum E {\n    a\n}\n\npub enum E {\n    b\n}\n",
+        "P0404",
+        "`E` is declared twice",
+    );
+    said(
+        "pub enum E {\n    a\n}\n\npub struct E {\n    x: int\n}\n",
+        "P0404",
+        "`E` is declared twice",
+    );
+    said(
+        "pub actor E {}\n\npub actor E {}\n",
+        "P0404",
+        "`E` is declared twice",
+    );
+    said(
+        "pub struct S {\n    x: int\n    x: int\n}\n",
+        "P0402",
+        "`x`",
+    );
+    said("pub struct R {\n    r: R?\n}\n", "P0201", "hold itself");
+    said("pub type A = B\npub type B = A\n", "P0201", "names itself");
+    said("pub type S = Nope\n", "P0201", "`Nope`");
+    said("pub struct S {\n    h: Nope\n}\n", "P0201", "`Nope`");
+    said("pub trait S {\n    fn f(h: Nope)\n}\n", "P0201", "`Nope`");
+    said("pub struct S: Nope {\n    x: int\n}\n", "P0421", "`Nope`");
+}
+
+#[test]
+fn a_public_declaration_names_no_private_type_wherever_it_names_one() {
+    let kept = "enum Mood {\n    glad\n}\n\n";
+    for public in [
+        "pub struct S {\n    m: Mood\n}\n",
+        "pub enum S {\n    s(m: Mood)\n}\n",
+        "pub type S = Mood\n",
+        "pub trait S {\n    fn f() -> Mood\n}\n",
+        "pub trait S {\n    fn f() -> int fails Mood\n}\n",
+        "pub trait S {\n    event rang(m: Mood)\n}\n",
+    ] {
+        let text = format!("{kept}{public}");
+        let refused = |found: &[String]| matches!(found, [one] if one.starts_with("P0417") && one.contains("`Mood`"));
+        // Another toolchain's, and a mod of Patina's own.
+        assert!(refused(&foreign(&text)), "{public}: {:?}", foreign(&text));
+        let own = dependent("", &text);
+        assert!(refused(&own), "{public}: {own:?}");
+    }
+}
+
+#[test]
+fn an_optional_mods_names_are_there_only_inside_if_mod() {
+    let errors = |script: &str| {
+        let data = format!("{FOREIGN}pub struct Plate {{\n    size: int\n}}\n");
+        let mut db = Db::new(backend());
+        db.set_interfaces(vec![
+            Interface::read_section("belts", data.as_bytes()).unwrap(),
+        ]);
+        db.set_optional_deps(["belts".to_string()].into());
+        db.set_file("scripts/door.pta", script.to_string());
+        let checked = db.check("door", &ShapeLedger::default());
+        let found = checked.diagnostics.iter().filter(|d| d.is_error());
+        found.map(|d| d.code.to_string()).collect::<Vec<_>>()
+    };
+    let used = |import: &str, name: &str, test: &str| {
+        format!(
+            "{import}\nactor Door {{\n    on start {{\n        if {test} {{\n            let p = {name}(size: 1)\n            print(\"{{p.size}}\")\n        }}\n    }}\n}}\n"
+        )
+    };
+    // Named by its own name, by an import's, and by what an `extend` adds to.
+    assert_eq!(errors(&used("", "Plate", "mod belts")), [""; 0]);
+    assert_eq!(errors(&used("", "Plate", "true")), ["P0621"]);
+    let import = "import belts.Plate as Slab";
+    assert_eq!(errors(&used(import, "Slab", "mod belts")), [""; 0]);
+    assert_eq!(errors(&used(import, "Slab", "true")), ["P0621"]);
+    assert_eq!(errors(&used(import, "Plate", "true")), ["P0621"]);
+    let extend = "extend Plate {\n    fn twice() -> int => self.size * 2\n}\n";
+    assert_eq!(errors(extend), ["P0621"]);
+    assert_eq!(
+        errors(&format!("{extend}{}", used("", "Plate", "true"))),
+        ["P0621", "P0621"]
+    );
+}
+
+#[test]
+fn a_mods_id_is_a_name() {
+    // Its files are named by it, so it can't be a path.
+    assert!(patina_toy::mods::parse("// mod base-lamps_2\n").is_ok());
+    for id in ["../lamps", "a/b", "C:x", "a.b"] {
+        let e = patina_toy::mods::parse(&format!("// mod {id}\n")).unwrap_err();
+        assert!(e.contains("can't be a mod's id"), "{id}: {e}");
+    }
+}

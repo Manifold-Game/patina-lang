@@ -1,0 +1,12 @@
+// Closures: a closure works out a value; one that changes a var through a method of
+// it is refused, wherever in the closure the change stands.
+
+actor Tally {
+    var seen: [int] = []
+
+    on start {
+        let xs = [1, 2, 3]
+        let ys = xs.map(x => seen.remove(at: 0) ?? x)
+        print("{ys.count}")
+    }
+}

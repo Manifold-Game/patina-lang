@@ -701,6 +701,10 @@ fn zero_of(t: ValTy) -> Operand {
     }
 }
 
+/// The bit that tells a look at an amount in a map from a held value's handle: a
+/// host's ledger gives handles from 1, and a run's memory ends at two gigabytes.
+const LOOK: i32 = i32::MIN;
+
 /// The parameters every handler and function takes before its own: the frame table,
 /// the entity's handle and its durable id.
 pub const HANDLER_PREFIX: [ValTy; 3] = [ValTy::I32, ValTy::I64, ValTy::I64];
@@ -1621,6 +1625,82 @@ impl Lw<'_> {
         (t[0].clone(), t[1].clone())
     }
 
+    /// The amounts among `vals`, the entry of `key` in map var `var` that code looks at
+    /// and doesn't take: each a look at what its cell holds now, which only `.value`
+    /// reads (P0720 refuses the rest). A look is the place in the run's memory the
+    /// amount is written at, with [`LOOK`] set, where a held value is a handle.
+    fn look_at_conserved(&mut self, var: usize, ty: Ty, key: Operand, vals: &mut [Operand]) {
+        let parts = unique_parts(ty);
+        let own_cells = parts.len() > 1;
+        for (off, leaf, field) in parts {
+            if !matches!(leaf, Ty::Conserved(_)) {
+                continue;
+            }
+            let field = field.as_deref().filter(|_| own_cells);
+            let (p, len) = self.entry_cell(var, key.clone(), field);
+            let holds = self.temp(ValTy::I64);
+            self.emit(Inst::Conserved {
+                op: ConservedOp::ValueOfAt {
+                    unit: self.unit.to_string(),
+                },
+                args: vec![Operand::Local(SELF_ID), p, len],
+                results: vec![holds],
+            });
+            let at = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::runtime::ALLOC.into()),
+                args: vec![Operand::I32(8), Operand::I32(8)],
+                results: vec![at],
+            });
+            self.emit(Inst::Store {
+                ty: MemTy::I64,
+                addr: Operand::Local(at),
+                offset: 0,
+                value: Operand::Local(holds),
+            });
+            vals[off] = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Or,
+                    ValTy::I32,
+                    Operand::Local(at),
+                    Operand::I32(LOOK),
+                ),
+            );
+        }
+    }
+
+    /// How much the held value `held` is, or a look at one ([`Self::look_at_conserved`]),
+    /// which a struct's function may be given in the struct.
+    fn held_value(&mut self, held: Operand) -> Operand {
+        let v = self.temp(ValTy::I64);
+        let read = Inst::Conserved {
+            op: ConservedOp::HeldValue,
+            args: vec![held.clone()],
+            results: vec![v],
+        };
+        let look = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I32, held.clone(), Operand::I32(0)),
+        );
+        self.out.push(Vec::new());
+        let at = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::And, ValTy::I32, held, Operand::I32(!LOOK)),
+        );
+        self.emit(Inst::Set(
+            v,
+            Expr::Load {
+                ty: MemTy::I64,
+                addr: at,
+                offset: 0,
+            },
+        ));
+        let looked = self.out.pop().expect("the branch");
+        self.emit_if(look, looked, vec![read]);
+        Operand::Local(v)
+    }
+
     fn map_put(
         &mut self,
         var: usize,
@@ -1792,8 +1872,12 @@ impl Lw<'_> {
         );
         self.emit(Inst::BrIf(done, 1));
         let k = self.load_row(key_ty, Operand::Local(at), 0);
+        let k_value = k.first().cloned();
         self.bind(*key, k);
-        let vals = self.load_row(ty, Operand::Local(at), key_width(key_ty));
+        let mut vals = self.load_row(ty, Operand::Local(at), key_width(key_ty));
+        if let Some(k) = k_value {
+            self.look_at_conserved(*var, ty, k, &mut vals);
+        }
         self.bind(*value, vals);
         self.loop_body(body, labels);
         self.emit(Inst::Set(
@@ -1900,6 +1984,7 @@ impl Lw<'_> {
         let parts = if *op == MapOp::Remove {
             unique_parts(ty)
         } else {
+            self.look_at_conserved(*var, ty, k.clone(), &mut vals);
             Vec::new()
         };
         let own_cells = parts.len() > 1;
@@ -4419,11 +4504,16 @@ impl Lw<'_> {
             method,
             args,
             forward,
+            fails,
             ..
         } = &e.kind
         else {
             unreachable!("`expr_trait_value_call` lowers a trait call")
         };
+        // A struct's function changes nothing a failed call would undo; what its
+        // arguments did is undone with it, as a remote call's are [A2; crossmod-1].
+        let opened = (fails.is_some() && (self.works(thing) || args.iter().any(|a| self.works(a))))
+            .then(|| self.open_nested(true));
         let v = self.expr(thing);
         let held: Vec<Local> = v
             .into_iter()
@@ -4442,7 +4532,10 @@ impl Lw<'_> {
                 arg_vals.push(Operand::Local(l));
             }
         }
-        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let outs: Vec<Local> = flat_result(e.ty, *fails)
+            .into_iter()
+            .map(|t| self.temp(t))
+            .collect();
         // Its struct's place among the trait's offering structs, and that struct's
         // cells: a value a kept data row holds is decoded already (its length cell
         // `-(offer + 1)`, its bytes cell the cells); one in bytes is worked out once
@@ -4541,7 +4634,16 @@ impl Lw<'_> {
         });
         let elsewhere = self.out.pop().expect("the branch");
         self.emit_if(missing, elsewhere, vec![]);
-        outs.into_iter().map(Operand::Local).collect()
+        let outs: Vec<Operand> = outs.into_iter().map(Operand::Local).collect();
+        if let Some(saved) = opened {
+            let ok = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I32, outs[0].clone(), Operand::I32(-1)),
+            );
+            self.emit(Inst::RunEnd { ok });
+            self.restore_if_failed(&outs, saved);
+        }
+        outs
     }
 
     /// What a `match` chooses its arm by, and the values its arms may take, from
@@ -7411,15 +7513,7 @@ impl Lw<'_> {
                 });
                 vec![]
             }
-            ConservedUse::Value => {
-                let v = self.temp(ValTy::I64);
-                self.emit(Inst::Conserved {
-                    op: ConservedOp::HeldValue,
-                    args: vec![t[0].clone()],
-                    results: vec![v],
-                });
-                vec![Operand::Local(v)]
-            }
+            ConservedUse::Value => vec![self.held_value(t[0].clone())],
         }
     }
 

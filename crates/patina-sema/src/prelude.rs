@@ -26,6 +26,10 @@ pub struct HostTypeSig {
     pub asset_kind: Option<String>,
 }
 
+/// What follows an enum's name in the type an `upgrade(old)` reads an older release's
+/// value of it as, when that release's cases weren't today's (`Weather as saved`).
+pub const AS_SAVED: &str = " as saved";
+
 /// An enum of the prelude.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumSig {
@@ -291,6 +295,9 @@ pub struct HostPrelude {
     /// none), each with the host's help on why and how to rebuild it
     /// ([`crate::Interface::missing`]): a use of one's names is P0233.
     pub no_interface: std::collections::BTreeMap<String, String>,
+    /// Those of `deps` whose interface another toolchain wrote: a mistake in one is
+    /// told as a mistake in the mod's own files is, since no Patina build refused it.
+    pub other_toolchain: std::collections::BTreeSet<String>,
     /// Those of `deps` its `mod.toml` marks `optional = true`: their names exist only
     /// inside `if mod` [X5; crossmod-1 O].
     pub optional: std::collections::BTreeSet<String>,
@@ -2025,6 +2032,15 @@ pub fn declare_types_from(
                                 origin.to_string(),
                             ));
                         }
+                    } else if prelude.other_toolchain.contains(origin) {
+                        diags.push((
+                            file.to_string(),
+                            Diagnostic::error(
+                                "P0404",
+                                n.range,
+                                format!("`{}` is declared twice", n.text),
+                            ),
+                        ));
                     }
                 } else {
                     taken.push((n.text.as_str(), file, n.range));
@@ -2755,7 +2771,8 @@ pub fn declare_types_from(
                     Some(i) => offered.push(i),
                     // A dependency's struct offering a trait of a mod this one doesn't
                     // depend on: it offers nothing this mod can name (K1c).
-                    None if origin_of(file).is_some() => {}
+                    None if origin_of(file)
+                        .is_some_and(|m| !prelude.other_toolchain.contains(m)) => {}
                     None => diags.push((
                         file.to_string(),
                         Diagnostic::error(
@@ -2980,10 +2997,19 @@ pub fn declare_types_from(
                 let fname = f.name().map(|n| n.text.clone()).unwrap_or_default();
                 let mut types: Vec<Option<ast::TypeRef<'_>>> = f.params().map(|p| p.ty()).collect();
                 types.push(f.ret());
+                types.push(f.fails());
                 private_named(
                     &name.text,
                     &format!("`{fname}` takes and gives"),
                     names_of(types),
+                );
+            }
+            for e in t.events() {
+                let ename = e.name().map(|n| n.text.clone()).unwrap_or_default();
+                private_named(
+                    &name.text,
+                    &format!("`{ename}` carries"),
+                    names_of(e.params().map(|p| p.ty())),
                 );
             }
         }
@@ -3138,13 +3164,13 @@ pub fn declare_types_from(
         })
         .collect();
     declare_aliases(prelude, &alias_decls, &stuck, &mut diags);
-    diags.retain(|(file, _)| origin_of(file).is_none());
+    diags.retain(|(file, _)| origin_of(file).is_none_or(|m| prelude.other_toolchain.contains(m)));
     diags.extend(private_on_surfaces(prelude, files, origin_of));
     diags.extend(surface_offers);
     diags
 }
 
-/// A dependency's surface whose `pub` unit names a type it doesn't make `pub`
+/// A dependency's surface where what is `pub` names a type it doesn't make `pub`
 /// (a dependency that doesn't compile as it is): refused, where the dependent would
 /// otherwise take the call's value as nothing [X4]. Kept apart from the
 /// dependency's other mistakes, which are its own and left out.
@@ -3179,6 +3205,45 @@ fn private_on_surfaces<'a>(
             )
             .map(|n| n.text.clone())
             .collect();
+        // What each `pub` declaration names: whose it is (`S`, `S.f`), and the types.
+        type Named<'t> = (String, Vec<Option<ast::TypeRef<'t>>>);
+        let mut named: Vec<Named<'_>> = Vec::new();
+        let text = |n: Option<&patina_syntax::SyntaxToken>| n.map(|n| n.text.clone());
+        for s in sf.structs().filter(|s| s.is_pub()) {
+            named.push((
+                text(s.name()).unwrap_or_default(),
+                s.fields().map(|f| f.ty()).collect(),
+            ));
+        }
+        for e in sf.enums().filter(|e| e.is_pub()) {
+            let carried = e
+                .cases()
+                .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>());
+            named.push((text(e.name()).unwrap_or_default(), carried.collect()));
+        }
+        for a in sf.type_aliases().filter(|a| a.is_pub()) {
+            // What it names is said where it is declared, but whether that is `pub`.
+            if names_of([a.ty()]).iter().any(|n| private.contains(&n.text)) {
+                named.push((text(a.name()).unwrap_or_default(), vec![a.ty()]));
+            }
+        }
+        for t in sf.traits().filter(|t| t.is_pub()) {
+            let owner = text(t.name()).unwrap_or_default();
+            for f in t.fns() {
+                let mut types: Vec<_> = f.params().map(|p| p.ty()).collect();
+                types.extend([f.ret(), f.fails()]);
+                named.push((
+                    format!("{owner}.{}", text(f.name()).unwrap_or_default()),
+                    types,
+                ));
+            }
+            for e in t.events() {
+                named.push((
+                    format!("{owner}.{}", text(e.name()).unwrap_or_default()),
+                    e.params().map(|p| p.ty()).collect(),
+                ));
+            }
+        }
         for c in prelude
             .words()
             .items(sf, KindClass::Attached)
@@ -3189,7 +3254,7 @@ fn private_on_surfaces<'a>(
                 let (member, types): (_, Vec<Option<ast::TypeRef<'_>>>) = match m {
                     ast::Member::Fn(f) if f.is_pub() => {
                         let mut types: Vec<_> = f.params().map(|p| p.ty()).collect();
-                        types.push(f.ret());
+                        types.extend([f.ret(), f.fails()]);
                         (f.name(), types)
                     }
                     ast::Member::Event(e) if e.is_pub() => {
@@ -3199,29 +3264,36 @@ fn private_on_surfaces<'a>(
                     _ => continue,
                 };
                 let member = member.map(|n| n.text.as_str()).unwrap_or_default();
-                for t in types.into_iter().flatten() {
-                    let names_private = names_of([Some(t)])
-                        .iter()
-                        .any(|n| private.contains(&n.text));
-                    if !names_private && !signature_type(prelude, file, Some(t)).is_error() {
-                        continue;
-                    }
-                    let written = t.syntax().text().trim().to_string();
-                    surface_diags.push((
-                        file.to_string(),
-                        Diagnostic::error(
-                            "P0417",
-                            t.range(),
-                            format!(
-                                "`{module}`'s `{}.{member}` is `pub`, and `{written}` isn't `pub` in `{module}`: this mod couldn't say what it is",
-                                cname.text
-                            ),
-                        )
-                        .help(format!(
-                            "`{module}` doesn't compile as it is: what is public is public all the way down, so it makes `{written}` `pub` too"
-                        )),
-                    ));
+                named.push((format!("{}.{member}", cname.text), types));
+            }
+        }
+        for (owner, types) in named {
+            for t in types.into_iter().flatten() {
+                let names_private = names_of([Some(t)])
+                    .iter()
+                    .any(|n| private.contains(&n.text));
+                // A name another toolchain's surface gives no type for is said as one
+                // of the mod's own files' is.
+                if !names_private
+                    && (prelude.other_toolchain.contains(module)
+                        || !signature_type(prelude, file, Some(t)).is_error())
+                {
+                    continue;
                 }
+                let written = t.syntax().text().trim().to_string();
+                surface_diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0417",
+                        t.range(),
+                        format!(
+                            "`{module}`'s `{owner}` is `pub`, and `{written}` isn't `pub` in `{module}`: this mod couldn't say what it is"
+                        ),
+                    )
+                    .help(format!(
+                        "`{module}` doesn't compile as it is: what is public is public all the way down, so it makes `{written}` `pub` too"
+                    )),
+                ));
             }
         }
     }
@@ -3419,8 +3491,10 @@ fn resolve_alias(
         done[i] = Some(false);
         return false;
     };
+    // A dependency's own build said its mistakes, unless another toolchain's made it.
+    let told = origin.is_none_or(|m| prelude.other_toolchain.contains(m));
     if visiting.contains(&i) {
-        if origin.is_none() {
+        if told {
             diags.push((
                 file.to_string(),
                 Diagnostic::error(
@@ -3454,7 +3528,7 @@ fn resolve_alias(
         t,
         &mut found,
     );
-    if origin.is_none() {
+    if told {
         diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
     }
     let Some(ty) = ty.filter(|ty| !ty.is_error()) else {

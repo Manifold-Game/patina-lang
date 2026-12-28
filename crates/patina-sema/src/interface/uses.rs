@@ -163,7 +163,28 @@ pub fn optional_uses(
     ) {
         use patina_syntax::{SyntaxElement as E, SyntaxKind as K};
         // A name declares, except one a `with` lists: that names a unit
-        // (`Player with Purse`).
+        // (`Player with Purse`). An `import` names what the file uses inside `if mod`,
+        // and what an `extend` adds to is declared elsewhere.
+        if node.kind == K::ImportItem {
+            return;
+        }
+        if node.kind == K::ExtendItem {
+            for child in &node.children {
+                if let E::Node(n) = child {
+                    if n.kind == K::Name {
+                        for t in n.children.iter().filter_map(|c| match c {
+                            E::Token(t) if t.kind == K::Ident => Some(t),
+                            _ => None,
+                        }) {
+                            f(t, inside, scope);
+                        }
+                    } else {
+                        walk(n, inside, scope, f);
+                    }
+                }
+            }
+            return;
+        }
         let inside = inside || node.kind == K::Name;
         // `if mod x { … }`: its block, and nothing after it, is x's.
         let opened = (node.kind == K::IfStmt)
@@ -214,7 +235,14 @@ pub fn optional_uses(
             if declared || own.contains(&t.text) {
                 return;
             }
-            let Some(module) = module_of(&t.text) else {
+            // What the file imports is whose it imports it from.
+            let imported = prelude
+                .imports
+                .iter()
+                .find(|i| i.file == *file && i.called == t.text)
+                .map(|i| i.module.clone())
+                .filter(|m| prelude.optional.contains(m));
+            let Some(module) = imported.or_else(|| module_of(&t.text)) else {
                 return;
             };
             if scope.iter().any(|s| same(s, &module)) {

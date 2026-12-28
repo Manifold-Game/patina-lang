@@ -1,0 +1,28 @@
+// run: call Row.go
+// A loop whose condition reads a list, a map or a stock ends when its body changes it
+// where it is kept: no "would run forever" (P0821).
+
+actor Row {
+    var kept: [int] = []
+    var seen: [int: int] = [:]
+
+    fn go() {
+        var xs: [int] = []
+        while xs.count < 3 {
+            xs.add(1)
+        }
+        print("{xs.count}")
+        while xs.count > 0 {
+            xs.remove(at: 0)
+        }
+        print("{xs.count}")
+        while kept.count < 2 {
+            kept.add(4)
+        }
+        print("{kept.count}")
+        while seen.count < 2 {
+            seen[seen.count] = 1
+        }
+        print("{seen.count}")
+    }
+}

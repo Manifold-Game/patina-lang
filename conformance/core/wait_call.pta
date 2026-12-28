@@ -1,0 +1,20 @@
+// run: ticks 8
+// `wait f()` is the call `f()` with its wait spelled out: it gives what `f` returns.
+
+actor Oven {
+    fn bake(n: int) -> int {
+        wait 0.1s
+        return n * 2
+    }
+
+    fn work() {
+        let loaf = wait bake(4)
+        print("baked {loaf}")
+        wait bake(1)
+        print("cooled")
+    }
+
+    on start {
+        start work()
+    }
+}

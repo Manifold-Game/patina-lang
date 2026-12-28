@@ -4,5 +4,8 @@
 ~ `Bank.jars`'s cells are `Bank.pots`'s now
 purse 7
 = 7
+store Bank--version = 1
+store Bank.jars = <31 bytes>
+store Bank.pots = <31 bytes>
 ledger Bank.pots/7 = 4
 ledger Bank.purse = 7

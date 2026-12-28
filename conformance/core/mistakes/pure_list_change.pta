@@ -1,0 +1,15 @@
+// Traits: a function a trait doesn't mark `acts` changes nothing, a list's items
+// included.
+
+trait Quiet {
+    fn look() -> int
+}
+
+actor Box: Quiet {
+    var seen: [int] = []
+
+    fn look() -> int {
+        seen.add(1)
+        return seen.count
+    }
+}

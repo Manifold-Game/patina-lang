@@ -1,0 +1,1 @@
+9:30 P0822 this changes `seen`, and a closure computes a value and nothing else.

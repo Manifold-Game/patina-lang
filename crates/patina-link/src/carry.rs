@@ -384,7 +384,11 @@ pub fn saved_type(ty: Ty, prelude: &HostPrelude) -> String {
         Ty::Struct(s) => format!("struct {}", s.name),
         Ty::Payload(p) => format!("enum {}", p.name),
         Ty::Enum(i) => match prelude.enums.get(usize::from(i)) {
-            Some(e) => format!("enum {}", e.name),
+            // An older release's cases, as an upgrade reads them, are the enum's.
+            Some(e) => {
+                let name = e.name.strip_suffix(patina_sema::prelude::AS_SAVED);
+                format!("enum {}", name.unwrap_or(&e.name))
+            }
             None => ty.to_string(),
         },
         Ty::Opt(t) if keyed(*t) => format!("{}?", saved_type(*t, prelude)),

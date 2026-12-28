@@ -905,6 +905,9 @@ struct Arms {
     failing: bool,
     cases: Vec<String>,
     covered: Vec<bool>,
+    /// For each case, what each arm that looks inside its values takes of them
+    /// ([`crate::patterns`]): together they may cover it.
+    inside: Vec<Vec<Vec<crate::patterns::Shape>>>,
     /// An arm takes the success.
     ok_arm: bool,
     has_else: bool,
@@ -922,6 +925,32 @@ struct Arms {
     arms: Vec<Arm>,
     /// Where a quick fix adds the arms the match lacks [O1].
     end: Option<ArmsEnd>,
+}
+
+/// What stands after a `??`.
+#[derive(Clone, Copy)]
+enum OrRight<'a, 'r> {
+    /// A value.
+    Value(ast::Expr<'a>),
+    /// A way out: `return`, `fail`, `break` or `continue`.
+    Exit(ast::ArmBody<'a>),
+    /// Another `??`: `b ?? c` of `a ?? b ?? c`.
+    Or {
+        left: ast::Expr<'a>,
+        op: &'r SyntaxToken,
+        right: &'r OrRight<'a, 'r>,
+        range: TextRange,
+    },
+}
+
+impl OrRight<'_, '_> {
+    /// The first value of it as written, for messages.
+    fn first_text(self) -> String {
+        match self {
+            OrRight::Value(e) | OrRight::Or { left: e, .. } => node_text(e),
+            OrRight::Exit(_) => String::new(),
+        }
+    }
 }
 
 /// Where a quick fix adds arms to a `match` [O1]: the offset, and the text before
@@ -1841,6 +1870,19 @@ impl Cx<'_> {
         let scales = matches!(op, Some(BinOp::Mul | BinOp::FDiv)) && place_ty.is_floating();
         let value = self.expr(a.value()?, (!scales).then_some(place_ty));
         match op {
+            None if matches!(place_ty, Ty::Conserved(_)) => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0305",
+                        op_tok.range,
+                        format!("`=` would throw away what `{place_name}` holds"),
+                    )
+                    .help(format!(
+                        "put more in with `{place_name}.merge(…)`, and take some out with `{place_name}.split(n)`"
+                    ))
+                }));
+                return None;
+            }
             None => {
                 self.expect(&value, place_ty, &format!("`{place_name}`"));
             }
@@ -2456,17 +2498,17 @@ impl Cx<'_> {
         }
         let mut ends = false;
         crate::thir::walk(body, &mut |n| {
+            match crate::thir::changes(&n) {
+                Some(Place::Local(id)) if locals.contains(&id) => ends = true,
+                Some(Place::Var(i)) if vars.contains(&i) => ends = true,
+                _ => {}
+            }
             match n {
                 // A `break` ends this loop, or one inside it: either way the
                 // checker cannot be sure, and says nothing.
                 Node::Stmt(Stmt::Return { .. } | Stmt::Fail { .. } | Stmt::Break { .. }) => {
                     ends = true
                 }
-                Node::Stmt(Stmt::Assign { place, .. }) => match place {
-                    Place::Local(id) if locals.contains(id) => ends = true,
-                    Place::Var(i) if vars.contains(i) => ends = true,
-                    _ => {}
-                },
                 Node::Stmt(_) => {}
                 Node::Expr(e) => match &e.kind {
                     ExprKind::Wait(_) | ExprKind::OrExit { .. } | ExprKind::OptExit { .. } => {
@@ -3845,6 +3887,15 @@ impl Cx<'_> {
         if self.coerce_zero(a, b.ty) {
             return b.ty;
         }
+        // `none` beside a value: a value that may be none, as an arm's is.
+        if a.ty == Ty::None || b.ty == Ty::None {
+            let ty = Ty::opt(if a.ty == Ty::None { b.ty } else { a.ty });
+            for x in [a, b] {
+                let value = std::mem::replace(x, error_expr(x.range));
+                *x = self.coerce(value, ty);
+            }
+            return ty;
+        }
         let (x, y) = (self.a(a.ty), self.a(b.ty));
         self.report(diag(|| {
             Diagnostic::error(
@@ -3864,10 +3915,19 @@ impl Cx<'_> {
             e.ty = want;
             return true;
         }
+        // A whole number written out is that float: `2`, `-1`.
+        let written = match &e.kind {
+            ExprKind::Int(n) => Some(*n as f64),
+            ExprKind::Unary(UnOp::Neg, x) => match x.kind {
+                ExprKind::Int(n) => Some(-(n as f64)),
+                _ => None,
+            },
+            _ => None,
+        };
         if want == Ty::Float
-            && let ExprKind::Int(n) = e.kind
+            && let Some(n) = written
         {
-            e.kind = ExprKind::Float((n as f64).to_bits());
+            e.kind = ExprKind::Float(n.to_bits());
             e.ty = Ty::Float;
             return true;
         }
@@ -4466,8 +4526,17 @@ impl Cx<'_> {
             AK::If(i) => self.if_expr(i, expected),
             AK::Prefix { op, operand } => self.prefix(op, operand, expected, range),
             AK::Try(inner) => self.try_expr(inner, range),
-            AK::Binary { lhs, op, rhs } => self.or_else(lhs, op, rhs, range),
-            AK::OrExit { lhs, op, exit } => self.or_exit(lhs, op, exit, range),
+            AK::Binary {
+                lhs: Some(lhs),
+                op,
+                rhs: Some(rhs),
+            } => self.or_chain(lhs, op, OrRight::Value(rhs), range),
+            AK::OrExit {
+                lhs: Some(lhs),
+                op,
+                exit,
+            } => self.or_chain(lhs, op, OrRight::Exit(exit), range),
+            AK::Binary { .. } | AK::OrExit { .. } => error_expr(range),
             AK::DotCase(name) => self.dot_case(name, expected, range),
             AK::Wait(w) => self.wait(w, expected, range, how.statement, how.handled),
             AK::Start(inner) => self.start(inner, range),
@@ -5259,16 +5328,63 @@ impl Cx<'_> {
         }
     }
 
-    fn or_else(
+    /// `left ?? right`. `a ?? b ?? c` is the first of them there is: read as
+    /// `a ?? (b ?? c)`, so `b` may be missing or fail as `a` may [F1].
+    fn or_chain(
         &mut self,
-        lhs: Option<ast::Expr<'_>>,
+        left: ast::Expr<'_>,
         op: &SyntaxToken,
-        rhs: Option<ast::Expr<'_>>,
+        right: OrRight<'_, '_>,
         range: TextRange,
     ) -> Expr {
-        let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
-            return error_expr(range);
+        if let AK::Binary {
+            lhs: Some(first),
+            op: before,
+            rhs: Some(second),
+        } = left.kind()
+            && before.text == "??"
+        {
+            let rest = OrRight::Or {
+                left: second,
+                op,
+                right: &right,
+                range: TextRange::new(second.range().start, range.end),
+            };
+            return self.or_chain(first, before, rest, range);
+        }
+        match right {
+            OrRight::Exit(exit) => self.or_exit(left, op, exit, range),
+            right => self.or_else(left, op, right, range),
+        }
+    }
+
+    /// The value after a `??`, of type `want`.
+    fn or_right(&mut self, right: OrRight<'_, '_>, want: Ty) -> Expr {
+        let d = match right {
+            OrRight::Value(e) => self.expr(e, Some(want)),
+            OrRight::Or {
+                left,
+                op,
+                right,
+                range,
+            } => {
+                let mut x = self.or_chain(left, op, *right, range);
+                self.expr_end(&mut x, false, Some(want));
+                x
+            }
+            OrRight::Exit(_) => unreachable!("`or_chain` checks a way out itself"),
         };
+        self.expect(&d, want, "the value after `??`");
+        d
+    }
+
+    fn or_else(
+        &mut self,
+        lhs: ast::Expr<'_>,
+        op: &SyntaxToken,
+        rhs: OrRight<'_, '_>,
+        range: TextRange,
+    ) -> Expr {
         // `old.time_left ?? 0s` in an upgrade [O5].
         if self.is_old_field(lhs) {
             self.old_ok = true;
@@ -5278,8 +5394,7 @@ impl Cx<'_> {
                 return x;
             }
             let want = x.ty.inner().unwrap_or(Ty::Error);
-            let d = self.expr(rhs, Some(want));
-            self.expect(&d, want, "the value after `??`");
+            let d = self.or_right(rhs, want);
             return Expr {
                 kind: ExprKind::OptOr {
                     value: Box::new(x),
@@ -5294,8 +5409,7 @@ impl Cx<'_> {
         if let Some(want) = x.ty.inner()
             && self.fails_of(&x).is_none()
         {
-            let d = self.expr(rhs, Some(want));
-            self.expect(&d, want, "the value after `??`");
+            let d = self.or_right(rhs, want);
             return Expr {
                 kind: ExprKind::OptOr {
                     value: Box::new(x),
@@ -5307,7 +5421,7 @@ impl Cx<'_> {
         }
         if self.fails_of(&x).is_none() {
             if !x.ty.is_error() {
-                let (left, right) = (node_text(lhs), node_text(rhs));
+                let (left, right) = (node_text(lhs), rhs.first_text());
                 self.report(diag(|| {
                     never_needed(op.range, &left, &right, "is never used")
                 }));
@@ -5315,8 +5429,7 @@ impl Cx<'_> {
             return x;
         }
         let want = x.ty;
-        let d = self.expr(rhs, Some(want));
-        self.expect(&d, want, "the value after `??`");
+        let d = self.or_right(rhs, want);
         Expr {
             kind: ExprKind::OrElse {
                 value: Box::new(x),
@@ -5329,14 +5442,11 @@ impl Cx<'_> {
 
     fn or_exit(
         &mut self,
-        lhs: Option<ast::Expr<'_>>,
+        lhs: ast::Expr<'_>,
         op: &SyntaxToken,
         exit: ast::ArmBody<'_>,
         range: TextRange,
     ) -> Expr {
-        let Some(lhs) = lhs else {
-            return error_expr(range);
-        };
         let x = self.handled(lhs);
         let optional = x.ty.inner().filter(|_| self.fails_of(&x).is_none());
         if optional.is_none() && self.fails_of(&x).is_none() && !x.ty.is_error() {
@@ -5937,6 +6047,7 @@ impl Cx<'_> {
             en,
             failing,
             covered: vec![false; cases.len()],
+            inside: vec![Vec::new(); cases.len()],
             cases,
             ok_arm: false,
             has_else: false,
@@ -6123,6 +6234,16 @@ impl Cx<'_> {
             .is_some_and(|vs| vs.iter().any(|v| v.name().is_none()));
         if !guarded && !tests {
             arms.covered[i] = true;
+        }
+        // Arms that look inside it may cover it between them.
+        if let (false, true, Over::Values(p)) = (guarded, tests, arms.over)
+            && let Some(row) = crate::patterns::values(self.cx.prelude, pattern, &p.cases[i].1)
+        {
+            arms.inside[i].push(row);
+            let tys: Vec<Ty> = p.cases[i].1.iter().map(|(_, t)| *t).collect();
+            if crate::patterns::covers(self.cx.prelude, &arms.inside[i], &tys) {
+                arms.covered[i] = true;
+            }
         }
         let Over::Values(p) = arms.over else {
             // A case of a plain enum carries nothing to name.
@@ -7688,9 +7809,9 @@ impl Cx<'_> {
         // major version [X6].
         self.deprecated_member(&tr.name.clone(), &f.name, at);
         let args = self.args(&f.name, &f.params, call.unwrap_or(&[]), range);
-        // On a thing, a failure crosses as its error's value (crossmod-1), and is
-        // handled as a mod's own call's is (P0703).
-        let fails = f.fails.filter(|_| matches!(thing.ty, Ty::Thing(_)));
+        // A failure crosses as its error's value (crossmod-1), and is handled as a
+        // mod's own call's is (P0703).
+        let fails = f.fails;
         let e = Expr {
             kind: ExprKind::TraitCall {
                 thing,
@@ -9061,8 +9182,9 @@ impl Cx<'_> {
         };
         self.scopes.push(Vec::new());
         let local = self.declare("?", self.carrier(), false, value.range, None);
-        self.withs
-            .push((local, vec![unit.text.clone()], unit.range.end));
+        // By the name the mod holds it under, which an `import … as` renames.
+        let held = self.cx.units[ci as usize].name.clone();
+        self.withs.push((local, vec![held.clone()], unit.range.end));
         let receiver = remote_of(
             Box::new(Expr {
                 kind: ExprKind::Local(local),
@@ -9083,7 +9205,7 @@ impl Cx<'_> {
         Stmt::IfLet {
             local,
             value,
-            with: vec![unit.text.clone()],
+            with: vec![held],
             then: vec![Stmt::Expr(then)],
             otherwise: Vec::new(),
             range,
@@ -9138,8 +9260,9 @@ impl Cx<'_> {
     ) -> Stmt {
         self.scopes.push(Vec::new());
         let local = self.declare("?", inner, false, value.range, None);
-        self.withs
-            .push((local, vec![unit.text.clone()], unit.range.end));
+        // By the name the mod holds it under, which an `import … as` renames.
+        let held = self.cx.units[ci as usize].name.clone();
+        self.withs.push((local, vec![held.clone()], unit.range.end));
         let receiver = remote_of(
             Box::new(Expr {
                 kind: ExprKind::Local(local),
@@ -9165,7 +9288,7 @@ impl Cx<'_> {
         Stmt::IfLet {
             local,
             value,
-            with: vec![unit.text.clone()],
+            with: vec![held],
             then: vec![Stmt::Expr(then)],
             otherwise: Vec::new(),
             range,
@@ -9362,6 +9485,53 @@ impl Cx<'_> {
         self.list_closure(list, kind, p, body, range)
     }
 
+    /// P0822: a closure whose code (`value`) changes something outside it, which it
+    /// may not: it computes a value and nothing else [T3]. `param` is its first
+    /// local, so one numbered before it is outside. Whether it said so.
+    #[inline(never)]
+    fn closure_changes(&mut self, value: &Expr, param: LocalId) -> bool {
+        let code = [Stmt::Expr(value.clone())];
+        let mut found: Option<(TextRange, String)> = None;
+        crate::thir::walk(&code, &mut |n| {
+            if found.is_some() {
+                return false;
+            }
+            let at = match n {
+                Node::Stmt(s) => s.range(),
+                Node::Expr(e) => e.range,
+            };
+            let what = match (crate::thir::changes(&n), n) {
+                (Some(Place::Var(i)), _) => Some(format!("changes `{}`", self.unit.vars[i].name)),
+                (Some(Place::Local(id)), _) if id.0 < param.0 => {
+                    Some(format!("changes `{}`", self.locals[id.0 as usize].name))
+                }
+                (_, Node::Stmt(Stmt::Emit { name, .. })) => Some(format!("emits `{name}`")),
+                (_, Node::Expr(e)) => match &e.kind {
+                    ExprKind::Start { .. } => Some("starts a task".to_string()),
+                    ExprKind::Random { .. } | ExprKind::RandomIn(_) => {
+                        Some("draws a random number".to_string())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            found = what.map(|w| (at, w));
+            found.is_none()
+        });
+        let Some((at, what)) = found else {
+            return false;
+        };
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0822",
+                at,
+                format!("this {what}, and a closure computes a value and nothing else."),
+            )
+            .help("To do something for every item, use `for`.")
+        }));
+        true
+    }
+
     /// A list function's closure, checked where it is used: `p` is given each item
     /// of `list` in turn, and `body` is what it gives [T3].
     fn list_closure(
@@ -9391,7 +9561,7 @@ impl Cx<'_> {
         self.closure = before;
         let waits = std::mem::replace(&mut self.closure_waits, waited);
         self.scopes.pop();
-        if waits {
+        if waits || self.closure_changes(&value, param) {
             return error_expr(range);
         }
         let ty = match kind {
@@ -11664,16 +11834,11 @@ impl Cx<'_> {
                 name: self.unit.vars[var].name.clone(),
                 args,
             },
-            _ => {
-                if op == ConservedUse::Burn || op == ConservedUse::Merge {
-                    // `into.merge(other)` keeps `into`; `x.burn()` spends `x`.
-                }
-                ExprKind::ConservedHeld {
-                    op,
-                    target: receiver,
-                    args,
-                }
-            }
+            _ => ExprKind::ConservedHeld {
+                op,
+                target: receiver,
+                args,
+            },
         };
         let e = Expr { kind, ty, range };
         let _ = fails;
@@ -15534,17 +15699,10 @@ impl Cx<'_> {
             }
             || matches!(
                 t,
-                Ty::Int
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Float
-                    | Ty::Angle
-                    | Ty::Time
-                    | Ty::Distance
-                    | Ty::Enum(_)
-                    | Ty::Moment
-                    | Ty::Error
+                Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) | Ty::Moment | Ty::Error
             )
+            // A float or a quantity of any kind (`speed == 0`).
+            || t.is_floating()
             // A time of day, and two players, the same player by their lasting ids.
             || t.is_clock()
             || t.is_narrowed()
@@ -16141,9 +16299,18 @@ impl Cx<'_> {
         let (kind, ty, site) = match w.kind() {
             ast::WaitKind::For(e) => {
                 let x = match e {
-                    Some(e) => self.expr(e, Some(Ty::Time)),
+                    Some(e) => {
+                        // `wait f()`: the call as it is without the word, and what it
+                        // gives [M2].
+                        self.statement = statement;
+                        self.handling = handled;
+                        self.expr(e, Some(Ty::Time))
+                    }
                     None => error_expr(range),
                 };
+                if self.call_that_waits(&x) {
+                    return x;
+                }
                 if !x.ty.is_error() && x.ty != Ty::Time {
                     self.report(diag(|| Diagnostic::error(
                             "P0808",
@@ -16171,6 +16338,16 @@ impl Cx<'_> {
             kind: ExprKind::Wait(Box::new(Wait { kind, site })),
             ty,
             range,
+        }
+    }
+
+    /// Whether `x` is a call of a function that waits.
+    fn call_that_waits(&self, x: &Expr) -> bool {
+        match &x.kind {
+            ExprKind::Call { unit, func, .. } | ExprKind::RemoteCall { unit, func, .. } => {
+                self.cx.units[*unit as usize].fns[*func].waits
+            }
+            _ => false,
         }
     }
 
@@ -17066,7 +17243,14 @@ fn to_float(e: Box<Expr>) -> Box<Expr> {
 /// The type the left side of `op` is checked against.
 /// Whether `e` is a whole-number literal as written (`7`, `3_600`).
 fn a_literal_int(e: ast::Expr<'_>) -> bool {
-    matches!(e.kind(), AK::Literal(t) if t.kind == SyntaxKind::Int)
+    match e.kind() {
+        AK::Literal(t) => t.kind == SyntaxKind::Int,
+        AK::Prefix {
+            op,
+            operand: Some(x),
+        } => op.text == "-" && matches!(x.kind(), AK::Literal(t) if t.kind == SyntaxKind::Int),
+        _ => false,
+    }
 }
 
 fn left_wants(op: BinOp) -> Option<Ty> {

@@ -78,8 +78,8 @@ struct Host {
     mods: Vec<Exports>,
     /// The toy's seeded draw (`random.draw`).
     dice: super::stage::Dice,
-    /// The toy's ledger, and what each mod's cells are named by in it
-    /// ([`Ledger::cell`]).
+    /// The toy's ledger, and what each mod's cells in it, and its `saved` vars' keys in
+    /// the store, are named by ([`Ledger::cell`]).
     ledger: Ledger,
     prefixes: Vec<String>,
     /// What the runs sent past their mods, until the outermost run ends.
@@ -302,14 +302,21 @@ fn give_option(c: &mut Caller<'_, Host>, v: Option<u32>, ret: i32) -> Result<(),
         .map_err(|e| refused(format!("an option's return area: {e}")))
 }
 
-/// Mod `i`'s cell `cell`, as the toy's ledger names it.
+/// The name the toy keeps mod `i`'s `cell` under: a cell of the ledger's, or a
+/// `saved` var's key of the store's.
 fn cell(c: &Caller<'_, Host>, i: usize, p: i32, n: i32) -> Result<String, wasmi::Error> {
     Ok(Ledger::cell(&c.data().prefixes[i], &text(c, p, n)?))
 }
 
-/// A spent held value traps the run.
-fn spent(e: super::ledger::Spent) -> wasmi::Error {
-    refused(e.to_string())
+/// What the ledger refuses traps the run, saying why.
+fn answered<T>(
+    c: &mut Caller<'_, Host>,
+    r: Result<T, super::ledger::Refused>,
+) -> Result<T, wasmi::Error> {
+    r.map_err(|e| {
+        c.data_mut().fault = Some(e.to_string());
+        refused(e.to_string())
+    })
 }
 
 /// The toy's transactions' and ledger's imports for mod `i` ([`super::ledger`]).
@@ -351,7 +358,8 @@ fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors:
         "put",
         move |mut c: Caller<'_, Host>, _handle: i64, p: i32, n: i32, held: i32| {
             let key = cell(&c, i, p, n)?;
-            c.data_mut().ledger.put(&key, held as u32).map_err(spent)
+            let r = c.data_mut().ledger.put(&key, held as u32);
+            answered(&mut c, r)
         },
     )?;
     linker.func_wrap(
@@ -366,11 +374,8 @@ fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors:
         LEDGER,
         "split",
         |mut c: Caller<'_, Host>, held: i32, count: i64, ret: i32| {
-            let part = c
-                .data_mut()
-                .ledger
-                .split(held as u32, count)
-                .map_err(spent)?;
+            let r = c.data_mut().ledger.split(held as u32, count);
+            let part = answered(&mut c, r)?;
             give_option(&mut c, part, ret)
         },
     )?;
@@ -378,22 +383,26 @@ fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors:
         LEDGER,
         "merge",
         |mut c: Caller<'_, Host>, into: i32, other: i32| {
-            c.data_mut()
-                .ledger
-                .merge(into as u32, other as u32)
-                .map_err(spent)
+            let r = c.data_mut().ledger.merge(into as u32, other as u32);
+            answered(&mut c, r)
         },
     )?;
     linker.func_wrap(
         LEDGER,
         "burn",
         |mut c: Caller<'_, Host>, held: i32, _reason: i32, _n: i32| {
-            c.data_mut().ledger.burn(held as u32).map_err(spent)
+            let r = c.data_mut().ledger.burn(held as u32);
+            answered(&mut c, r)
         },
     )?;
-    linker.func_wrap(LEDGER, "held-value", |c: Caller<'_, Host>, held: i32| {
-        c.data().ledger.held_value(held as u32).map_err(spent)
-    })?;
+    linker.func_wrap(
+        LEDGER,
+        "held-value",
+        |mut c: Caller<'_, Host>, held: i32| {
+            let r = c.data().ledger.held_value(held as u32);
+            answered(&mut c, r)
+        },
+    )?;
     Ok(())
 }
 
@@ -463,8 +472,8 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         .func_wrap(
             STORE,
             "load",
-            |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
-                let key = text(&c, p, n)?;
+            move |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
+                let key = cell(&c, i, p, n)?;
                 let mut area = [0u8; 12];
                 if let Some(bytes) = super::store::load(&c.data().store, &key) {
                     let at = give(&mut c, &bytes, 1)?;
@@ -482,8 +491,8 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         .func_wrap(
             STORE,
             "save",
-            |mut c: Caller<'_, Host>, p: i32, n: i32, vp: i32, vn: i32| {
-                let key = text(&c, p, n)?;
+            move |mut c: Caller<'_, Host>, p: i32, n: i32, vp: i32, vn: i32| {
+                let key = cell(&c, i, p, n)?;
                 let value = bytes(&c, vp, vn)?;
                 super::store::save(&mut c.data_mut().store, &key, value);
                 Ok(())

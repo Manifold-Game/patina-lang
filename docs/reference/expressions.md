@@ -158,8 +158,8 @@ actor Crate {
 
 `x => expression` (or `(a, b) => expression`) is a closure, a small function written in
 place, whose parameter types come from where it is used. A closure computes a value and
-nothing else: it can't wait (P0822) or change anything outside itself, though it may call
-functions. It may be kept in a `let`; it can't be passed to a function of the mod,
+nothing else: it can't wait, change anything outside itself or ask `random` (P0822),
+though it may call functions. It may be kept in a `let`; it can't be passed to a function of the mod,
 returned or kept in a `var` (P0914). The list functions take closures:
 
 ```patina

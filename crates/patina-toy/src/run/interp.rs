@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
-use patina_interp::front::Compiled;
+use patina_interp::front::{Compiled, UpgradeReads};
 use patina_interp::world::{Resumed, World};
 use patina_interp::{Memory, Trap, Val};
 use patina_sema::{Assets, Diagnostic, Ty, UnitSig};
@@ -54,16 +54,13 @@ pub enum Refused {
 
 /// Check and lower one script for this tier.
 pub fn compile(src: &str) -> Result<Compiled, Refused> {
-    compile_reading(src, BTreeMap::new())
+    compile_reading(src, UpgradeReads::default())
 }
 
 /// [`compile`], each unit's `upgrade(old)` reading the old fields `reads` gives it:
 /// what a build against the mod's shape ledger found ([`ToyHost::front`] reads no
 /// ledger).
-pub fn compile_reading(
-    src: &str,
-    reads: BTreeMap<String, Vec<(String, Ty)>>,
-) -> Result<Compiled, Refused> {
+pub fn compile_reading(src: &str, reads: UpgradeReads) -> Result<Compiled, Refused> {
     let checked = ToyHost
         .front()
         .with_upgrade_reads(reads)
@@ -270,6 +267,9 @@ pub struct Interp<'c> {
     units: &'c [UnitSig],
     /// The mod's index among the mods running together ([`mods`]); 0 alone.
     index: usize,
+    /// What its cells in the ledger and its keys in the store are named by
+    /// ([`Ledger::cell`]); nothing alone.
+    prefix: String,
     /// The events that cross between it and other mods: none alone.
     crossing: mods::Crossing,
 }
@@ -332,7 +332,7 @@ fn ledger_op(
     mem: &Memory,
 ) -> Result<Vec<Val>, Trap> {
     use patina_ir::ConservedOp as Op;
-    let spent = |e: super::ledger::Spent| Trap::Wasm(e.to_string());
+    let spent = |e: super::ledger::Refused| Trap::Wasm(e.to_string());
     let var = |unit: &str, var: &str| Ledger::cell(prefix, &format!("{unit}.{var}"));
     let at = |unit: &str| Ledger::cell(prefix, &format!("{unit}.{}", text(mem, args[1], args[2])));
     let taken = |h: Option<u32>| match h {
@@ -395,11 +395,11 @@ fn text(mem: &Memory, p: Val, n: Val) -> String {
 /// the store keeps for it (`bytes`): whether it is there, then its flat values, as
 /// the generic backend's `patina.upgrade.old.<Unit>.<name>` gives them. It is there
 /// when the store keeps a value of that type: a number, a bool or text, its text
-/// put on the heap. Read here from the bytes, apart from the link's own reading.
+/// put on the heap, or an enum, by the name of one of its `cases`. Read here from the bytes, apart from the link's own reading.
 fn old_field(
     bytes: Option<&[u8]>,
     ty: Ty,
-    saved: &str,
+    (saved, cases): (&str, &[String]),
     mem: &mut Memory,
     heap: &mut u32,
 ) -> Result<Vec<Val>, Trap> {
@@ -414,6 +414,15 @@ fn old_field(
     };
     if kept != patina_link::carry::key(saved) || !patina_link::generic::releases::old_readable(ty) {
         return Ok(none());
+    }
+    // An enum is kept by its case's name: its key, then its values, here none.
+    if let Ty::Enum(_) = ty {
+        let key = value.get(..8).and_then(|k| <[u8; 8]>::try_from(k).ok());
+        let case = key.and_then(|k| {
+            let k = u64::from_le_bytes(k);
+            (cases.iter()).position(|c| patina_link::carry::key(c) == k)
+        });
+        return Ok(case.map_or_else(none, |c| vec![Val::I32(1), Val::I32(c as i32)]));
     }
     let Some((u, used)) = varint(value) else {
         return Ok(none());
@@ -483,6 +492,11 @@ impl<'c> Interp<'c> {
         }
     }
 
+    /// The name the host's store keeps the mod's `key` under.
+    fn kept_as(&self, key: &str) -> String {
+        Ledger::cell(&self.prefix, key)
+    }
+
     /// Persisted var `var` of unit `unit`, as its encoder writes it for the store.
     fn saved_bytes(&mut self, unit: &str, var: &str) -> Result<Vec<u8>, Trap> {
         let frame = self.world.m.host.frames[self.world.mod_.unit(unit)].0;
@@ -536,7 +550,7 @@ impl<'c> Interp<'c> {
             if u.upgrade.is_none() || now == 0 {
                 continue;
             }
-            let key = patina_link::generic::releases::version_key(u);
+            let key = self.kept_as(&patina_link::generic::releases::version_key(u));
             let kept = store::get(&self.host.borrow().store, &key);
             if kept.is_some_and(|v| v < i64::from(now)) {
                 let body = format!("{}.upgrade", u.name);
@@ -687,7 +701,13 @@ impl<'c> Interp<'c> {
         }));
         let (h, prefix) = (host.clone(), prefix.to_string());
         world.m.host.ledger = Some(Box::new(move |op, args, mem| {
-            ledger_op(&mut h.borrow_mut().ledger, &prefix, op, args, mem)
+            let mut h = h.borrow_mut();
+            let r = ledger_op(&mut h.ledger, &prefix, op, args, mem);
+            // What the ledger refuses traps the run, saying why.
+            if let Err(Trap::Wasm(why)) = &r {
+                h.fault = Some(why.clone());
+            }
+            r
         }));
         let h = host.clone();
         world.m.host.on_print = Some(Box::new(move |level, line| {
@@ -709,21 +729,27 @@ impl<'c> Interp<'c> {
         // An upgrade's `old.…`: what the store kept under the var's key, as the
         // generic backend's `patina.upgrade.old.<Unit>.<name>` reads it.
         let h = host.clone();
-        let olds: BTreeMap<String, (Ty, String)> = (c.units.iter())
+        let olds: BTreeMap<String, (Ty, String, Vec<String>)> = (c.units.iter())
             .filter_map(|u| u.upgrade.as_ref().map(|up| (u, up)))
             .flat_map(|(u, up)| {
                 up.old_fields.iter().map(|(name, ty)| {
                     let saved = patina_link::carry::saved_type(*ty, &c.prelude);
-                    (format!("{}.{name}", u.name), (*ty, saved))
+                    let cases = match ty {
+                        Ty::Enum(i) => c.prelude.enums[usize::from(*i)].cases.clone(),
+                        _ => Vec::new(),
+                    };
+                    (format!("{}.{name}", u.name), (*ty, saved, cases))
                 })
             })
             .collect();
+        let prefix = mod_id.clone();
         world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
             match name.strip_prefix(UPGRADE_OLD) {
                 Some(key) => {
-                    let (ty, saved) = olds.get(key)?;
-                    let bytes = store::load(&h.borrow().store, key);
-                    Some(old_field(bytes.as_deref(), *ty, saved, mem, heap))
+                    let (ty, saved, cases) = olds.get(key)?;
+                    let kept = Ledger::cell(&prefix, key);
+                    let bytes = store::load(&h.borrow().store, &kept);
+                    Some(old_field(bytes.as_deref(), *ty, (saved, cases), mem, heap))
                 }
                 None => find(name, args, mem, heap),
             }
@@ -847,7 +873,9 @@ impl<'c> Interp<'c> {
                 });
             }
             for v in u.vars.iter().filter(|v| v.persist) {
-                let keys = patina_link::generic::guest::keys(u, v);
+                let keys = (patina_link::generic::guest::keys(u, v).iter())
+                    .map(|k| Ledger::cell(&mod_id, k))
+                    .collect();
                 saved.push((u.name.clone(), v.name.clone(), keys));
             }
         }
@@ -867,6 +895,7 @@ impl<'c> Interp<'c> {
             seen: 0,
             timers,
             next: Vec::new(),
+            prefix: mod_id,
             kept_at: first_kept(c),
             next_kept: Vec::new(),
             units,
@@ -1000,7 +1029,7 @@ impl<'c> Interp<'c> {
         // Beside them, the version they are kept at.
         for (ci, u) in self.units.iter().enumerate() {
             if let Some(&v) = self.kept_at.get(ci).filter(|v| **v > 0) {
-                let key = patina_link::generic::releases::version_key(u);
+                let key = self.kept_as(&patina_link::generic::releases::version_key(u));
                 store::set(&mut self.host.borrow_mut().store, &key, i64::from(v));
             }
         }

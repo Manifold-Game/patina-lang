@@ -865,14 +865,17 @@ playing from what the host's store saved, the next time it starts: the vars a `p
 modifier marks. The generic backend makes each unit's persisted vars one saved part,
 which the shape ledger versions like any other: a release whose build changes them
 gives the part its next version, and the checker compares the two (P0964, P0970 to
-P0974). After each run the host's store keeps, beside the vars, the version they were
+P0974). On a host with a ledger, a map whose values keep amounts is persisted with no
+modifier: the ledger's cells outlive the release, and each is named by its entry's key.
+A host that loads several mods keeps each mod's keys apart, as it does their cells (the
+toy writes `bank::Bank.total`): two mods may each have a unit of one name. After each run the host's store keeps, beside the vars, the version they were
 kept at, under `<unit>--version` (`Counter--version`, a key no var has).
 
 A unit that writes `upgrade(old)` reads a copy an older release kept: on a module's
 first run, after the persisted vars are loaded by name, the upgrade runs once when the
 store keeps an older version than the build's. `old.best` is what the store keeps under
-`Counter.best`; an old field that isn't a number, a quantity, a bool or text (a struct,
-an enum, a list) reads as none. A store
+`Counter.best`; an old enum is read by its case's name, and an old field that isn't an
+enum, a number, a quantity, a bool or text (a struct, a list) reads as none. A store
 that keeps no version has no older copy, so a new game doesn't run it.
 
 A host of **instances** keeps every var of a copy in the copy's bytes, so a release
@@ -883,8 +886,8 @@ record of the version it was kept at (`--version`, a name no var has; a decoder
 carrying vars by name skips it). When the host takes up a new build over the copies it
 keeps, it calls `upgrade(handle)` for each carrier, a run of its own each: every copy
 on that carrier whose record is older than the build's runs its unit's `upgrade(old)`,
-`old.x` read from the copy's own record of `x` (a number, a bool or text; another type
-reads as none), and is saved at the new version, so a second call leaves it. A swap
+`old.x` read from the copy's own record of `x` (a number, a bool, text or an enum; another
+type reads as none), and is saved at the new version, so a second call leaves it. A swap
 never calls it: a running mod is carried by name alone. When an upgrade traps, the host
 refuses the release: it puts every copy back and runs on at the version it had (the
 net runner does, and takes up the version after at its next release).
@@ -1160,8 +1163,8 @@ script that checks links:
 - pause code without `guest.tasks`, or call a function that waits onto another
   carrier's unit, or one that starts a task or emits, without `guest.mods.call` and
   `guest.tasks.signals` (P0980, P0984), print without `guest.print` (P0988), or
-  persist a var of a type the store can't keep: a task, a handle, a thing, a unique
-  value or a function (P0987).
+  persist a var of a type the store can't keep: a task, a handle, a thing or a
+  function, or, without `guest.ledger`, a unique value (P0987).
 
 The generic backend fills these in the prelude it gives the checker
 (`GenericBackend::limits`, `patina_sema::limits`); a front end that checks for it takes

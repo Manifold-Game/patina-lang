@@ -15,6 +15,8 @@ pub struct Built {
     pub linked: Linked,
     /// The mod's actors, whose handlers say what the runner runs and when.
     pub units: Vec<UnitSig>,
+    /// What each unit's `upgrade(old)` reads, as the build found it in the ledger.
+    pub upgrade_reads: patina_interp::front::UpgradeReads,
     /// What the build said that is no error (its warnings).
     pub warnings: Vec<Diagnostic>,
     /// The shape ledger a publish of this build records: the ledger it was built
@@ -48,10 +50,12 @@ pub fn build_against(
 pub fn built(build: patina_db::Build) -> Result<Built, Vec<Diagnostic>> {
     match build.linked {
         Some(linked) if !build.diagnostics.iter().any(Diagnostic::is_error) => {
-            let units = GenericLinked::of(&linked)
-                .map(|g| g.units.clone())
+            let (units, saved_enums) = GenericLinked::of(&linked)
+                .map(|g| (g.units.clone(), g.saved_enums.clone()))
                 .unwrap_or_default();
+            let upgrade_reads = patina_interp::front::UpgradeReads::of(saved_enums, &units);
             Ok(Built {
+                upgrade_reads,
                 linked,
                 units,
                 warnings: build.diagnostics,

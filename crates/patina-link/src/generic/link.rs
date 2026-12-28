@@ -57,7 +57,7 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     let mut m = Module::new();
     m.files = input.files.clone();
     let units = input.units;
-    super::persist::check(units, be.guest.persist.as_ref())?;
+    super::persist::check(units, be.guest.persist.as_ref(), be.ledger.is_some())?;
     crate::state::check(units, be.ledger.is_some())?;
     let releases = Releases::of(input, be.releasing());
     // Each unit the code names, as the host knows it: by its identity.
@@ -390,6 +390,10 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
             waits: crate::carry::WaitShape::of(lowered.iter().copied()),
             calls: table,
             versions: releases.versions().to_vec(),
+            saved_enums: (input.prelude.enums.iter())
+                .filter(|e| e.name.ends_with(patina_sema::prelude::AS_SAVED))
+                .cloned()
+                .collect(),
         }),
     })
 }

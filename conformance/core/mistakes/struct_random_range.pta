@@ -1,0 +1,11 @@
+// Structs: a struct's function computes only, so it draws no random number, from a
+// range it keeps in a `let` either.
+
+struct Die {
+    sides: int
+
+    fn roll() -> int {
+        let faces = 1..self.sides
+        return random(in: faces)
+    }
+}

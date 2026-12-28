@@ -198,6 +198,9 @@ toy host's `decisions` test checks every one.
   enum's -1) is carried as a `T`; any other carries whether it is there first [decided
   under the owner's delegation, 2026-11-11 and 2026-11-13]. A struct's field may be
   optional wherever the struct is kept [the audit's fixes, 2026-12-08]. <!-- proof: conformance conformance/core/optionals.pta; conformance conformance/core/struct_fields.pta; test crates/patina-ir/tests/optional_vars.rs::optional_vars_are_written_and_read -->
+- `a ?? b ?? c` is the first of them there is, read as `a ?? (b ?? c)`: `b` may be missing
+  or fail as `a` may, and each is worked out only when the ones before it gave nothing
+  [the audit's fixes, 2026-12-28]. <!-- proof: conformance conformance/core/or_else_chain.pta -->
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns a run of arms' arrows, `else =>`
   included; an arm much wider than the others starts a new run, as gofmt does: two arms
@@ -431,7 +434,7 @@ toy host's `decisions` test checks every one.
   owner's delegation, 2026-11-14; decided by the owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::sort_by_is_stable_and_matches_rust; test crates/patina-ir/tests/ranges.rs::a_kept_closure_and_a_named_function_fit_where_a_closure_does; error P0914; conformance conformance/core/top_level.pta -->
 - Closures compute a value and nothing else. They can't `wait` or assign to variables
   outside themselves (they may call functions). There is no `each`: to do something to
-  every item, use `for`. <!-- proof: conformance conformance/core/mistakes/closure_wrong_type.pta; error P0822 -->
+  every item, use `for`. <!-- proof: conformance conformance/core/mistakes/closure_wrong_type.pta; conformance conformance/core/mistakes/closure_changes.pta; error P0822 -->
 - A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters
   only), `starts_with`, `ends_with`, `contains`, `after(prefix)` and `before(suffix)`
   (each `none` when it doesn't apply), `first(n)` and `last(n)` (clamped), and

@@ -1,0 +1,17 @@
+// The ledger counts to the largest int: a total past it would lose the rest, so the
+// run that would make one faults, and changes nothing.
+// run: ticks 1, call Bank.more
+
+stock Coins
+
+actor Bank {
+    var vault: Coins = Coins.zero
+    on start {
+        vault.merge(Coins.mint(9223372036854775807, reason: "all of them"))
+        print("vault {vault.value}")
+    }
+    fn more() -> int {
+        vault.merge(Coins.mint(1, reason: "one more"))
+        return vault.value
+    }
+}

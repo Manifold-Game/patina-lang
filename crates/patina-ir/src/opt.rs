@@ -74,6 +74,194 @@ pub fn function(f: &mut Function) {
     if negate_compares(&mut f.body, &counts) {
         dead_sets(f);
     }
+    if f.locals.len() > MANY_LOCALS {
+        share_locals(f);
+    }
+}
+
+/// The most locals a function keeps as lowering numbered them: past it,
+/// [`share_locals`] runs. A wasm function may have 50,000, and a function of
+/// hundreds of waits, each putting back what is live across it, passes that.
+pub const MANY_LOCALS: usize = 10_000;
+
+/// Give the locals of `f` whose uses don't overlap one number between them. Such a
+/// local is written before anything reads it, in the innermost list of instructions
+/// that holds all of its uses, so whatever another left in it is never seen; it is
+/// in use from there to the last instruction of that list that names it. Every
+/// other local (a parameter, one that paths set apart from where they meet) keeps a
+/// number of its own.
+pub fn share_locals(f: &mut Function) {
+    let mut uses = Uses {
+        homes: vec![None; f.locals.len()],
+        path: Vec::new(),
+        lists: 0,
+    };
+    uses.list(&f.body);
+    let mut give = Give {
+        homes: uses.homes,
+        types: &f.locals,
+        map: vec![None; f.locals.len()],
+        locals: f.params.clone(),
+        free: BTreeMap::new(),
+        starts: BTreeMap::new(),
+        lists: 0,
+    };
+    for (l, h) in give.homes.iter().enumerate() {
+        match h {
+            _ if l < f.params.len() => give.map[l] = Some(Local(l as u32)),
+            Some(h) if h.set_first => {
+                give.starts.entry((h.list, h.first)).or_default().push(l);
+            }
+            Some(_) => {
+                give.locals.push(f.locals[l]);
+                give.map[l] = Some(Local(give.locals.len() as u32 - 1));
+            }
+            None => {}
+        }
+    }
+    give.list(&f.body);
+    let (map, locals) = (give.map, give.locals);
+    // One nothing names has no number; nothing asks for it.
+    let map: Vec<Local> = map.into_iter().map(|l| l.unwrap_or(Local(0))).collect();
+    rename(&mut f.body, &map);
+    f.locals = locals;
+}
+
+/// Where a local is used: the innermost list that holds every use, and the first and
+/// last of its instructions that name it, itself or inside it.
+#[derive(Clone, Debug)]
+struct Home {
+    /// The way to the list: each list's number and the instruction it is in.
+    path: Vec<(usize, usize)>,
+    list: usize,
+    first: usize,
+    last: usize,
+    /// The first of them writes it, and reads it nowhere.
+    set_first: bool,
+}
+
+struct Uses {
+    homes: Vec<Option<Home>>,
+    /// The lists being walked, outermost first: each one's number, and where in it.
+    path: Vec<(usize, usize)>,
+    lists: usize,
+}
+
+impl Uses {
+    fn list(&mut self, body: &[Inst]) {
+        self.path.push((self.lists, 0));
+        self.lists += 1;
+        for (k, i) in body.iter().enumerate() {
+            self.path.last_mut().expect("this list").1 = k;
+            operands(i, &mut |o| {
+                if let Operand::Local(l) = o {
+                    Self::used(&mut self.homes[l.0 as usize], &self.path, false);
+                }
+            });
+            for l in results(i) {
+                Self::used(&mut self.homes[l.0 as usize], &self.path, true);
+            }
+            match i {
+                Inst::Block(b) | Inst::Loop(b) => self.list(b),
+                Inst::If {
+                    then, otherwise, ..
+                } => {
+                    self.list(then);
+                    self.list(otherwise);
+                }
+                _ => {}
+            }
+        }
+        self.path.pop();
+    }
+
+    fn used(home: &mut Option<Home>, path: &[(usize, usize)], write: bool) {
+        let Some(h) = home else {
+            let (list, at) = *path.last().expect("in a list");
+            *home = Some(Home {
+                path: path.to_vec(),
+                list,
+                first: at,
+                last: at,
+                set_first: write,
+            });
+            return;
+        };
+        // The lists both are in: the last of them is the home, and what was used
+        // deeper than it is used in the instruction the way there goes through.
+        let common = (h.path.iter().zip(path))
+            .take_while(|(a, b)| a.0 == b.0)
+            .count();
+        let (list, at) = path[common - 1];
+        if common < h.path.len() {
+            h.set_first = false;
+            h.first = h.path[common - 1].1;
+            h.path.truncate(common);
+            h.list = list;
+        }
+        h.last = at;
+    }
+}
+
+/// The locals `i` writes itself.
+fn results(i: &Inst) -> &[Local] {
+    match i {
+        Inst::Set(l, _) => std::slice::from_ref(l),
+        Inst::Call { results, .. }
+        | Inst::HostCall { results, .. }
+        | Inst::Conserved { results, .. }
+        | Inst::HostOp { results, .. } => results,
+        _ => &[],
+    }
+}
+
+/// Numbers handed out along the walk [`Uses`] made.
+struct Give<'a> {
+    homes: Vec<Option<Home>>,
+    types: &'a [ValTy],
+    map: Vec<Option<Local>>,
+    locals: Vec<ValTy>,
+    /// The numbers not in use here, by type.
+    free: BTreeMap<u8, Vec<Local>>,
+    /// The locals whose use starts at an instruction of a list.
+    starts: BTreeMap<(usize, usize), Vec<usize>>,
+    lists: usize,
+}
+
+impl Give<'_> {
+    fn list(&mut self, body: &[Inst]) {
+        let list = self.lists;
+        self.lists += 1;
+        // In use here, by the instruction that uses each last.
+        let mut ends: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (k, i) in body.iter().enumerate() {
+            for l in self.starts.remove(&(list, k)).unwrap_or_default() {
+                let ty = self.types[l];
+                let free = self.free.entry(ty as u8).or_default().pop();
+                let at = free.unwrap_or_else(|| {
+                    self.locals.push(ty);
+                    Local(self.locals.len() as u32 - 1)
+                });
+                self.map[l] = Some(at);
+                let last = self.homes[l].as_ref().expect("it is used").last;
+                ends.entry(last).or_default().push(l);
+            }
+            match i {
+                Inst::Block(b) | Inst::Loop(b) => self.list(b),
+                Inst::If {
+                    then, otherwise, ..
+                } => {
+                    self.list(then);
+                    self.list(otherwise);
+                }
+                _ => {}
+            }
+            for l in ends.remove(&k).unwrap_or_default() {
+                let at = self.map[l].expect("given above");
+                self.free.entry(self.types[l] as u8).or_default().push(at);
+            }
+        }
+    }
 }
 
 /// The comparison that is true exactly when `op` on integers is false.

@@ -1,0 +1,11 @@
+// An amount's var is never set: what it held would be gone.
+
+stock Coins
+
+actor Vault {
+    var kept: Coins = Coins.zero
+
+    fn go() {
+        kept = Coins.mint(3, reason: "found")
+    }
+}

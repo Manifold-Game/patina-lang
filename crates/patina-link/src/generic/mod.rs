@@ -149,6 +149,9 @@ pub struct GenericLinked {
     /// that keeps none): what a host that loads them itself compares a kept copy's
     /// version with, to run the unit's upgrade ([`releases`]).
     pub versions: Vec<u16>,
+    /// The enums the units' `upgrade(old)`s read as an older release saved them
+    /// (`Weather as saved`), in the order their types number them after the mod's own.
+    pub saved_enums: Vec<patina_sema::prelude::EnumSig>,
 }
 
 impl GenericLinked {
