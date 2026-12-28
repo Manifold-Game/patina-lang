@@ -1037,6 +1037,13 @@ impl Db {
                 (i.path(), i.module, i.text, parse)
             })
             .collect();
+        // One written by hand or by another toolchain may not read: said in its file, as
+        // what the mod reads of it then is a guess.
+        for (path, _, _, parse) in &surfaces {
+            for e in &parse.errors {
+                diagnostics.push(Diagnostic::syntax(e).in_file(path));
+            }
+        }
         // A dependency's `pub amount`s, after the mod's own: the mod's code names
         // them, mints one where its owner grants that, and hands them to the
         // owner's functions [X4; rung 13]. Each with its mod.

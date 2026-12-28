@@ -7949,15 +7949,15 @@ impl Lw<'_> {
             unreachable!("`expr_enum_name` lowers its own kind")
         };
         let v = self.expr(x);
-        let Ty::Enum(en) = x.ty else {
-            return vec![Operand::I32(0), Operand::I32(0)];
+        let names: Vec<String> = match x.ty {
+            Ty::Enum(en) => {
+                let e = self.names.enums.get(en as usize);
+                e.map(|(_, cases)| cases.clone()).unwrap_or_default()
+            }
+            // Its case is its first cell, as a plain enum's value is ([`TK::CaseIs`]).
+            Ty::Payload(p) => p.cases.iter().map(|(c, _)| c.clone()).collect(),
+            _ => return vec![Operand::I32(0), Operand::I32(0)],
         };
-        let names = self
-            .names
-            .enums
-            .get(en as usize)
-            .map(|(_, cases)| cases.clone())
-            .unwrap_or_default();
         let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
         self.emit(Inst::Set(ptr, Expr::Op(Operand::I32(0))));
         self.emit(Inst::Set(len, Expr::Op(Operand::I32(0))));

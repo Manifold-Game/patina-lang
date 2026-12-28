@@ -6,8 +6,14 @@ enum Ease { linear, in_out, out_back_twice }
 
 enum Colour { red, deep_sea_blue }
 
+// One whose cases hold values is named by its case.
+enum Order { wait_here, go_to(x: int, y: int) }
+
 actor Names {
     fn go() -> int {
+        for o in [Order.wait_here, .go_to(1, y: 2)] {
+            print("{o.name}")
+        }
         let e: Ease = .in_out
         print("{Ease.linear.name}|{e.name}|{Ease.out_back_twice.name}")
         let c: Colour = .deep_sea_blue

@@ -233,7 +233,7 @@ toy host's `decisions` test checks every one.
 - A case's values may have defaults (`failed(reason: Fail = .other)`), so `.failed` is
   `.failed(.other)` [decided under the owner's delegation, 2026-11-16]. <!-- proof: conformance conformance/core/case_defaults.pta -->
 - An enum value's `.name` is its case as people read it: `red` is "Red", `in_out` is
-  "In out" [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/enum_names.pta -->
+  "In out", with values in it or not [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/enum_names.pta -->
 
 ## Failure
 

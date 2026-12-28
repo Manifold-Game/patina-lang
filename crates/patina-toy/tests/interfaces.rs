@@ -838,3 +838,18 @@ fn a_type_of_a_mod_the_dependent_doesnt_list_is_said_once() {
         ["P0608 `mid`'s `Pair` names a type of `base`, and this mod doesn't depend on `base`"]
     );
 }
+
+#[test]
+fn an_interface_that_doesnt_read_is_said_in_its_file() {
+    let data = "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=chimes\npub actor Bell {\n    @computes_only pub fn ring() ->[[[[[[1]]]]]] int\n}\n";
+    let mut db = Db::new(backend());
+    db.set_interfaces(vec![
+        Interface::read_section("chimes", data.as_bytes()).unwrap(),
+    ]);
+    let script = "actor Yard {\n    needs bell: chimes.Bell\n    on start {\n        print(\"{bell.ring().count}\")\n    }\n}\n";
+    db.set_file("scripts/yard.pta", script.to_string());
+    let built = db.build("yard", &ShapeLedger::default());
+    let first = built.diagnostics.iter().find(|d| d.is_error()).unwrap();
+    assert_eq!(first.code, "P0101", "{first:?}");
+    assert_eq!(first.file, "deps/chimes.pta");
+}

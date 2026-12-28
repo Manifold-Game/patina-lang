@@ -87,6 +87,15 @@ fn main() {
             ctrl_c_is_the_host_s_on_windows,
         ),
     ];
+    // Asked for their names (`cargo nextest`): each, none of them ignored.
+    if std::env::args().any(|a| a == "--list") {
+        if std::env::args().all(|a| a != "--ignored") {
+            for (name, _) in tests {
+                println!("{name}: test");
+            }
+        }
+        return;
+    }
     let filters: Vec<String> = std::env::args()
         .skip(1)
         .filter(|a| !a.starts_with('-'))

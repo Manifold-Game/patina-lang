@@ -27,6 +27,15 @@ fn main() {
             patina_new_makes_a_toy_project_that_runs,
         ),
     ];
+    // Asked for their names (`cargo nextest`): each, none of them ignored.
+    if std::env::args().any(|a| a == "--list") {
+        if std::env::args().all(|a| a != "--ignored") {
+            for (name, _) in tests {
+                println!("{name}: test");
+            }
+        }
+        return;
+    }
     let filters: Vec<String> = std::env::args()
         .skip(1)
         .filter(|a| !a.starts_with('-'))

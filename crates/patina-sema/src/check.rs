@@ -10244,10 +10244,17 @@ impl Cx<'_> {
             return MemberOf::Conserved;
         }
         // An enum value's case name, as players read it: `winner.name`.
-        if let Ty::Enum(_) = receiver.ty
-            && n.text == "name"
-            && !called
-        {
+        // One whose cases hold values has it too, but for a value that may be in one
+        // place at a time, which reading its name would seem to take.
+        let named = match receiver.ty {
+            Ty::Enum(_) => true,
+            Ty::Payload(_) => {
+                !crate::limits::holds_unique(receiver.ty)
+                    && !self.cx.prelude.hidden_payload(receiver.ty)
+            }
+            _ => false,
+        };
+        if named && n.text == "name" && !called {
             return MemberOf::EnumName;
         }
         let Some(member) = self.host_member_of(receiver.ty, &n.text) else {
