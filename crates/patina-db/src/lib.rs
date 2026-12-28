@@ -149,6 +149,7 @@ fn surface_names(
                     .chain(sf.enums().filter_map(|e| e.name()))
                     .chain(sf.structs().filter_map(|x| x.name()))
                     .chain(sf.traits().filter_map(|t| t.name()))
+                    .chain((sf.type_aliases().filter(|a| a.is_pub())).filter_map(|a| a.name()))
                     .map(|n| n.text.clone()),
             );
         }
@@ -597,6 +598,10 @@ pub struct Db {
     /// The mod's own functions that wait, by unit and name: marked on its
     /// surface (`@waits`) [M3, X4].
     waiting: BTreeSet<(String, String)>,
+    /// Each file that names a dependency's types, with each named by its mod, from the
+    /// last check-only build: what the mod's interface is written from
+    /// ([`patina_sema::interface::named_by_mod`]).
+    named_by_mod: BTreeMap<String, String>,
     /// The dependencies `mod.toml` marks `optional = true`, by id [X5].
     optional_deps: BTreeSet<String>,
     /// A contract mod (its `kind` is contract): traits, enums and structs, no
@@ -651,6 +656,7 @@ impl Db {
             verify: std::env::var_os("PATINA_VERIFY_REUSE").is_some_and(|v| v == "1"),
             interfaces: BTreeMap::new(),
             computes_only: BTreeSet::new(),
+            named_by_mod: BTreeMap::new(),
             effects: BTreeMap::new(),
             marks: BTreeMap::new(),
             waiting: BTreeSet::new(),
@@ -763,7 +769,13 @@ impl Db {
             .map(|path| {
                 let text = self.files[&path].clone();
                 let parse = self.parse(&text, &mut stats);
-                (path, text, parse)
+                match self.named_by_mod.remove(&path) {
+                    Some(text) => {
+                        let parse = self.parse(&text, &mut stats);
+                        (path, text, parse)
+                    }
+                    None => (path, text, parse),
+                }
             })
             .collect();
         let files: Vec<(&str, &str, &patina_syntax::SyntaxNode)> = parsed
@@ -1059,6 +1071,78 @@ impl Db {
             }
             // A struct's field may name a conserved amount [A6; lang-core-4].
             prelude.conserved_names = conserved.clone();
+            // Each dependency's `pub` unit, and the name it is held under: one the
+            // mod's own units or another dependency's also have is held qualified
+            // (`beltworks.Conveyor`), and named so or through an `import` [X1].
+            let mut own_names: BTreeSet<String> = BTreeSet::new();
+            {
+                let mut own: BTreeSet<String> = BTreeSet::new();
+                for (_, _, parse) in &parses {
+                    if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+                        own.extend(
+                            [
+                                KindClass::Attached,
+                                KindClass::PerHandle,
+                                KindClass::PerHandleWithState,
+                            ]
+                            .into_iter()
+                            .flat_map(|class| host.items(sf, class))
+                            .filter_map(|k| k.name())
+                            .map(|n| n.text.clone()),
+                        );
+                        own_names.extend(
+                            sf.enums()
+                                .filter_map(|e| e.name())
+                                .chain(sf.structs().filter_map(|x| x.name()))
+                                .chain(sf.traits().filter_map(|t| t.name()))
+                                .chain(sf.type_aliases().filter_map(|a| a.name()))
+                                .chain(
+                                    host.items(sf, KindClass::Conserved)
+                                        .filter_map(|a| a.name()),
+                                )
+                                .map(|n| n.text.clone()),
+                        );
+                    }
+                }
+                own_names.extend(own.iter().cloned());
+                let mut theirs: Vec<(String, String)> = Vec::new();
+                for (_, module, _, parse) in &surfaces {
+                    if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
+                        // Its `pub` per-handle units too (Manifold's blocks): a type of
+                        // one is named as a unit is, so one two dependencies share
+                        // is P0609 written bare [X5].
+                        let per_handle = host
+                            .items(sf, KindClass::PerHandle)
+                            .filter(|b| b.is_pub())
+                            .filter_map(|b| b.name());
+                        let attached = host.items(sf, KindClass::Attached);
+                        for n in attached.filter_map(|c| c.name()).chain(per_handle) {
+                            theirs.push((module.clone(), n.text.clone()));
+                        }
+                    }
+                }
+                for (m, n) in &theirs {
+                    let shared =
+                        own.contains(n) || theirs.iter().any(|(m2, n2)| n2 == n && m2 != m);
+                    let held = if shared {
+                        format!("{m}.{n}")
+                    } else {
+                        n.clone()
+                    };
+                    prelude.dep_units.push((m.clone(), n.clone(), held));
+                }
+            }
+            // Each file's `import`s, checked against the dependencies' surfaces [D6, X1]: known
+            // before the types are declared, as a struct's field and an alias may name one.
+            let names = surface_names(host, &surfaces);
+            for (path, _, parse) in &parses {
+                let found =
+                    patina_sema::items::imports_of(&prelude, path, &parse.tree, &names, &own_names);
+                for d in found.diagnostics {
+                    diagnostics.push(d.in_file(path));
+                }
+                prelude.imports.extend(found.imports);
+            }
             for (file, d) in patina_sema::prelude::declare_types_from(&mut prelude, &trees) {
                 diagnostics.push(d.in_file(&file));
             }
@@ -1080,65 +1164,6 @@ impl Db {
         // The files of the kinds of data the scripts declare, checked against the
         // mod's structs [Q2, Q6].
         let namespace = self.namespace.clone().unwrap_or_else(|| mod_id.to_string());
-        // Each dependency's `pub` unit, and the name it is held under: one the
-        // mod's own units or another dependency's also have is held qualified
-        // (`beltworks.Conveyor`), and named so or through an `import` [X1].
-        let mut own_names: BTreeSet<String> = BTreeSet::new();
-        {
-            let mut own: BTreeSet<String> = BTreeSet::new();
-            for (_, _, parse) in &parses {
-                if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
-                    own.extend(
-                        [
-                            KindClass::Attached,
-                            KindClass::PerHandle,
-                            KindClass::PerHandleWithState,
-                        ]
-                        .into_iter()
-                        .flat_map(|class| host.items(sf, class))
-                        .filter_map(|k| k.name())
-                        .map(|n| n.text.clone()),
-                    );
-                    own_names.extend(
-                        sf.enums()
-                            .filter_map(|e| e.name())
-                            .chain(sf.structs().filter_map(|x| x.name()))
-                            .chain(sf.traits().filter_map(|t| t.name()))
-                            .chain(
-                                host.items(sf, KindClass::Conserved)
-                                    .filter_map(|a| a.name()),
-                            )
-                            .map(|n| n.text.clone()),
-                    );
-                }
-            }
-            own_names.extend(own.iter().cloned());
-            let mut theirs: Vec<(String, String)> = Vec::new();
-            for (_, module, _, parse) in &surfaces {
-                if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
-                    // Its `pub` per-handle units too (Manifold's blocks): a type of
-                    // one is named as a unit is, so one two dependencies share
-                    // is P0609 written bare [X5].
-                    let per_handle = host
-                        .items(sf, KindClass::PerHandle)
-                        .filter(|b| b.is_pub())
-                        .filter_map(|b| b.name());
-                    let attached = host.items(sf, KindClass::Attached);
-                    for n in attached.filter_map(|c| c.name()).chain(per_handle) {
-                        theirs.push((module.clone(), n.text.clone()));
-                    }
-                }
-            }
-            for (m, n) in &theirs {
-                let shared = own.contains(n) || theirs.iter().any(|(m2, n2)| n2 == n && m2 != m);
-                let held = if shared {
-                    format!("{m}.{n}")
-                } else {
-                    n.clone()
-                };
-                prelude.dep_units.push((m.clone(), n.clone(), held));
-            }
-        }
         // Each dependency's `sync(viewers)` vars, by its units' keys [A5].
         for (_, module, text, _) in &surfaces {
             for (c, v) in patina_sema::interface::viewers_vars(text) {
@@ -1166,20 +1191,6 @@ impl Db {
                     }
                 }
             }
-        }
-        // Each file's `import`s, checked against the dependencies' surfaces [D6, X1].
-        for (path, _, parse) in &parses {
-            let found = patina_sema::items::imports_of(
-                &prelude,
-                path,
-                &parse.tree,
-                &surface_names(host, &surfaces),
-                &own_names,
-            );
-            for d in found.diagnostics {
-                diagnostics.push(d.in_file(path));
-            }
-            prelude.imports.extend(found.imports);
         }
         for (_, _, parse) in &parses {
             if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
@@ -1536,7 +1547,7 @@ impl Db {
                 let (_, _, parse) = parsed.iter().find(|(p, ..)| p == path)?;
                 ast::SourceFile::cast(&parse.tree)
             };
-            let syntax = patina_sema::runs::fn_syntax(&units[ci], fi, prelude.words(), file)?;
+            let syntax = patina_sema::runs::fn_syntax(&units[ci], fi, &prelude, file)?;
             let cx = CheckCx {
                 units,
                 prelude: &prelude,
@@ -1722,7 +1733,7 @@ impl Db {
             let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
                 continue;
             };
-            let Some(members) = patina_sema::runs::members_of(sf, prelude.words(), comp) else {
+            let Some(members) = patina_sema::runs::members_of(sf, &prelude, comp) else {
                 continue;
             };
             // Each body with the file its code is in: the unit's own, but for
@@ -2226,6 +2237,13 @@ impl Db {
                 )
             })
             .collect();
+        if self.check_only {
+            let named = |(path, text, parse): &(String, String, Arc<Parse>)| {
+                patina_sema::interface::named_by_mod(&prelude, path, text, &parse.tree)
+                    .map(|named| (path.clone(), named))
+            };
+            self.named_by_mod = parsed.iter().filter_map(named).collect();
+        }
         self.waiting = units
             .iter()
             .filter(|c| c.foreign.is_none())

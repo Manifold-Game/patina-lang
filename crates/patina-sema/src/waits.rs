@@ -230,7 +230,9 @@ impl Graph {
                     CallTo::Own(_) => Some(ci),
                     CallTo::Named(n, _) => c
                         .need(n)
-                        .and_then(|(_, nd)| units.iter().position(|x| x.name == nd.unit))
+                        .and_then(|(_, nd)| {
+                            (units.iter()).position(|x| x.is_attached() && x.name == nd.unit)
+                        })
                         // Not a need: a unit by its name, called on another entity
                         // [M3; patina-1.0.md 166].
                         .or_else(|| units.iter().position(|x| x.is_attached() && x.name == *n)),

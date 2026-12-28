@@ -1,0 +1,26 @@
+// A struct handed to a thing found by its trait, where the function takes a value trait:
+// its text, times and trait's default all read right there.
+// run: call App.go
+value trait V {
+    fn n() -> string
+    fn loud() -> string => "{n()}!"
+}
+trait Q { fn q(v: V) -> string }
+struct T: V {
+    t: time
+    who: string
+    all: [int]
+
+    fn n() -> string => "{t} {who} {all.count}"
+}
+actor App: Q {
+    fn q(v: V) -> string => "{v.n()} {v.loud()}"
+
+    fn go() -> int {
+        for x in world.all(Q) {
+            print(x.q(T(t: 1.5s, who: "ada", all: [1, 2])))
+            print(x.q(T(t: 0s - 2s, who: "", all: [])))
+        }
+        return 0
+    }
+}

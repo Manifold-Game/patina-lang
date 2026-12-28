@@ -658,6 +658,10 @@ pub fn query_unit_entry(name: &str) -> String {
 /// decoded from its canonical bytes into eight-byte cells, one a flat value (the
 /// backend makes one for each struct a trait call names) [Q2; rung 13].
 pub const DATA_DECODE: &str = "patina.data.decode.";
+/// `patina.data.encode.<Struct>(cells) -> (bytes, len)`: [`DATA_DECODE`]'s other half,
+/// the bytes a trait value of a struct holding text, a list or a map is made with (the
+/// backend makes one for each struct so held).
+pub const DATA_ENCODE: &str = "patina.data.encode.";
 /// `patina.data.names.<trait>(name, len) -> (list, n)`: a trait value's struct's
 /// names, today's then its old ones (`was`), newest first, as a `[string]`; the
 /// backend makes it [Q7; versioning-1].

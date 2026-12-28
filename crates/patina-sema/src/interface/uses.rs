@@ -295,6 +295,10 @@ pub fn surface_fns(
     let Some(sf) = ast::SourceFile::cast(tree) else {
         return Vec::new();
     };
+    // Its types as its own file names them [X1].
+    let file = (prelude.type_files.iter())
+        .find(|(_, of)| *of == module)
+        .map_or("", |(file, _)| file.as_str());
     let mut out = Vec::new();
     let words = prelude.words();
     for c in words.items(sf, KindClass::Attached) {
@@ -304,7 +308,7 @@ pub fn surface_fns(
             let Some(name) = f.name() else { continue };
             let mut diags = Vec::new();
             let mut ty = |t: Option<ast::TypeRef<'_>>| {
-                t.and_then(|t| crate::items::written_type(prelude, &[], t, &mut diags))
+                t.and_then(|t| crate::items::written_type_in(prelude, file, &[], t, &mut diags))
                     .filter(|t| !t.is_error())
             };
             let params: Option<Vec<Ty>> = f.params().map(|p| ty(p.ty())).collect();

@@ -421,7 +421,8 @@ Each component names what it serves, calls and offers in its custom section
 `patina:calls`. The toy's runner registers each mod's table with the dependencies its
 manifest declares (`patina_link::generic::calls::Router`): a mod that calls a mod it
 doesn't declare is refused before anything runs, and so is a call into a mod that is
-already running. The programs in `conformance/mods/` run several mods on the
+already running, but for a struct's own function, which runs in a spare instance of its
+mod (`conformance/mods/struct_values_kept.pta`). The programs in `conformance/mods/` run several mods on the
 interpreter, wasmi and wasmtime alike (`crates/patina-toy/tests/mods.rs`); each `// mod
 <id> [uses <dep>, <optional dep>?] [unloaded]` line starts a mod's script. Hosts that want this follow
 [Calls on a data-only host](../../docs/hosts.md#calls-on-a-data-only-host).

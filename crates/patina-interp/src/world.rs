@@ -561,6 +561,16 @@ impl Host for Stub<'_> {
                     None => vals(vec![Val::I32(0), Val::I64(0), Val::I64(0), Val::I64(0)]),
                 }
             }
+            // A backend's own code failing the run in words (`patina_link`'s
+            // `FAIL_HERE`), at the statement in progress.
+            "patina.host.fail_here" => {
+                let why = mem.read(args[0].i32() as u32, args[1].i32() as u32)?;
+                Err(Trap::Fault {
+                    reason: String::from_utf8_lossy(why).into_owned(),
+                    file: 0,
+                    line: 0,
+                })
+            }
             n if n.starts_with("patina.has.") => {
                 self.event(n, args);
                 let yes = (self.has)(&n["patina.has.".len()..], args[0].i64());

@@ -546,11 +546,11 @@ toy host's `decisions` test checks every one.
 ## Traits and generic functions
 
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own
-  functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
+  functions and values written out or worked out from what they are given. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. A unit or a struct offers traits with `: Name, Other` and must have every function
   with exactly its types (P0425, P0426) [X3]. When two of its traits each give a default
   for a function of the same name, neither answers for both: the offerer writes its own
-  (P0425). <!-- proof: conformance conformance/core/traits.pta; conformance conformance/core/mistakes/trait_two_defaults.pta; error P0425; error P0426; error P0435; error P0818; error P0101 -->
+  (P0425). <!-- proof: conformance conformance/core/traits.pta; conformance conformance/core/trait_default_values.pta; conformance conformance/core/mistakes/trait_two_defaults.pta; error P0425; error P0426; error P0435; error P0818; error P0101 -->
 - A trait's kind is its declaration's. `value trait Shape` is offered by structs, and
   what holds a `Shape` holds a struct's value; any other trait is a trait of things,
   offered by units, and what holds it holds a thing found in the world. A unit may offer
@@ -637,6 +637,16 @@ toy host's `decisions` test checks every one.
   every handler and a unique value is in one place at a time; a `pub fn`'s call moves
   one. A `text` stays out of an event's values (P0511) [decided under the owner's
   delegation, 2026-12-04]. <!-- proof: error P0443; error P0511 -->
+- A mod hands its own struct to another mod's function that takes a value trait, and that
+  function calls the struct while the first mod's run is still going: the struct's
+  functions read the value and touch no state, so they run in a spare instance of the
+  mod, where any other call of a running mod is refused [2026-12-28]. <!-- proof: conformance conformance/mods/struct_values_kept.pta; conformance conformance/core/trait_value_found.pta -->
+- An import's name stands wherever the type's own name does, and a name two mods share is
+  never taken for the other's: what a file names is settled by its imports, then the
+  mod's own, then its dependencies' [X1; 2026-12-28]. <!-- proof: conformance conformance/mods/names_imported.pta; conformance conformance/mods/names_shared.pta; conformance conformance/net/import_names.pta -->
+- A mod that offers a trait for another's unit may use that unit as any dependent does.
+  Functions added to one with no trait are refused, since nothing could call them
+  [2026-12-28]. <!-- proof: conformance conformance/mods/glue_needs.pta; error P0424 -->
 
 ## Interfaces and the value encoding
 
@@ -668,6 +678,8 @@ toy host's `decisions` test checks every one.
 - A host's value types are encoded from its profile: a flat layout declares its `wire`
   parts, and a code generator in another language reads the same lists. A type's spelling
   in a signature asks the host first, at every depth [interop A1, 2026-12-07]. <!-- proof: test crates/patina-link/tests/wire_agrees.rs::host_types_agree; test crates/patina-wire/tests/golden.rs::host_values; test crates/patina-wire/tests/golden.rs::spellings -->
+- An interface names another mod's types by their mod, and a mod that reads it depends on
+  that mod too (P0608) [2026-12-28]. <!-- proof: conformance conformance/mods/interface_names.pta; test crates/patina-toy/tests/interfaces.rs::a_type_of_a_mod_the_dependent_doesnt_list_is_said_once -->
 
 ## Hosts and their words
 

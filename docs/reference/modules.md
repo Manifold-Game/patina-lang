@@ -84,6 +84,10 @@ them: a mod it doesn't list is unknown (P0608).
 - `import beltworks.Conveyor` at the top of a file names a dependency's `pub` type bare in
   that file, and `import beltworks.Conveyor as Belt` names it `Belt` there instead. An
   import holds only in its own file.
+- A name an import gives stands wherever the type's own name does: in an offer
+  (`: Belt`), a `with`, a `match` arm, an `extend`, or a var's starting value.
+- A dependency may give a value of a third mod's type (`pub fn at() -> shapes.Pos`). The
+  third mod is then one this mod lists too (P0608).
 - A `match` on another mod's enum always needs `else` (P0715), so adding a case to a
   `pub enum` is a compatible change.
 

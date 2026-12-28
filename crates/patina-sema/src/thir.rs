@@ -369,6 +369,9 @@ pub enum ExprKind {
     ToFloat(Box<Expr>),
     /// A value where a `T?` is wanted: it is there [F1].
     Some(Box<Expr>),
+    /// The value of a `T?` that a test before it found there: the thing an arm's
+    /// `with Trait` asks for, under the arm's name.
+    There(Box<Expr>),
     /// `value ?? default` over a `T?`: the value when it is there [F1, F11].
     OptOr {
         value: Box<Expr>,
@@ -1008,6 +1011,7 @@ impl Clone for ExprKind {
             | K::Maths(..)
             | K::ToFloat(_)
             | K::Some(_)
+            | K::There(_)
             | K::VecOp(..)
             | K::VecWith(..)
             | K::ScriptCall { .. }
@@ -1098,6 +1102,7 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::Maths(f, x) => K::Maths(*f, x.clone()),
         K::ToFloat(x) => K::ToFloat(x.clone()),
         K::Some(x) => K::Some(x.clone()),
+        K::There(x) => K::There(x.clone()),
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
         K::ScriptCall { name, arg } => K::ScriptCall {
@@ -2123,6 +2128,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::UnitOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
+        | ExprKind::There(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
         ExprKind::Maths(_, xs) => xs.iter().for_each(&mut *ex),
         ExprKind::ListFn { list, arg, .. } => {
@@ -2400,6 +2406,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::ToFloat(_)
             | K::Count(_)
             | K::Some(_)
+            | K::There(_)
             | K::Field { .. }
             | K::VecOp(..)
             | K::VecWith(..)
@@ -2810,9 +2817,11 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             map_expr(low, f);
             map_expr(high, f);
         }
-        ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::ToFloat(x) | ExprKind::Some(x) => {
-            map_expr(x, f)
-        }
+        ExprKind::Try(x)
+        | ExprKind::ToInt(_, x)
+        | ExprKind::ToFloat(x)
+        | ExprKind::Some(x)
+        | ExprKind::There(x) => map_expr(x, f),
         ExprKind::Maths(_, xs) => xs.iter_mut().for_each(|x| map_expr(x, f)),
         ExprKind::OptOr { value, default } => {
             map_expr(value, f);

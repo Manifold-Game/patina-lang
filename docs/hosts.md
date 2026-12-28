@@ -978,6 +978,15 @@ that started it, and a callee that traps traps its caller. A mod already running
 be called again until its run returns (`Router::enter`): the host traps that call, so a
 call never touches its caller's state.
 
+One kind of call is not refused there, since it can touch no state: a struct's function,
+and a trait's default for a struct's value, read the value they are given and nothing
+else. A mod hands its own struct to another's function, which calls the struct back
+while the first mod's run is still going. Those run in a spare instance of the mod, one
+the host makes when it first needs it and keeps: `Routed::of_value` says which calls may,
+and `Router::enter_routed` which instance runs one (`0` the mod's own, `n` its nth
+spare). A mod has at most `calls::SPARES` (8) of them running at once, so two structs
+that call each other without end are refused as any call of a running mod is.
+
 A struct crosses to another mod as a trait value: a call's argument of a trait type,
 or its answer, holds the struct's key (`<mod>::<Struct>`, the mod that declares it)
 and its fields, their length first, as [`patina-wire 1`](reference/value-encoding.md)

@@ -131,9 +131,11 @@ pub trait HostBackend: Send + Sync {
     }
 
     /// Whether the host runs a call on another entity in its `read` mode: such a
-    /// call is what its callee does, not a write [creatures-1 item 9, E3].
+    /// call is what its callee does, not a write [creatures-1 item 9, E3]. A host whose
+    /// calls have no modes, as a generic one's have none, has nothing to refuse: a call
+    /// of what computes only changes nothing on it.
     fn calls_in_read(&self) -> bool {
-        false
+        true
     }
 
     /// Check the mod's screen files against its state: what each binds must be

@@ -414,7 +414,7 @@ fn typed(
     // ([`patina_sema::waits::settle`]).
     patina_sema::waits::settle(&mut units, |units, ci, fi| {
         let file = |_: &str| ast::SourceFile::cast(&parse.tree);
-        let syntax = patina_sema::runs::fn_syntax(&units[ci], fi, prelude.words(), file)?;
+        let syntax = patina_sema::runs::fn_syntax(&units[ci], fi, &prelude, file)?;
         let cx = CheckCx {
             units,
             prelude: &prelude,
@@ -445,7 +445,7 @@ fn typed(
         dialect,
     };
     for (ci, comp) in units.iter().enumerate() {
-        let Some(members) = patina_sema::runs::members_of(sf, prelude.words(), comp) else {
+        let Some(members) = patina_sema::runs::members_of(sf, &prelude, comp) else {
             continue;
         };
         let mut todo: Vec<(BodySyntax<'_>, bool)> = Vec::new();
@@ -553,7 +553,7 @@ fn typed(
             .collect();
         let remote = patina_sema::purity::Remote {
             deps: &[],
-            in_read: false,
+            in_read: true,
         };
         let purity = patina_sema::purity::Purity::of(&units, &prelude, &purity_in, remote);
         let texts = BTreeMap::from([(FILE.to_string(), src.to_string())]);

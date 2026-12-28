@@ -1,0 +1,52 @@
+// A mod hands a struct of its own to another mod's function that takes a value trait: the
+// other mod calls the struct's functions, which run in the struct's mod while its own
+// call is still going, and they read every field as it was: text, lists, maps, times
+// (whole milliseconds, below zero too), and what may be `none`.
+// run: call app::App.go
+// mod lib
+pub value trait V {
+    fn n() -> string
+    fn loud() -> string => "{n()}!"
+}
+pub actor L { pub fn m(v: V) -> string => "{v.n()} {v.loud()}" }
+// mod app uses lib
+enum P { a(n: int, s: string), b(t: time), c }
+struct T: V {
+    t: time
+    k: float
+
+    fn n() -> string => "{t} {k}"
+}
+struct O: V {
+    t: time?
+    i: int?
+    p: P
+
+    fn n() -> string => "{t ?? 9s} {i ?? 7} {show(p)}"
+}
+struct M: V {
+    ts: [time]
+    tx: text
+    m: [string: [int]]
+
+    fn n() -> string => "{ts[1] ?? 0s} {m["a"]?.count ?? -1} {m["b"]?.count ?? -1}"
+}
+fn show(p: P) -> string {
+    return match p {
+        .a(n, s) => "{n}{s}"
+        .b(t) => "{t}"
+        .c => "c"
+    }
+}
+actor App {
+    needs l: L
+
+    fn go() -> int {
+        print(l.m(T(t: 1.5s, k: 2.5)))
+        print(l.m(T(t: 0s - 90min, k: -0.25)))
+        print(l.m(O(t: none, i: 3, p: .a(n: 1, s: "q"))))
+        print(l.m(O(t: 2s, i: none, p: .b(t: 3s))))
+        print(l.m(M(ts: [1s, 2s], tx: "hi", m: ["a": [1, 2]])))
+        return 0
+    }
+}

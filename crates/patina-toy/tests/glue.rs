@@ -106,3 +106,17 @@ extend candles.Candle: Dims {{
     );
     assert_eq!(errors(&[("scripts/a.pta", &text)]), Vec::<String>::new());
 }
+
+#[test]
+fn functions_added_with_no_trait_are_refused() {
+    let plain = "extend candles.Candle {
+    fn bright() -> int => self.wax * 10
+}
+";
+    assert_eq!(
+        errors(&[("scripts/a.pta", plain)]),
+        [
+            "P0424 `Candle` is `candles`'s: an `extend` of it offers a trait, and this one offers none"
+        ]
+    );
+}

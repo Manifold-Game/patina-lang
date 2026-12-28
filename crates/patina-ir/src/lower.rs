@@ -3029,6 +3029,7 @@ impl Lw<'_> {
         match &e.kind {
             TK::OldField(..) => self.expr_old_field(e),
             TK::Some(..) => self.expr_some(e),
+            TK::There(..) => self.expr_there(e),
             TK::OptOr { .. } => self.expr_opt_or(e),
             TK::OptExit { .. } => self.expr_opt_exit(e),
             // An int as the float of the same value (`total / among`) [B8].
@@ -4878,6 +4879,14 @@ impl Lw<'_> {
         v
     }
 
+    fn expr_there(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::There(x) = &e.kind else {
+            unreachable!("`expr_there` lowers its own kind")
+        };
+        let v = self.expr(x);
+        self.unwrap_opt(x.ty, v)
+    }
+
     fn expr_opt_or(&mut self, e: &TE) -> Vec<Operand> {
         let TK::OptOr { value, .. } = &e.kind else {
             unreachable!("`expr_opt_or` lowers its own kind")
@@ -5385,6 +5394,26 @@ impl Lw<'_> {
         v
     }
 
+    /// `vals`, a value of type `ty`, kept eight bytes apart in memory of the run's own:
+    /// where they are.
+    fn cells_of(&mut self, ty: Ty, vals: &[Operand]) -> Operand {
+        let cells = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![Operand::I32(8 * vals.len().max(1) as i32), Operand::I32(8)],
+            results: vec![cells],
+        });
+        for (k, (v, t)) in vals.iter().zip(flat(ty)).enumerate() {
+            self.emit(Inst::Store {
+                ty: cell_of(t).0,
+                addr: Operand::Local(cells),
+                offset: 8 * k as u32,
+                value: v.clone(),
+            });
+        }
+        Operand::Local(cells)
+    }
+
     fn expr_to_trait(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ToTrait { value, name } = &e.kind else {
             unreachable!("`expr_to_trait` lowers its own kind")
@@ -5394,6 +5423,26 @@ impl Lw<'_> {
         let vals = self.expr(value);
         let len = name.len() as i32;
         let d = self.data(name.as_bytes().to_vec());
+        // A value a trait's call reads is as data is, a time its text; one a host's
+        // function reads (keyed for it, no struct's name) is as the host's values are.
+        if let Ty::Struct(s) = value.ty
+            && s.name == *name
+            && !written_inline(value.ty)
+        {
+            let cells = self.cells_of(value.ty, &vals);
+            let (buf, n) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+            self.emit(Inst::Call {
+                callee: Callee::Func(format!("{}{}", crate::DATA_ENCODE, s.name)),
+                args: vec![cells],
+                results: vec![buf, n],
+            });
+            return vec![
+                Operand::Data(d),
+                Operand::I32(len),
+                Operand::Local(buf),
+                Operand::Local(n),
+            ];
+        }
         let size = postcard_size(value.ty);
         let buf = self.temp(ValTy::I32);
         self.emit(Inst::Call {
@@ -8919,6 +8968,24 @@ impl Lw<'_> {
 /// takes (P0851).
 fn postcard_size(ty: Ty) -> u32 {
     ty.postcard_size()
+}
+
+/// Whether [`Lw::postcard_out`] writes a value of type `ty` as data has it: one whose
+/// bytes have a most, and whose slots are its bytes. Text, a list, a map, an entity, a
+/// task, and a time, which data has as its text, are written by the backend's encoder
+/// ([`crate::DATA_ENCODE`]).
+fn written_inline(ty: Ty) -> bool {
+    match ty {
+        Ty::Time => false,
+        Ty::Int | Ty::Bool | Ty::Enum(_) => true,
+        Ty::Host(h) if h.repr.layout().is_some_and(|l| l.plain) => true,
+        Ty::Opt(t) => written_inline(*t),
+        Ty::Struct(s) => s.fields.iter().all(|(_, t)| written_inline(*t)),
+        Ty::Payload(p) => {
+            (p.cases.iter()).all(|(_, fs)| fs.iter().all(|(_, t)| written_inline(*t)))
+        }
+        t => t.is_floating(),
+    }
 }
 
 /// A place (`Vec3`): three floats.

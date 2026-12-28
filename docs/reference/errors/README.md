@@ -177,7 +177,7 @@ own failure) says why instead, under **No toy example**.
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-unit-doesnt-have) | error | A screen names a var the unit doesn't have | `patina-sema/items.rs` |
 | [P0604](p06.md#p0604-an-asset-key-is-two-kinds-and-nothing-says-which) | error | An asset key is two kinds, and nothing says which | `patina-sema/items.rs` |
 | [P0606](p06.md#p0606-an-asset-is-declared-only-by-a-mod-this-one-doesnt-depend-on) | error | An asset is declared only by a mod this one doesn't depend on | `patina-sema/items.rs` |
-| [P0608](p06.md#p0608-a-type-is-named-from-a-mod-this-one-doesnt-depend-on) | error | A type is named from a mod this one doesn't depend on | `patina-sema/items.rs` |
+| [P0608](p06.md#p0608-a-type-is-named-from-a-mod-this-one-doesnt-depend-on) | error | A type is named from a mod this one doesn't depend on | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0610](p06.md#p0610-a-data-file-cant-be-read) | error | A data file can't be read | `patina-sema/data.rs` |
 | [P0611](p06.md#p0611-a-data-files-value-is-not-of-the-fields-type) | error | A data file's value is not of the field's type | `patina-sema/data.rs` |

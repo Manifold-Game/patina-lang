@@ -118,7 +118,7 @@ fn walked<'a>(cx: CheckCx<'a>, b: &'a BodyIn<'a>) -> Option<Pass<'a>> {
                 value: String::new(),
                 name: None,
                 index: None,
-                of_fn: Some(b.qualified.to_string()),
+                of_fn: Some(reader(b)),
                 list: None,
             }))
         } else {
@@ -181,6 +181,18 @@ fn parts(ty: Ty) -> Vec<Vec<usize>> {
 fn holds_part(ty: Ty, case: u16) -> bool {
     matches!(ty, Ty::Payload(p) if p.cases.get(usize::from(case))
         .is_some_and(|(_, fields)| fields.iter().any(|(_, t)| t.is_unique())))
+}
+
+/// A function that only reads what it is given, as an error names it: a struct's, or one
+/// at the top of a file, by its own name.
+fn reader(b: &BodyIn<'_>) -> String {
+    match b.unit.holder {
+        crate::items::Holder::Free => {
+            let name = b.qualified.rsplit('.').next().unwrap_or(b.qualified);
+            format!("`{name}` is a function at the top of a file")
+        }
+        _ => format!("`{}` is a struct's function", b.qualified),
+    }
 }
 
 /// Where a look comes from: `listings[id]`, a loop over `listings`.
@@ -691,9 +703,9 @@ impl Pass<'_> {
             Diagnostic::error(
                 "P0720",
                 at,
-                format!("`{what}` is {how} here, but `{f}` is a struct's function, which reads what it is given and changes nothing."),
+                format!("`{what}` is {how} here, but {f}, which reads what it is given and changes nothing."),
             )
-            .help("Change it where the value is held, outside the struct's function.")
+            .help("Change it where the value is held, outside that function.")
         } else {
             let (m, k, value) = (&s.map, &s.key, &s.value);
             let (read, out) = match &s.list {
@@ -739,14 +751,14 @@ impl Pass<'_> {
         if let Some(f) = &s.of_fn {
             let message = match &to {
                 Some(w) => format!(
-                    "`{place}` is given to {w} here, but `{f}` is a struct's function, which reads what it is given and changes nothing."
+                    "`{place}` is given to {w} here, but {f}, which reads what it is given and changes nothing."
                 ),
                 None => format!(
-                    "`{place}` is handed over here, but `{f}` is a struct's function, which reads what it is given and changes nothing."
+                    "`{place}` is handed over here, but {f}, which reads what it is given and changes nothing."
                 ),
             };
             let d = Diagnostic::error("P0720", at, message).help(
-                "Hand it on where the value is held, outside the struct's function: a function of what holds it can take it.",
+                "Hand it on where the value is held, outside that function: a function of what holds it can take it.",
             );
             return self.say(0, at, d);
         }
@@ -1598,7 +1610,7 @@ impl Pass<'_> {
                 _ => fresh(e.ty),
             },
             ExprKind::None => Val::Empty,
-            ExprKind::Some(x) => self.value(x),
+            ExprKind::Some(x) | ExprKind::There(x) => self.value(x),
             ExprKind::HostCall {
                 binding,
                 receiver,

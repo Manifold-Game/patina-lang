@@ -76,6 +76,10 @@ struct Host {
     wakes: Vec<i64>,
     router: Router,
     mods: Vec<Exports>,
+    /// Each mod's module, and its spare instances: each runs a struct's function while
+    /// the mod is running ([`Router::enter_routed`]).
+    modules: Vec<Module>,
+    spares: Vec<Vec<Exports>>,
     /// The toy's seeded draw (`random.draw`).
     dice: super::stage::Dice,
     /// The toy's ledger, and what each mod's cells in it, and its `saved` vars' keys in
@@ -214,12 +218,19 @@ fn serve_routed(
     let n = args.len() as i32;
     let (unit, function) = (routed.unit as i64, routed.function as i64);
     let target = routed.module;
-    c.data_mut()
+    let spare = c
+        .data_mut()
         .router
-        .enter(target, handle as u64)
+        .enter_routed(routed, handle as u64)
         .map_err(refused)?;
-    states::keep_entered(&mut *c, target).map_err(refused)?;
-    let t = c.data().mods[target].clone();
+    let t = match spare {
+        0 => {
+            states::keep_entered(&mut *c, target).map_err(refused)?;
+            c.data().mods[target].clone()
+        }
+        n => spare_instance(c, target, n).map_err(refused)?,
+    };
+    let kept = (spare > 0).then(|| c.data().kept_aside());
     let serve = t
         .serve
         .ok_or_else(|| refused("the mod serves no calls".into()))?;
@@ -228,6 +239,9 @@ fn serve_routed(
         .write(&mut *c, at as u32 as usize, &args)
         .map_err(|e| refused(format!("the call's bytes: {e}")))?;
     let area = serve.call(&mut *c, (unit, function, handle, at, n))?;
+    if let Some(kept) = kept {
+        c.data_mut().put_aside_back(kept);
+    }
     c.data_mut().router.leave();
     let mut words = [0u8; 12];
     t.memory
@@ -248,6 +262,38 @@ fn serve_routed(
         .write(&mut *c, ret as u32 as usize, &area)
         .map_err(|e| refused(format!("`call`'s return area: {e}")))
 }
+
+/// Mod `m`'s `n`th spare instance, made when it is first needed.
+fn spare_instance(c: &mut Caller<'_, Host>, m: usize, n: usize) -> Result<Exports, String> {
+    while c.data().spares[m].len() < n {
+        let (engine, module) = (c.engine().clone(), c.data().modules[m].clone());
+        let made = instance_of(&engine, &module, m, &mut *c)?;
+        c.data_mut().spares[m].push(made);
+    }
+    Ok(c.data().spares[m][n - 1].clone())
+}
+
+impl Host {
+    /// What a run on a spare instance could write of its mod's: the store, the mods'
+    /// wakes, and what they listen for.
+    fn kept_aside(&self) -> Aside {
+        (
+            self.store.clone(),
+            self.wakes.clone(),
+            self.listening.clone(),
+        )
+    }
+
+    /// Nothing a run on a spare instance saved is kept.
+    fn put_aside_back(&mut self, (store, wakes, listening): Aside) {
+        self.store = store;
+        self.wakes = wakes;
+        self.listening = listening;
+    }
+}
+
+/// [`Host::kept_aside`]'s.
+type Aside = (crate::run::store::Store, Vec<i64>, Vec<Vec<u64>>);
 
 /// `mods.things`: every unit that offers the trait, on the toy's one carrier
 /// (handle 0); none on another handle.
@@ -663,37 +709,50 @@ fn instantiate(engine: &Engine, cores: &[Vec<u8>], host: Host) -> Result<Store<H
     for (i, core) in cores.iter().enumerate() {
         let module =
             Module::new(engine, core).map_err(|e| format!("wasmi refuses the module: {e}"))?;
-        let instance = linker(engine, i)?
-            .instantiate_and_start(&mut st, &module)
-            .map_err(|e| format!("instantiating: {e}"))?;
-        let memory = instance
-            .get_memory(&st, "memory")
-            .ok_or("the module exports no memory")?;
-        let export = |name: &str| {
-            instance
-                .get_func(&st, name)
-                .ok_or_else(|| format!("the module exports no `{name}`"))
-        };
-        let typed = |e: wasmi::Error| format!("an export's type: {e}");
-        let serve = match instance.get_func(&st, "serve") {
-            Some(f) => Some(f.typed(&st).map_err(typed)?),
-            None => None,
-        };
-        let exports = Exports {
-            memory,
-            run: export("run")?.typed(&st).map_err(typed)?,
-            resume: export("resume")?.typed(&st).map_err(typed)?,
-            fire: export("fire")?.typed(&st).map_err(typed)?,
-            hear: export("hear")?.typed(&st).map_err(typed)?,
-            deliver: export("deliver")?.typed(&st).map_err(typed)?,
-            serve,
-            save_state: export("save-state")?.typed(&st).map_err(typed)?,
-            load_state: export("load-state")?.typed(&st).map_err(typed)?,
-            realloc: export("cabi_realloc")?.typed(&st).map_err(typed)?,
-        };
-        st.data_mut().mods.push(exports);
+        let exports = instance_of(engine, &module, i, &mut st)?;
+        let h = st.data_mut();
+        h.mods.push(exports);
+        h.modules.push(module);
+        h.spares.push(Vec::new());
     }
     Ok(st)
+}
+
+/// An instance of mod `i`'s `module` in the store `st`.
+fn instance_of(
+    engine: &Engine,
+    module: &Module,
+    i: usize,
+    mut st: impl wasmi::AsContextMut<Data = Host>,
+) -> Result<Exports, String> {
+    let instance = linker(engine, i)?
+        .instantiate_and_start(&mut st, module)
+        .map_err(|e| format!("instantiating: {e}"))?;
+    let memory = instance
+        .get_memory(&st, "memory")
+        .ok_or("the module exports no memory")?;
+    let export = |name: &str| {
+        instance
+            .get_func(&st, name)
+            .ok_or_else(|| format!("the module exports no `{name}`"))
+    };
+    let typed = |e: wasmi::Error| format!("an export's type: {e}");
+    let serve = match instance.get_func(&st, "serve") {
+        Some(f) => Some(f.typed(&st).map_err(typed)?),
+        None => None,
+    };
+    Ok(Exports {
+        memory,
+        run: export("run")?.typed(&st).map_err(typed)?,
+        resume: export("resume")?.typed(&st).map_err(typed)?,
+        fire: export("fire")?.typed(&st).map_err(typed)?,
+        hear: export("hear")?.typed(&st).map_err(typed)?,
+        deliver: export("deliver")?.typed(&st).map_err(typed)?,
+        serve,
+        save_state: export("save-state")?.typed(&st).map_err(typed)?,
+        load_state: export("load-state")?.typed(&st).map_err(typed)?,
+        realloc: export("cabi_realloc")?.typed(&st).map_err(typed)?,
+    })
 }
 
 impl Wasm {
@@ -728,6 +787,8 @@ impl Wasm {
             wakes: vec![-1; mods.len()],
             router,
             mods: Vec::new(),
+            modules: Vec::new(),
+            spares: Vec::new(),
             dice: super::stage::Dice::default(),
             ledger: Ledger::default(),
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
@@ -861,6 +922,8 @@ impl Wasm {
             wakes: vec![-1; cores.len()],
             router: old.router.clone(),
             mods: Vec::new(),
+            modules: Vec::new(),
+            spares: Vec::new(),
             dice: old.dice.clone(),
             ledger: old.ledger.clone(),
             prefixes: old.prefixes.clone(),

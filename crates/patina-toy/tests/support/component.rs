@@ -54,6 +54,10 @@ pub struct Host {
     wakes: Vec<i64>,
     router: Router,
     mods: Vec<Exports>,
+    /// Each mod's component, and its spare instances: each runs a struct's function
+    /// while the mod is running (`Router::enter_routed`).
+    components: Vec<Component>,
+    spares: Vec<Vec<Exports>>,
     /// The toy's seeded draw (`random.draw`).
     dice: Dice,
     /// The toy's ledger, and what each mod's cells are named by in it.
@@ -132,6 +136,8 @@ impl ComponentTier {
             wakes: vec![-1; mods.len()],
             router,
             mods: Vec::new(),
+            components: Vec::new(),
+            spares: Vec::new(),
             dice: Dice::default(),
             ledger: Ledger::default(),
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
@@ -174,27 +180,39 @@ impl ComponentTier {
     ) -> Result<Store<Host>, String> {
         let mut st = Store::new(engine, host);
         for (i, component) in components.iter().enumerate() {
-            let instance = Self::linker(engine, i)?
-                .instantiate(&mut st, component)
-                .map_err(err)?;
-            let serve = instance.get_typed_func(&mut st, "serve").ok();
-            let exports = Exports {
-                run: instance.get_typed_func(&mut st, "run").map_err(err)?,
-                resume: instance.get_typed_func(&mut st, "resume").map_err(err)?,
-                fire: instance.get_typed_func(&mut st, "fire").map_err(err)?,
-                hear: instance.get_typed_func(&mut st, "hear").map_err(err)?,
-                deliver: instance.get_typed_func(&mut st, "deliver").map_err(err)?,
-                serve,
-                save_state: instance
-                    .get_typed_func(&mut st, "save-state")
-                    .map_err(err)?,
-                load_state: instance
-                    .get_typed_func(&mut st, "load-state")
-                    .map_err(err)?,
-            };
-            st.data_mut().mods.push(exports);
+            let exports = Self::instance_of(engine, component, i, &mut st)?;
+            let h = st.data_mut();
+            h.mods.push(exports);
+            h.components.push(component.clone());
+            h.spares.push(Vec::new());
         }
         Ok(st)
+    }
+
+    /// An instance of mod `i`'s `component` in the store `st`.
+    fn instance_of(
+        engine: &Engine,
+        component: &Component,
+        i: usize,
+        mut st: impl AsContextMut<Data = Host>,
+    ) -> Result<Exports, String> {
+        let instance = Self::linker(engine, i)?
+            .instantiate(&mut st, component)
+            .map_err(err)?;
+        Ok(Exports {
+            run: instance.get_typed_func(&mut st, "run").map_err(err)?,
+            resume: instance.get_typed_func(&mut st, "resume").map_err(err)?,
+            fire: instance.get_typed_func(&mut st, "fire").map_err(err)?,
+            hear: instance.get_typed_func(&mut st, "hear").map_err(err)?,
+            deliver: instance.get_typed_func(&mut st, "deliver").map_err(err)?,
+            serve: instance.get_typed_func(&mut st, "serve").ok(),
+            save_state: instance
+                .get_typed_func(&mut st, "save-state")
+                .map_err(err)?,
+            load_state: instance
+                .get_typed_func(&mut st, "load-state")
+                .map_err(err)?,
+        })
     }
 
     /// Every mod's state saved, `components` instantiated afresh, and the states
@@ -221,6 +239,8 @@ impl ComponentTier {
             wakes: vec![-1; components.len()],
             router: old.router.clone(),
             mods: Vec::new(),
+            components: Vec::new(),
+            spares: Vec::new(),
             dice: old.dice.clone(),
             ledger: old.ledger.clone(),
             prefixes: old.prefixes.clone(),
@@ -705,10 +725,14 @@ fn serve_routed(
     }
     let args = routed.args(args);
     let (unit, function, target) = (routed.unit, routed.function, routed.module);
-    s.data_mut()
+    let spare = s
+        .data_mut()
         .router
-        .enter(target, handle)
+        .enter_routed(routed, handle)
         .map_err(wasmtime::Error::msg)?;
+    if spare > 0 {
+        return serve_aside(s, (target, spare), (unit, function, handle, args));
+    }
     let e = s.data().mods[target];
     let serve = e
         .serve
@@ -721,5 +745,29 @@ fn serve_routed(
     }
     let (answer,) = serve.call(&mut *s, (unit, function, handle, args))?;
     s.data_mut().router.leave();
+    Ok((answer,))
+}
+
+/// A struct's function served by its mod's spare instance, of which nothing is kept.
+fn serve_aside(
+    s: &mut StoreContextMut<'_, Host>,
+    (m, n): (usize, usize),
+    call: (u64, u64, u64, Vec<u8>),
+) -> wasmtime::Result<(Answer,)> {
+    while s.data().spares[m].len() < n {
+        let (engine, component) = (s.engine().clone(), s.data().components[m].clone());
+        let made = ComponentTier::instance_of(&engine, &component, m, &mut *s)
+            .map_err(wasmtime::Error::msg)?;
+        s.data_mut().spares[m].push(made);
+    }
+    let serve = s.data().spares[m][n - 1]
+        .serve
+        .ok_or_else(|| wasmtime::Error::msg("the mod serves no calls"))?;
+    let h = s.data();
+    let (store, wakes, listening) = (h.store.clone(), h.wakes.clone(), h.listening.clone());
+    let (answer,) = serve.call(&mut *s, call)?;
+    let h = s.data_mut();
+    (h.store, h.wakes, h.listening) = (store, wakes, listening);
+    h.router.leave();
     Ok((answer,))
 }

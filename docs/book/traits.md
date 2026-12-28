@@ -199,7 +199,8 @@ This prints `Square: a shape of 4`, then `Circle: a circle`.
 - `Square` leaves `describe` out, so it gets the default. The default's `area()` is
   `Square`'s own.
 - `Circle` writes its own `describe`, which replaces the default.
-- A default uses only the trait's own functions, its parameters and values written out.
+- A default uses only the trait's own functions, its parameters, and values written out
+  or worked out from those (`.gold`, `Point(x: 1)`, `max(a, b)`).
   It can't read an offerer's fields or vars, since it is every offerer's code (P0435).
 
 ## Finding everything that offers a trait

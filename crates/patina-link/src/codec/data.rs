@@ -205,17 +205,38 @@ pub fn data_bytes_fn(t: u16, offers: &[(String, Ty)]) -> Function {
     for (i, (_, sty)) in offers.iter().enumerate() {
         let is = b.bin32(BinOp::Eq, l(offer), i32c(i as i32));
         b.if_(l(is), |b| {
-            let mut k = 0;
-            let size = cells_size(b, *sty, cells, 0, &mut k);
-            let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
-            let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));
-            let mut k = 0;
-            encode_cells(b, *sty, p, cells, 0, &mut k);
-            let n = b.bin32(BinOp::Sub, l(p), l(buf));
-            b.ret(vec![l(buf), l(n)]);
+            let bytes = encode_struct(b, *sty, cells);
+            b.ret(bytes);
         });
     }
     b.ret(vec![i32c(0), i32c(0)]);
+    b.finish()
+}
+
+/// The canonical bytes of the struct `ty` whose cells are at `cells`, in memory of the
+/// run's own: where, and how many.
+fn encode_struct(b: &mut FnBuilder, ty: Ty, cells: Local) -> Vec<Operand> {
+    let mut k = 0;
+    let size = cells_size(b, ty, cells, 0, &mut k);
+    let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+    let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));
+    let mut k = 0;
+    encode_cells(b, ty, p, cells, 0, &mut k);
+    let n = b.bin32(BinOp::Sub, l(p), l(buf));
+    vec![l(buf), l(n)]
+}
+
+/// `patina.data.encode.<Struct>(cells) -> (bytes, len)` ([`patina_ir::DATA_ENCODE`]).
+pub fn data_encoder(name: &str, ty: Ty) -> Function {
+    let mut b = FnBuilder::new(
+        format!("{}{name}", patina_ir::DATA_ENCODE),
+        vec![ValTy::I32],
+        vec![ValTy::I32, ValTy::I32],
+    );
+    let cells = b.param(0);
+    let _wire = super::data_time::data_wire();
+    let bytes = encode_struct(&mut b, ty, cells);
+    b.ret(bytes);
     b.finish()
 }
 

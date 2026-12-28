@@ -782,3 +782,59 @@ fn a_mods_id_is_a_name() {
         assert!(e.contains("can't be a mod's id"), "{id}: {e}");
     }
 }
+
+/// The interface mod `mid` writes, which gives a type of `base` under a name of its own.
+fn over_base() -> (Interface, Interface) {
+    let base = written(
+        "base",
+        &[("scripts/a.pta", "pub struct P {\n    x: int\n}\n")],
+    );
+    let mut db = Db::new(backend());
+    db.set_interfaces(vec![base.clone()]);
+    let mid = "import base.P as Q
+
+pub struct Pair {
+    of: [Q]
+}
+
+pub actor Mid {
+    pub fn mk() -> Q => Q(x: 4)
+}
+";
+    db.set_file("scripts/a.pta", mid.to_string());
+    (base, db.interface("mid"))
+}
+
+/// The errors a mod with one actor gets that depends on `deps`.
+fn errors_over(deps: Vec<Interface>) -> Vec<String> {
+    let mut db = Db::new(backend());
+    db.set_interfaces(deps);
+    let app = "actor App {
+    needs m: Mid
+
+    fn go() -> int => 3
+}
+";
+    db.set_file("scripts/a.pta", app.to_string());
+    (db.check("app", &ShapeLedger::default()).diagnostics.iter())
+        .filter(|d| d.is_error())
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect()
+}
+
+#[test]
+fn an_interface_names_another_mods_type_by_its_mod() {
+    let (_, mid) = over_base();
+    assert!(mid.text.contains("of: [base.P]"), "{}", mid.text);
+    assert!(mid.text.contains("pub fn mk() -> base.P"), "{}", mid.text);
+}
+
+#[test]
+fn a_type_of_a_mod_the_dependent_doesnt_list_is_said_once() {
+    let (base, mid) = over_base();
+    assert_eq!(errors_over(vec![base, mid.clone()]), Vec::<String>::new());
+    assert_eq!(
+        errors_over(vec![mid]),
+        ["P0608 `mid`'s `Pair` names a type of `base`, and this mod doesn't depend on `base`"]
+    );
+}

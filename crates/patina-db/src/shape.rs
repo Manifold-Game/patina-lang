@@ -424,13 +424,14 @@ fn trait_sig(t: &TraitSig, s: &mut Sides) {
         let TraitFn {
             name,
             params,
+            defaults,
             ret,
             fails,
             has_default,
             acts,
             doc,
         } = f;
-        s.what(&(name, params, ret, fails, has_default, acts, doc));
+        s.what(&(name, params, defaults, ret, fails, has_default, acts, doc));
     }
 }
 

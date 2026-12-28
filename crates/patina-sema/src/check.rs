@@ -119,6 +119,12 @@ pub fn check_body(cx: CheckCx<'_>, unit: usize, body: BodySyntax<'_>) -> Checked
         kind: BodyKind::Handler,
         withs: Vec::new(),
         trait_withs: Vec::new(),
+        default_of: match &body {
+            BodySyntax::Fn(i, _) => comp.fns[*i].default_of.as_ref().and_then(|d| {
+                (cx.prelude.traits.iter()).find(|t| t.name == d.trait_name && t.file == d.file)
+            }),
+            _ => None,
+        },
         copies: Vec::new(),
         continued: Vec::new(),
         computes: None,
@@ -276,6 +282,8 @@ pub fn check_body(cx: CheckCx<'_>, unit: usize, body: BodySyntax<'_>) -> Checked
     for (p, &id) in params_sig.iter().zip(&params) {
         for name in &p.with {
             if let Some(t) = c.with_trait(name) {
+                let said = format!("with {name}");
+                c.lacks(crate::limits::Lack::FindingByTrait, p.name_range, &said);
                 let hidden = c.declare(
                     &format!("{}.{name}", p.name),
                     Ty::Thing(t),
@@ -711,6 +719,8 @@ struct Cx<'a> {
     cx: CheckCx<'a>,
     unit: &'a UnitSig,
     comp_index: u16,
+    /// The trait whose default this body is, in the unit that offers it.
+    default_of: Option<&'a crate::prelude::TraitSig>,
     locals: Vec<Local>,
     /// Each local's starting value, for tracing a value back to a setting.
     inits: Vec<Option<Expr>>,
@@ -2135,6 +2145,11 @@ impl Cx<'_> {
                         name.range,
                         c.to_string(),
                     );
+                } else if self.unit.glue_for.is_some() {
+                    // A trait's event is raised by what offers the trait itself.
+                    d = d.help(
+                        "an `extend` of another mod's code raises no event, its trait's included: only the mod that declares it does",
+                    );
                 } else {
                     d = d.help(format!(
                         "declare it in the {}: `event {}`",
@@ -2761,7 +2776,7 @@ impl Cx<'_> {
             }));
             return Vec::new();
         }
-        let with = self.cx.prelude.with_of(t);
+        let with = self.cx.prelude.with_of(&self.unit.file, t);
         if with.is_empty() || item.is_error() {
             return Vec::new();
         }
@@ -2785,11 +2800,13 @@ impl Cx<'_> {
                 // Asked of each item as `x.Bell?` asks it: refused where that is.
                 self.ask_carried(at, &w);
                 out.push(w);
-            } else if self.cx.prelude.with_from_alias(t, &w) {
+            } else if self.cx.prelude.with_from_alias(&self.unit.file, t, &w) {
                 // Said at the alias.
             } else if self.with_trait(&w).is_some() {
                 // Asked of each item, as an `if let`'s `with` asks it
                 // ([`Self::loop_traits`]).
+                let said = format!("with {w}");
+                self.lacks(crate::limits::Lack::FindingByTrait, at, &said);
             } else {
                 let d = self.no_unit(&w, at);
                 self.diags.push(d);
@@ -2805,7 +2822,11 @@ impl Cx<'_> {
         if !t.with().is_empty() || t.item().is_some() || t.optional() {
             return None;
         }
-        self.with_trait(&t.name()?.text)
+        let named = &t.name()?.text;
+        let prelude = self.cx.prelude;
+        let file = &self.unit.file;
+        let t = prelude.trait_written(file, t.qualifier(), named)?;
+        self.with_trait(&prelude.traits[t as usize].name)
     }
 
     /// `for f: Freezable in entities` [M8, X3; the owner's decision, 2026-12-04]: a
@@ -2867,7 +2888,7 @@ impl Cx<'_> {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for (w, _) in self.cx.prelude.with_of(t) {
+        for (w, _) in self.cx.prelude.with_of(&self.unit.file, t) {
             let Some(tr) = self.with_trait(&w) else {
                 continue;
             };
@@ -3542,7 +3563,7 @@ impl Cx<'_> {
                     )
                 }));
             }
-            if let Some((_, at)) = self.cx.prelude.with_of(t).first() {
+            if let Some((_, at)) = self.cx.prelude.with_of(&self.unit.file, t).first() {
                 let at = *at;
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -3604,9 +3625,9 @@ impl Cx<'_> {
     ) -> (LocalId, Vec<String>, Vec<TraitBound>) {
         // `if let p: Player with CoinPurse = to`: a player or an entity that is
         // always there, narrowed by the units it must have [F2].
-        let narrows = i
-            .let_type()
-            .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty() || self.let_thing(t).is_some());
+        let narrows = i.let_type().is_some_and(|t| {
+            !self.cx.prelude.with_of(&self.unit.file, t).is_empty() || self.let_thing(t).is_some()
+        });
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => Ty::Error,
@@ -3654,7 +3675,7 @@ impl Cx<'_> {
                     )
                 }));
             }
-            for (w, at) in self.cx.prelude.with_of(t) {
+            for (w, at) in self.cx.prelude.with_of(&self.unit.file, t) {
                 match self.attached_named(&w) {
                     // Asked of the value as `x.Bell?` asks it: refused where that is.
                     Some(_) => {
@@ -3673,10 +3694,12 @@ impl Cx<'_> {
                     // entity that offers it, asked as `x.Freezable?` is [X3;
                     // trait-remainders].
                     None if self.with_trait(&w).is_some() => {
+                        let said = format!("with {w}");
+                        self.lacks(crate::limits::Lack::FindingByTrait, at, &said);
                         traits.push(w);
                     }
                     // An alias's wrong unit is said at the alias.
-                    None if self.cx.prelude.with_from_alias(t, &w) => {}
+                    None if self.cx.prelude.with_from_alias(&self.unit.file, t, &w) => {}
                     None => {
                         let d = self.no_unit(&w, at);
                         self.diags.push(d);
@@ -4952,11 +4975,12 @@ impl Cx<'_> {
                 range,
             };
         }
-        let t = prelude.trait_named(&name.text);
+        let t = self.trait_said(&name.text);
+        let held = t.map_or(name.text.as_str(), |t| &prelude.traits[t as usize].name);
         let what = match (on.ty, t) {
             (c, Some(t))
                 if c.is_a_carrier()
-                    && (prelude.is_foreign(&name.text) || prelude.publics.contains(&name.text)) =>
+                    && (prelude.is_foreign(held) || prelude.publics.contains(held)) =>
             {
                 let asked = format!("{}?", name.text);
                 self.lacks(crate::limits::Lack::FindingByTrait, range, &asked);
@@ -5908,6 +5932,7 @@ impl Cx<'_> {
     /// body, which is where the checker goes a level deeper.
     fn match_arm(&mut self, arm: ast::MatchArm<'_>, subject: Ty, arms: &mut Arms, statement: bool) {
         self.scopes.push(Vec::new());
+        let traits_before = self.trait_withs.len();
         if self.arm_head(arm, subject, arms, statement) {
             let Arms {
                 value_ty,
@@ -5917,6 +5942,7 @@ impl Cx<'_> {
             let a = checked.last_mut().expect("arm_head pushed the arm");
             a.value = self.arm_body(arm.body(), value_ty, &mut a.stmts, !statement);
         }
+        self.trait_withs.truncate(traits_before);
         self.scopes.pop();
     }
 
@@ -6123,7 +6149,9 @@ impl Cx<'_> {
             // A type alone, or a name and its type: what the value is [F2]. An
             // alias is the type it names [F12].
             ast::PatternKind::Word(w) if w.kind == SyntaxKind::Ident => {
-                let (written, with) = match self.cx.prelude.alias(&w.text) {
+                let prelude = self.cx.prelude;
+                let named = prelude.type_name_in(&self.unit.file, &w.text);
+                let (written, with) = match prelude.alias(named) {
                     Some(a) => (a.base.clone(), a.with.clone()),
                     None => (w.text.clone(), Vec::new()),
                 };
@@ -6178,8 +6206,12 @@ impl Cx<'_> {
     fn type_written(&self, t: ast::TypeRef<'_>) -> (String, Vec<String>) {
         let prelude = self.cx.prelude;
         (
-            prelude.written_name(t).unwrap_or_default(),
-            prelude.with_of(t).into_iter().map(|(w, _)| w).collect(),
+            prelude.written_name(&self.unit.file, t).unwrap_or_default(),
+            prelude
+                .with_of(&self.unit.file, t)
+                .into_iter()
+                .map(|(w, _)| w)
+                .collect(),
         )
     }
 
@@ -6675,10 +6707,14 @@ impl Cx<'_> {
                 return None;
             }
         };
-        let known = self.known_units(with, at);
+        // A `pub` trait it names is the thing on the entity that offers it, asked as
+        // `x.Freezable?` is; the rest are units.
+        let (traits, units): (Vec<String>, Vec<String>) =
+            (with.iter().cloned()).partition(|w| self.with_trait(w).is_some());
+        let known = self.known_units(&units, at);
         // Each asked of the value as `x.Bell?` asks it: refused where that is.
         if known {
-            for w in with {
+            for w in &units {
                 self.ask_carried(at, w);
             }
         }
@@ -6714,7 +6750,10 @@ impl Cx<'_> {
             (None, None) => None,
         };
         if let (Some(id), false) = (local, with.is_empty()) {
-            if known {
+            for w in traits {
+                self.arm_trait(at, (id, ty), w, taken);
+            }
+            if known && !units.is_empty() {
                 taken.tests.push(Expr {
                     kind: ExprKind::Has {
                         value: Box::new(Expr {
@@ -6722,20 +6761,59 @@ impl Cx<'_> {
                             ty,
                             range: at,
                         }),
-                        with: with.to_vec(),
+                        with: units.clone(),
                     },
                     ty: Ty::Bool,
                     range: at,
                 });
             }
             // What it carries is reachable in the arm.
-            self.withs.push((id, with.to_vec(), at.end));
+            self.withs.push((id, units, at.end));
         }
         Some(if ty.is_narrowed() {
             Pat::Narrowed(local)
         } else {
             Pat::Bind(local)
         })
+    }
+
+    /// An arm's `with Freezable`, a trait, on the value in local `on` (and its type):
+    /// the arm is taken only where something on it offers the trait, and the thing that
+    /// does is `x.Freezable` in the arm.
+    fn arm_trait(&mut self, at: TextRange, on: (LocalId, Ty), w: String, taken: &mut Taken) {
+        let Some(t) = self.with_trait(&w) else {
+            return;
+        };
+        self.lacks(
+            crate::limits::Lack::FindingByTrait,
+            at,
+            &format!("with {w}"),
+        );
+        let e = |kind, ty| Expr {
+            kind,
+            ty,
+            range: at,
+        };
+        let (thing, may) = (Ty::Thing(t), Ty::opt(Ty::Thing(t)));
+        let asked = self.declare(&format!("#{w}?"), may, false, at, None);
+        let entity = Box::new(e(ExprKind::Local(on.0), on.1));
+        taken.binds.push(Stmt::Let {
+            local: asked,
+            init: e(ExprKind::ThingOn(entity, t), may),
+            range: at,
+        });
+        let hidden = self.declare(&format!("#{w}"), thing, false, at, None);
+        let there = Box::new(e(ExprKind::Local(asked), may));
+        taken.binds.push(Stmt::Let {
+            local: hidden,
+            init: e(ExprKind::There(there.clone()), thing),
+            range: at,
+        });
+        let none = Box::new(e(ExprKind::None, Ty::None));
+        taken
+            .tests
+            .push(e(ExprKind::Binary(BinOp::Ne, there, none), Ty::Bool));
+        self.trait_withs.push((on.0, w, hidden, t));
     }
 
     /// Whether each of `with` is a unit of the mod (reported when not): a
@@ -7226,7 +7304,12 @@ impl Cx<'_> {
             };
         }
         if let Some((_, n)) = self.unit.need(&t.text) {
-            return match self.cx.units.iter().position(|c| c.name == n.unit) {
+            return match self
+                .cx
+                .units
+                .iter()
+                .position(|c| c.is_attached() && c.name == n.unit)
+            {
                 Some(ci) => Expr {
                     kind: ExprKind::Need(ci as u16),
                     ty: Ty::Needed(ci as u16),
@@ -7808,7 +7891,7 @@ impl Cx<'_> {
         // One its mod marks `deprecated("…")`: it works, and goes in the mod's next
         // major version [X6].
         self.deprecated_member(&tr.name.clone(), &f.name, at);
-        let args = self.args(&f.name, &f.params, call.unwrap_or(&[]), range);
+        let args = self.args_with(&f.name, &f.params, &f.defaults, call.unwrap_or(&[]), range);
         // A failure crosses as its error's value (crossmod-1), and is handled as a
         // mod's own call's is (P0703).
         let fails = f.fails;
@@ -8773,6 +8856,12 @@ impl Cx<'_> {
         prelude
             .trait_named(name)
             .filter(|_| prelude.is_foreign(name) || prelude.publics.contains(name))
+    }
+
+    /// The trait `name` is in this file, by its own name or one an `import` gives it.
+    fn trait_said(&self, name: &str) -> Option<u16> {
+        let prelude = self.cx.prelude;
+        prelude.trait_named(prelude.type_name_in(&self.unit.file, name))
     }
 
     /// What code reads a var of the unit as: its type, or for one that keeps
@@ -10100,11 +10189,16 @@ impl Cx<'_> {
         if receiver.ty.is_a_carrier()
             && !called
             && let ExprKind::Local(id) = receiver.kind
-            && let Some(&(_, _, hidden, t)) = self
-                .trait_withs
-                .iter()
-                .rev()
-                .find(|(e, name, ..)| *e == id && *name == n.text)
+            && let Some(&(_, _, hidden, t)) =
+                self.trait_withs.iter().rev().find(|(e, name, _, t)| {
+                    // As written, as the file names it, or `Cold` of `liba.Cold`.
+                    *e == id
+                        && (*name == n.text
+                            || self.trait_said(&n.text) == Some(*t)
+                            || name
+                                .rsplit_once('.')
+                                .is_some_and(|(_, last)| last == n.text))
+                })
         {
             return MemberOf::TraitWith(hidden, t);
         }
@@ -10289,6 +10383,7 @@ impl Cx<'_> {
         at: TextRange,
         range: TextRange,
     ) -> Expr {
+        let args: Vec<Expr> = (args.into_iter()).map(|a| self.keyed_for_host(a)).collect();
         // The host's rules for the call, its arguments checked (Manifold's editor
         // code: a brush's change to the world, a handle's drag that names no
         // setting [E4, E5]).
@@ -10967,6 +11062,22 @@ impl Cx<'_> {
         }
     }
 
+    /// What a call of unit `ci`'s `f` gives each parameter it leaves out, after the first
+    /// `skip`. A trait's default calls the trait's functions, so what it leaves out is as
+    /// the trait says, whoever offers it.
+    fn call_defaults(&self, ci: u16, f: &crate::items::FnSig, skip: usize) -> Vec<Option<Const>> {
+        let promised = self
+            .default_of
+            .filter(|_| ci == self.comp_index)
+            .and_then(|tr| tr.fns.iter().find(|x| x.name == f.name));
+        if let Some(tf) = promised {
+            return tf.defaults.clone();
+        }
+        (f.params.iter().skip(skip))
+            .map(|p| p.default.clone())
+            .collect()
+    }
+
     /// The function `n` of holder `ci` a call names, its `self` left out of its
     /// parameters.
     fn holder_target(
@@ -11012,12 +11123,7 @@ impl Cx<'_> {
                 .map(|p| (p.label().to_string(), p.ty))
                 .collect(),
             withs: f.params.iter().skip(me).map(|p| p.with.clone()).collect(),
-            defaults: f
-                .params
-                .iter()
-                .skip(me)
-                .map(|p| p.default.clone())
-                .collect(),
+            defaults: self.call_defaults(ci as u16, f, me),
             rest: f.rest,
         }))
     }
@@ -12290,7 +12396,7 @@ impl Cx<'_> {
                 .map(|p| (p.label().to_string(), p.ty))
                 .collect(),
             withs: f.params.iter().map(|p| p.with.clone()).collect(),
-            defaults: f.params.iter().map(|p| p.default.clone()).collect(),
+            defaults: self.call_defaults(ci, f, 0),
             rest: f.rest,
         }))
     }
@@ -12346,6 +12452,25 @@ impl Cx<'_> {
         checked
     }
 
+    /// Argument `a` as a host function is given it: a struct where it takes a trait is
+    /// keyed by the mod that declares it. A motion kind is `<mod>:<struct_in_snake>`, so
+    /// a game starting a dependency's struct starts the dependency's kind
+    /// (`base-player:dash`), not one of its own (K1c; the owner's decisions,
+    /// 2026-12-04). (Checked with no mod, as the IR's own tests are, it is the bare
+    /// name.)
+    fn keyed_for_host(&self, mut a: Expr) -> Expr {
+        if let ExprKind::ToTrait { value, name } = &mut a.kind
+            && let Ty::Struct(s) = value.ty
+        {
+            let bare = crate::items::snake(crate::prelude::HostPrelude::bare(&s.name));
+            *name = match self.cx.prelude.mod_of(&s.name) {
+                "" => bare,
+                m => format!("{m}:{bare}"),
+            };
+        }
+        a
+    }
+
     /// The call of `target` with its checked arguments.
     fn call_of(
         &mut self,
@@ -12355,17 +12480,6 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let t = *target;
-        // A struct passed where the mod's own function takes a trait is named as the
-        // mod declares it: the function's trait calls dispatch on that name
-        // [X3; lang-core-4].
-        let mut checked = checked;
-        for a in &mut checked {
-            if let ExprKind::ToTrait { value, name } = &mut a.kind
-                && let Ty::Struct(s) = value.ty
-            {
-                *name = s.name.clone();
-            }
-        }
         let site = if t.waits && !how.started {
             self.may_wait(range, &format!("`{}` waits", t.fname));
             Some(format!("{}()", t.qualified))
@@ -12741,20 +12855,10 @@ impl Cx<'_> {
             return out.push(error_expr(e.range));
         }
         let range = e.range;
-        // The host keys a struct it is given by the mod that declares it: a motion
-        // kind is `<mod>:<struct_in_snake>`, so a game starting a dependency's
-        // struct starts the dependency's kind (`base-player:dash`), not one of its
-        // own (K1c; the owner's decisions, 2026-12-04). A call to the mod's own
-        // function names the struct as the mod declares it, below [X3].
-        // (Checked with no mod, as the IR's own tests are, it is the bare name.)
+        // Named as the mod holds it, which is what a trait call dispatches on [X3]; a
+        // host function given it names it by the host's key ([`Self::host_call_of`]).
         let name = match e.ty {
-            Ty::Struct(s) => {
-                let bare = crate::prelude::HostPrelude::bare(&s.name);
-                match self.cx.prelude.mod_of(&s.name) {
-                    "" => crate::items::snake(bare),
-                    m => format!("{m}:{}", crate::items::snake(bare)),
-                }
-            }
+            Ty::Struct(s) => s.name.clone(),
             _ => String::new(),
         };
         out.push(Expr {
@@ -13491,8 +13595,38 @@ impl Cx<'_> {
     fn asked_base(&mut self, base: ast::Expr<'_>) -> Expr {
         match self.asked_shape(base) {
             Some((src, n)) => self.asked_or_member(src, n, base.range()),
-            None => self.expr(base, None),
+            None => match base.kind() {
+                // `x?.Freezable?.freeze()`: asked of the entity when there is one.
+                AK::OptField {
+                    base: Some(src),
+                    name: Some(n),
+                } if self.trait_said(&n.text).is_some() => {
+                    let value = self.asked_base(src);
+                    self.asked_through(value, n, base.range())
+                }
+                _ => self.expr(base, None),
+            },
         }
+    }
+
+    /// `value?.Freezable`, before another `?.`: the thing on the entity `value` may be
+    /// that offers the trait, or none. On anything else, the member.
+    #[inline(never)]
+    fn asked_through(&mut self, value: Expr, n: &SyntaxToken, range: TextRange) -> Expr {
+        let inner = match value.ty {
+            Ty::Opt(t) if t.is_a_carrier() => *t,
+            _ => return self.opt_member_on(value, n, None, range, How::default()),
+        };
+        self.scopes.push(Vec::new());
+        let local = self.declare("?", inner, false, value.range, Some(value.clone()));
+        let on = Expr {
+            kind: ExprKind::Local(local),
+            ty: inner,
+            range: value.range,
+        };
+        let then = self.asked_on(on, n, range);
+        self.scopes.pop();
+        chain_of(value, local, then, range)
     }
 
     /// `x.Name` whose `Name` is a unit (the mod's or a dependency's) or a trait
@@ -13505,8 +13639,7 @@ impl Cx<'_> {
         else {
             return None;
         };
-        let named = self.attached_named(&n.text).is_some()
-            || self.cx.prelude.traits.iter().any(|t| t.name == n.text);
+        let named = self.attached_named(&n.text).is_some() || self.trait_said(&n.text).is_some();
         named.then_some((src, n))
     }
 
@@ -16585,7 +16718,7 @@ impl Cx<'_> {
                         ))
                     }
                     Some(need) => {
-                        let c = comps.iter().find(|c| c.name == need.unit)?;
+                        let c = (comps.iter()).find(|c| c.is_attached() && c.name == need.unit)?;
                         let ev = c.events.iter().find(|ev| ev.name == n.text)?;
                         let (w, g) = script(c, ev);
                         Some((w, g, Some(c)))
@@ -16595,16 +16728,28 @@ impl Cx<'_> {
                         let AK::Field { name: Some(cn), .. } = b.kind() else {
                             return None;
                         };
-                        let c = comps.iter().find(|c| c.name == cn.text)?;
-                        let ev = c.events.iter().find(|ev| ev.name == n.text)?;
-                        let (mut w, g) = script(c, ev);
+                        // Some unit of that name has the event; which one is meant
+                        // is what the value says (an import's name, or by its mod).
+                        let held = self.held(&cn.text);
+                        let has = |c: &UnitSig| c.events.iter().any(|ev| ev.name == n.text);
+                        let any = comps.iter().any(|c| {
+                            c.is_attached()
+                                && (c.name == held || c.local_name() == cn.text)
+                                && has(c)
+                        });
+                        if !any {
+                            return None;
+                        }
                         let x = self.receiver(b);
                         if x.ty.is_error() {
                             return Some(Err(()));
                         }
-                        if !matches!(x.ty, Ty::Remote(_)) {
+                        let Ty::Remote(ci) = x.ty else {
                             return None;
-                        }
+                        };
+                        let c = &comps[usize::from(ci)];
+                        let ev = c.events.iter().find(|ev| ev.name == n.text)?;
+                        let (mut w, g) = script(c, ev);
                         w.on = Some(*x);
                         Some((w, g, Some(c)))
                     }

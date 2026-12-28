@@ -55,7 +55,9 @@
 //! **Re-entry.** A mod already running (the one whose run made the call, or one
 //! further out) can't be called again: the host refuses the call, which traps the
 //! caller ([`Router::enter`]). So a call into another mod never touches the caller's
-//! state, and the caller's frames stay where they are across it.
+//! state, and the caller's frames stay where they are across it. A struct's function and
+//! a trait's default for a value touch no mod's state, so a host runs one on a spare
+//! instance of a mod already running ([`Router::enter_routed`]).
 //!
 //! **Fuel and traps.** A call is a nested run inside the caller's, on the host's
 //! one store: its fuel is the run's. A callee that traps traps the caller, and the
@@ -72,7 +74,7 @@ pub use abi::{CallAbi, OwnOffers};
 pub(super) use glue::glue_fns;
 pub use load::ModCalls;
 pub(super) use load::mod_calls;
-pub use router::{Routed, Router};
+pub use router::{Routed, Router, SPARES};
 pub use waiting::{ANSWER_KEY, CURRENT_TASK, SIGNAL, waiting_fns};
 
 use patina_sema::{HostPrelude, Ty, UnitSig};

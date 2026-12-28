@@ -1,0 +1,47 @@
+// A dependency's part under an import's name: what a `match` arm asks a node for, what an
+// alias's `with` names, a needed part's event heard, and another node's event waited for.
+// run: node 1 liba::Lib app::App, beats 3, call 1 app::App.go
+// mod liba
+pub part Lib {
+    var n = 0
+    pub event rang(times: int)
+
+    pub fn add() -> int {
+        n += 1
+        emit rang(n)
+        return n
+    }
+}
+// mod app uses liba
+import liba.Lib as L
+type Ringer = Node with L
+part App {
+    needs own: L
+    var heard = 0
+    var waited = 0
+
+    on own.rang(times: int) { heard += times }
+
+    fn listen() {
+        let all = world.all(L)
+        if let e: Ringer = all[0] {
+            waited = wait e.L.rang ?? -1
+            log.line("waited for {waited}")
+        }
+    }
+
+    on start { start listen() }
+
+    on beat {
+        if clock.now() == 1 { own.add() }
+    }
+
+    fn go() -> int {
+        let all = world.all(L)
+        match all[0] {
+            x: Node with L => log.line("added to {x.L.add()}")
+            else => log.line("no part")
+        }
+        return heard * 10 + waited
+    }
+}

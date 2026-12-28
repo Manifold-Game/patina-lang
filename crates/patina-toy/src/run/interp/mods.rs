@@ -268,6 +268,9 @@ pub type FindHook =
 
 /// The worlds of mods running together, and the router between them.
 struct Mods<'c> {
+    /// Each mod's code, and itself: what a spare world of a mod is made from.
+    codes: Vec<&'c ModCode>,
+    me: Weak<Mods<'c>>,
     worlds: Vec<RefCell<Interp<'c>>>,
     /// Each world's mod (its index among `ids`) and the carrier its runs are
     /// about: none for a mod's one world on a host of singletons.
@@ -333,6 +336,8 @@ impl<'c> InterpMods<'c> {
                 })
                 .collect();
             Mods {
+                codes: compiled.iter().collect(),
+                me: me.clone(),
                 worlds,
                 places: (0..compiled.len()).map(|i| (i, None)).collect(),
                 ids: compiled.iter().map(|code| code.id.clone()).collect(),
@@ -389,6 +394,8 @@ impl<'c> InterpMods<'c> {
                 })
                 .collect();
             Mods {
+                codes: codes.to_vec(),
+                me: me.clone(),
                 worlds,
                 places,
                 ids: codes.iter().map(|code| code.id.clone()).collect(),
@@ -749,10 +756,16 @@ impl Mods<'_> {
                     self.ids[of]
                 ))
             })?;
-        self.router
+        let spare = self
+            .router
             .borrow_mut()
-            .enter(of, handle as u64)
+            .enter_routed(routed, handle as u64)
             .map_err(fault)?;
+        if spare > 0 {
+            let answer = self.serve_aside(of, (unit, function, handle), &bytes);
+            self.router.borrow_mut().leave();
+            return give_answer(answer?, mem, heap);
+        }
         let mut world = self.worlds[target]
             .try_borrow_mut()
             .map_err(|_| fault(format!("a call into `{}`, which is running", self.ids[of])))?;
@@ -769,13 +782,31 @@ impl Mods<'_> {
         if ok {
             self.touched.borrow_mut().insert(target);
         }
-        let p = alloc(heap, mem, (out.len() as u32).max(1), 8);
-        mem.write(p, &out)?;
-        Ok(vec![
-            Val::I32(i32::from(ok)),
-            Val::I32(p as i32),
-            Val::I32(out.len() as i32),
-        ])
+        give_answer((ok, out), mem, heap)
+    }
+
+    /// A struct's function served by a spare world of mod `of`, which is running: a
+    /// world of its own, of which nothing is kept.
+    fn serve_aside(
+        &self,
+        of: usize,
+        (unit, function, handle): (i64, i64, i64),
+        bytes: &[u8],
+    ) -> Result<(bool, Vec<u8>), Trap> {
+        let code = self.codes[of];
+        let mut world = Interp::on(
+            &code.compiled,
+            self.host.clone(),
+            of,
+            &code.id,
+            &Profile::toy(),
+        );
+        world.cross(&code.crossing);
+        answer_through(&mut world, &self.me, &code.names);
+        let store = self.host.borrow().store.clone();
+        let answer = world.serve(unit, function, handle, bytes);
+        self.host.borrow_mut().store = store;
+        answer
     }
 }
 
@@ -907,4 +938,19 @@ impl Tier for InterpMods<'_> {
     fn ledger(&self) -> BTreeMap<String, i64> {
         self.mods.host.borrow().ledger.cells()
     }
+}
+
+/// A call's answer, whether it returned and its bytes, put in the caller's memory.
+fn give_answer(
+    (ok, out): (bool, Vec<u8>),
+    mem: &mut Memory,
+    heap: &mut u32,
+) -> Result<Vec<Val>, Trap> {
+    let p = alloc(heap, mem, (out.len() as u32).max(1), 8);
+    mem.write(p, &out)?;
+    Ok(vec![
+        Val::I32(i32::from(ok)),
+        Val::I32(p as i32),
+        Val::I32(out.len() as i32),
+    ])
 }
