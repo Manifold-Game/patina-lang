@@ -50,6 +50,39 @@ fn a_mod_alone_lists_its_own_offers() {
     assert_eq!(r.offers(22), [(0, 11)]);
 }
 
+/// A unit offers a trait once, whichever mod declares the offer: the second mod is
+/// refused as it is registered, naming both, by the trait's key and not its shape or
+/// functions; another unit, or another trait, is no clash.
+#[test]
+fn a_second_mods_offer_of_a_trait_for_one_unit_is_refused() {
+    let offers = |unit, find, key: &str| CallTable {
+        offers: vec![Offer {
+            unit,
+            find,
+            trait_key: key.into(),
+        }],
+        ..CallTable::default()
+    };
+    let none = BTreeMap::new();
+    let mut r = Router::new();
+    r.register("wicks", &none, offers(11, 22, "lights::Glows"))
+        .expect("the first offer");
+    r.register("lamps", &none, offers(12, 22, "lights::Glows"))
+        .expect("another unit");
+    r.register("dims", &none, offers(11, 23, "lights::Dims"))
+        .expect("another trait");
+    // Built against another shape of the trait, so found by another id.
+    let why = r
+        .register("flames", &none, offers(11, 99, "lights::Glows"))
+        .expect_err("a second offer");
+    assert!(
+        why.contains("`flames`") && why.contains("`wicks`") && why.contains("`lights::Glows`"),
+        "{why}"
+    );
+    assert_eq!(r.index("flames"), None, "it isn't loaded");
+    assert_eq!(r.offers(22), [(0, 11), (1, 12)]);
+}
+
 /// A mod that hears a trait's event names the trait's mod, which may be itself or
 /// one that never raises it: the router checks neither, and hands the event to it
 /// by the trait's id, whichever mod raised it.

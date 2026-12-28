@@ -1,0 +1,39 @@
+// A glue mod offers a trait for another mod's unit (`extend candles.Candle: Glows`):
+// `world.all(Glows)` finds the candle through it, a call runs the glue's function,
+// `self` the candle by its `pub` surface, and a function the glue leaves out runs
+// the trait's default, whose bare calls reach the glue's own.
+// run: call lights::Panel.total
+// mod lights
+pub trait Glows {
+    fn brightness() -> int acts
+    fn grow(by: int) -> int acts
+    fn twice() -> int acts => brightness() * 2
+}
+
+pub actor Panel: Glows {
+    fn brightness() -> int acts => 1
+    fn grow(by: int) -> int acts => by
+
+    fn total() -> int {
+        var sum = 0
+        for g in world.all(Glows) {
+            print("glowing at {g.brightness()}, twice {g.twice()}, grown to {g.grow(by: 4)}")
+            sum += g.brightness()
+        }
+        return sum
+    }
+}
+// mod candles
+pub actor Candle {
+    pub var wax = 3
+
+    pub fn add(more: int) -> int {
+        wax += more
+        return wax
+    }
+}
+// mod wicks uses lights, candles
+extend candles.Candle: Glows {
+    fn brightness() -> int acts => self.wax * 10
+    fn grow(by: int) -> int acts => self.add(more: by)
+}

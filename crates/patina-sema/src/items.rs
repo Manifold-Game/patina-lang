@@ -3489,9 +3489,12 @@ fn top_level(
 /// functions run on, `self` the block as a search finds it (its type and its
 /// `.position`) [the owner's decision, 2026-12-05]. A name no dependency gives a
 /// `pub` unit or block is P0424, and the mod's own unit or block type
-/// offers its traits where it is declared.
+/// offers its traits where it is declared. A trait the mod already offers for that
+/// unit, in this `extend` or another of any file, is P0402, as on a type of its own.
 pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
+    // What the mod offers so far: the dependency's unit, and the trait.
+    let mut offered: Vec<(usize, u16)> = Vec::new();
     for gi in 0..units.len() {
         let Some(glue) = units[gi].glue_for.clone() else {
             continue;
@@ -3564,6 +3567,7 @@ pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                 continue;
             }
         };
+        let target = found.or(per_handle).expect("one was found");
         let c = &mut units[gi];
         c.holder = Holder::Extend(ty);
         for f in &mut c.fns {
@@ -3573,7 +3577,25 @@ pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
         }
         for (t, at) in &glue.traits {
             match prelude.trait_named(t) {
-                Some(i) => c.offers.push((i, *at)),
+                Some(i) => {
+                    if offered.contains(&(target, i)) {
+                        out.push((
+                            file.clone(),
+                            Diagnostic::error(
+                                "P0402",
+                                *at,
+                                format!("this mod already offers `{t}` for `{}`", glue.name),
+                            )
+                            .help("write the trait's functions together, in one `extend`"),
+                        ));
+                    }
+                    offered.push((target, i));
+                    // A second `extend` keeps its offer: its functions are still the
+                    // trait's, and no second error is said of them.
+                    if c.offers.iter().all(|(have, _)| *have != i) {
+                        c.offers.push((i, *at));
+                    }
+                }
                 None => {
                     c.unknown_offers = true;
                     out.push((
@@ -3734,10 +3756,19 @@ pub fn check_mod(
         .iter()
         .filter(|c| !c.runs() && c.holder.self_ty().is_some())
         .collect();
+    // Every block type a glue mod extends has one `self` type, so its key tells
+    // them apart.
+    let block = |c: &UnitSig| c.glue_for.as_ref().and_then(|g| g.handle_key.clone());
+    let same_type =
+        |a: &UnitSig, b: &UnitSig| a.holder.self_ty() == b.holder.self_ty() && block(a) == block(b);
+    // One trait offered for one type twice: [`glue_targets`] said so of the trait.
+    let same_offer = |a: &UnitSig, b: &UnitSig| {
+        is_glue(a) && (a.offers.iter()).any(|(t, _)| b.offers.iter().any(|(o, _)| o == t))
+    };
     for (i, later) in holders.iter().enumerate() {
         for f in &later.fns {
             let first = holders[..i].iter().find_map(|h| {
-                (h.holder.self_ty() == later.holder.self_ty())
+                (same_type(h, later) && !same_offer(h, later))
                     .then(|| h.func(&f.name).map(|(_, g)| (h, g)))
                     .flatten()
             });

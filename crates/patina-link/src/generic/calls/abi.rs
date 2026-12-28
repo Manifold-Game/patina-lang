@@ -131,6 +131,9 @@ struct Serving {
     /// A struct's function, served by the struct's mod: the struct's type, whose
     /// fields, their length first, come before the call's arguments.
     fields: Option<Ty>,
+    /// A glue mod's function, offered for a dependency's unit: its `self` is that
+    /// unit on the handle the call is about, passed before the call's arguments.
+    glue: bool,
 }
 
 impl CallAbi<'_> {
@@ -236,7 +239,7 @@ impl CallAbi<'_> {
                     }
                     Holder::Struct(_) => {}
                     _ => t.offers.push(Offer {
-                        unit: super::offer_id(self.prelude, self.mod_id, &u.name),
+                        unit: self.offer_of(u),
                         find,
                         trait_key: super::trait_key(self.prelude, tr),
                     }),
@@ -317,16 +320,35 @@ impl CallAbi<'_> {
         Ok(b.finish())
     }
 
-    /// The offer of the mod's own unit `u` ([`super::offer_id`]).
+    /// The offer of unit `u` ([`super::offer_id`]): of the mod's own unit, or, for a
+    /// glue mod's `extend dep.Unit: Trait`, of the dependency's unit it names, so a
+    /// thing found through the glue is the same value as one its own mod makes.
     fn offer_of(&self, u: &UnitSig) -> u64 {
-        super::offer_id(self.prelude, self.mod_id, &u.name)
+        // The whole mod's index: the dependencies' units come after the mod's own.
+        let dep = match u.holder {
+            Holder::Extend(Ty::Remote(ci)) if patina_sema::items::is_glue(u) => usize::from(ci)
+                .checked_sub(self.units.len())
+                .and_then(|i| self.foreign.get(i)),
+            _ => None,
+        };
+        match dep {
+            Some(d) => {
+                let module = d.foreign.as_deref().unwrap_or(self.mod_id);
+                super::offer_id(self.prelude, module, &d.name)
+            }
+            None => super::offer_id(self.prelude, self.mod_id, &u.name),
+        }
     }
 
     /// The mod's own units that offer trait `t`'s function `method`: each unit's
-    /// offer ([`super::offer_id`]) and its function's qualified name.
-    pub(super) fn own_offers(&self, t: u16, method: &str) -> Vec<(u64, String)> {
+    /// offer ([`super::offer_id`]) and its function's qualified name. `glue` asks for
+    /// the glue's instead ([`patina_sema::items::is_glue`]): what the mod offers for a
+    /// dependency's unit, whose functions hold nothing on the carrier and take that
+    /// unit as their `self`.
+    pub(super) fn own_offers(&self, t: u16, method: &str, glue: bool) -> Vec<(u64, String)> {
         self.units
             .iter()
+            .filter(|u| patina_sema::items::is_glue(u) == glue)
             .filter(|u| u.offers.iter().any(|(x, _)| *x == t))
             .filter_map(|u| {
                 let (_, f) = u.func(method)?;
@@ -380,7 +402,9 @@ impl CallAbi<'_> {
         );
         let (handle, id, offer) = (b.param(0), b.param(shape.id()), b.param(shape.offer()));
         let args: Vec<Local> = (shape.width()..params.len()).map(|i| b.param(i)).collect();
-        for (unit, q) in self.own_offers(t, method) {
+        let own = (self.own_offers(t, method, false).into_iter()).map(|o| (o, false));
+        let glue = (self.own_offers(t, method, true).into_iter()).map(|o| (o, true));
+        for ((unit, q), glue) in own.chain(glue) {
             let f = m
                 .function(&q)
                 .ok_or_else(|| format!("`{q}` has no body in the module"))?;
@@ -391,6 +415,15 @@ impl CallAbi<'_> {
             }
             let is = b.bin64(BinOp::Eq, l(offer), i64c(unit as i64));
             let (callee, mut call_args) = match self.own {
+                // A glue's function has no frame on the thing's handle to go to: it
+                // is called straight, the dependency's unit its `self`.
+                OwnOffers::Remote if glue => {
+                    (q.clone(), vec![i32c(0), l(handle), l(id), l(handle), l(id)])
+                }
+                OwnOffers::Direct(ctx) if glue => (
+                    q.clone(),
+                    vec![Operand::Global(ctx), l(handle), l(id), l(handle), l(id)],
+                ),
                 OwnOffers::Remote => (format!("{REMOTE}{q}"), vec![l(handle), l(id)]),
                 OwnOffers::Direct(ctx) => (q.clone(), vec![Operand::Global(ctx), l(handle), l(id)]),
             };
@@ -577,6 +610,8 @@ impl CallAbi<'_> {
         let own: Vec<u64> = self
             .units
             .iter()
+            // A glue's function touches no frame of the mod's.
+            .filter(|u| !patina_sema::items::is_glue(u))
             .filter(|u| u.offers.iter().any(|(x, _)| *x == t))
             .map(|u| self.offer_of(u))
             .collect();
@@ -738,6 +773,7 @@ impl CallAbi<'_> {
                     params,
                     default: false,
                     fields: None,
+                    glue: false,
                 });
             }
             let fields = match u.holder {
@@ -773,6 +809,7 @@ impl CallAbi<'_> {
                         params,
                         default: false,
                         fields,
+                        glue: patina_sema::items::is_glue(u),
                     });
                 }
             }
@@ -827,6 +864,7 @@ impl CallAbi<'_> {
                 params,
                 default: true,
                 fields: None,
+                glue: false,
             });
         }
         out
@@ -858,6 +896,7 @@ impl CallAbi<'_> {
             params: c.params.clone(),
             default: false,
             fields: None,
+            glue: false,
         });
         for s in self.serving(m).into_iter().chain(owned) {
             let results = m
@@ -880,6 +919,9 @@ impl CallAbi<'_> {
                 // its `self`, decoded as a trait value of it is.
                 if let Some(ty) = s.fields {
                     call_args.extend(struct_fields(b, ty, p).into_iter().map(l));
+                }
+                if s.glue {
+                    call_args.extend([l(handle), l(handle)]);
                 }
                 for ty in &s.params {
                     let outs: Vec<Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();

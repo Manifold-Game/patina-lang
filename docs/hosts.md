@@ -954,7 +954,12 @@ registers each mod's table with the dependencies its manifest declares
 
 - a call into a mod the manifest doesn't declare;
 - a required dependency that isn't loaded (an optional one is asked with `if mod`);
-- a function the callee doesn't serve, or serves with another signature.
+- a function the callee doesn't serve, or serves with another signature;
+- a trait offered for a unit that a mod loaded before it already offers the trait for.
+  A glue mod's `extend dep.Unit: Trait` is an `offer` line under the dependency's
+  unit's offer, so two glue mods, or a glue mod and the unit's own, are told apart by
+  nothing but their mods. The whole trait is compared, by its key, so two mods that
+  write different functions of it and leave the rest to its defaults clash too.
 
 A call runs the callee's function in a run of its own, on the same store: its frames
 made, the function called, and, when it returns, what it raised heard, its persisted

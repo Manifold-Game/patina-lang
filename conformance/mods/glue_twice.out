@@ -1,0 +1,1 @@
+! refused: `flames` and `wicks` both offer `lights::Glows` for one unit: a unit offers a trait once, and `wicks` was loaded first
