@@ -2359,8 +2359,13 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             continue;
         }
         // What it says it offers [X3]. A trait's events are the offerer's own.
+        let qualified = comp.item.traits_qualified();
         for t in traits.iter().copied() {
-            match cx.prelude.trait_named(&t.text).map(usize::from) {
+            let by = (qualified.iter())
+                .find(|(_, x)| x.range == t.range)
+                .and_then(|(q, _)| *q);
+            let found = cx.prelude.trait_written(file, by, &t.text);
+            match found.map(usize::from) {
                 Some(i) if sig.offers.iter().any(|(have, _)| *have == i as u16) => {
                     out.diagnostics.push(Diagnostic::error(
                         "P0402",
@@ -3037,7 +3042,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         let Some(name) = path.last().copied() else {
             continue;
         };
-        let holder = match cx.prelude.ty(&name.text) {
+        let holder = match cx.prelude.extended_type(file, &path).map(|(_, ty)| ty) {
             Some(ty @ (Ty::Host(_) | Ty::Struct(_))) => Holder::Extend(ty),
             // No type: a dependency's unit, which a glue mod extends, found for
             // the whole mod by [`glue_targets`] [X3; crossmod-1 G]. Every block that
@@ -3104,8 +3109,20 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         }
     }
     for (name, holder, members, glue) in holders {
+        // A type's functions are held under the name the mod holds the type under, so
+        // two mods' types of one name have a holder each [X1].
+        let held = match (holder, &glue) {
+            (Holder::Extend(_), None) => (sf.extends())
+                .find(|e| e.path().last().is_some_and(|n| n.range == name.range))
+                .and_then(|e| {
+                    cx.prelude
+                        .extended_type(file, &e.path())
+                        .map(|(n, _)| n.to_string())
+                }),
+            _ => None,
+        };
         let mut sig = UnitSig {
-            name: name.text.clone(),
+            name: held.unwrap_or_else(|| name.text.clone()),
             name_range: name.range,
             file: file.to_string(),
             vars: Vec::new(),
@@ -3287,6 +3304,12 @@ pub const FREE_NAMES: &[&str] = &[
     "ln",
     "pow",
     "sqrt",
+];
+
+/// Those of [`FREE_NAMES`] that work out a value from what they are given and nothing else.
+pub const COMPUTES: &[&str] = &[
+    "max", "min", "round", "floor", "ceil", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+    "exp", "ln", "pow", "sqrt",
 ];
 
 /// The functions and constants written at the top of file `file`, as one holder
@@ -3567,8 +3590,45 @@ pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
                 continue;
             }
         };
+        // Functions added to a dependency's unit are called by nothing but the trait's
+        // that the same `extend` offers.
+        if glue.traits.is_empty() {
+            let of = (units[found.or(per_handle).expect("one was found")]
+                .foreign
+                .clone())
+            .unwrap_or_default();
+            out.push((
+                file,
+                Diagnostic::error(
+                    "P0424",
+                    glue.at,
+                    format!(
+                        "`{0}` is `{of}`'s: an `extend` of it offers a trait, and this one offers none",
+                        glue.name
+                    ),
+                )
+                .help(format!(
+                    "offer one (`extend {}.{}: Trait {{ … }}`), or write a top-level function and give it what it reads",
+                    of.replace('-', "_"),
+                    glue.name
+                )),
+            ));
+            continue;
+        }
         let target = found.or(per_handle).expect("one was found");
+        // Held under the name the mod holds the dependency's under (`candles.Candle`
+        // when another has a `Candle` too), so two mods' units of one name, or one
+        // of the mod's own, each have a holder of their own [X1].
+        let held = units[target].name.clone();
         let c = &mut units[gi];
+        if c.name != held {
+            for f in &mut c.fns {
+                if let Some(rest) = f.qualified.strip_prefix(&format!("{}.", c.name)) {
+                    f.qualified = format!("{held}.{rest}");
+                }
+            }
+            c.name = held;
+        }
         c.holder = Holder::Extend(ty);
         for f in &mut c.fns {
             if let Some(me) = f.params.first_mut().filter(|p| p.name == "self") {
@@ -3576,7 +3636,7 @@ pub fn glue_targets(prelude: &HostPrelude, units: &mut [UnitSig]) -> Vec<(String
             }
         }
         for (t, at) in &glue.traits {
-            match prelude.trait_named(t) {
+            match prelude.trait_named(prelude.type_name_in(&file, t)) {
                 Some(i) => {
                     if offered.contains(&(target, i)) {
                         out.push((
@@ -3758,9 +3818,9 @@ pub fn check_mod(
         .collect();
     // Every block type a glue mod extends has one `self` type, so its key tells
     // them apart.
-    let block = |c: &UnitSig| c.glue_for.as_ref().and_then(|g| g.handle_key.clone());
+    let glued = |c: &UnitSig| c.glue_for.as_ref().and_then(|g| g.handle_key.clone());
     let same_type =
-        |a: &UnitSig, b: &UnitSig| a.holder.self_ty() == b.holder.self_ty() && block(a) == block(b);
+        |a: &UnitSig, b: &UnitSig| a.holder.self_ty() == b.holder.self_ty() && glued(a) == glued(b);
     // One trait offered for one type twice: [`glue_targets`] said so of the trait.
     let same_offer = |a: &UnitSig, b: &UnitSig| {
         is_glue(a) && (a.offers.iter()).any(|(t, _)| b.offers.iter().any(|(o, _)| o == t))
@@ -4229,7 +4289,7 @@ fn needs_and_events(
             // reach only the mod's own parts.
             if let Some(module) = units
                 .iter()
-                .find(|x| x.name == n.unit)
+                .find(|x| x.is_attached() && x.name == n.unit)
                 .and_then(|x| x.foreign.as_deref())
             {
                 if c.local_side.is_some() || c.is(KindClass::PerHandle) {
@@ -4308,6 +4368,15 @@ fn needs_and_events(
                 ));
                 continue;
             }
+            // A trait's event, on a host that carries no raise back to a handler.
+            if owner_trait(owner).is_some()
+                && prelude.limits.lacks(crate::limits::Lack::Events)
+                && let Some(d) =
+                    crate::limits::refusal(crate::limits::Lack::Events, h.event_range, &h.event)
+            {
+                out.push((c.file.clone(), d));
+                continue;
+            }
             // A placed thing that carries none of the mod's units, nor a
             // dependency's [K2d], has no events to hear.
             if let Some(i) = h.source
@@ -4341,11 +4410,10 @@ fn needs_and_events(
                 continue;
             };
             if of.events.iter().any(|e| e.name == *event) {
-                // A host that tells a mod only its own events refuses another's.
-                if of.foreign.is_some()
-                    && prelude.limits.lacks(crate::limits::Lack::ModEvents)
+                // A host that carries no raise back to a handler refuses the handler.
+                if prelude.limits.lacks(crate::limits::Lack::Events)
                     && let Some(d) = crate::limits::refusal(
-                        crate::limits::Lack::ModEvents,
+                        crate::limits::Lack::Events,
                         h.event_range,
                         &format!("{owner}.{event}"),
                     )
@@ -4551,7 +4619,32 @@ fn check_offers(
                 ) + if tf.acts { " acts" } else { "" };
                 // Code, as it is written: `engine.Body` for the engine's hidden type.
                 let want = crate::diag::as_code(&want);
+                // A default of the same name from another of its traits: neither
+                // answers for both, so the offerer writes the one that does.
+                let other = s.traits.iter().find(|&&o| {
+                    o > t
+                        && prelude.traits.get(o as usize).is_some_and(|o| {
+                            o.fns.iter().any(|f| f.has_default && f.name == tf.name)
+                        })
+                });
                 match found {
+                    None if tf.has_default && other.is_some() => {
+                        let other = prelude.trait_name(*other.expect("the other trait"));
+                        let d = Diagnostic::error(
+                            "P0425",
+                            s.at,
+                            format!(
+                                "`{}` offers `{tname}` and `{other}`, which each give a `{}` of their own, so it needs its own",
+                                s.name, tf.name
+                            ),
+                        )
+                        .help(format!("add `{want} {{ … }}` to `{}`", s.name));
+                        let d = match crate::trait_stub::edit(files, s.file, s.at, &want) {
+                            Some((at, text)) => d.fix(format!("Add `{}`", tf.name), at, text),
+                            None => d,
+                        };
+                        out.push((s.file.to_string(), d));
+                    }
                     None if tf.has_default => {}
                     None => {
                         let d = Diagnostic::error(
@@ -4765,10 +4858,9 @@ pub(crate) fn trait_fn_sig(
         name_range: at,
         public: false,
         internal: false,
-        params: me
-            .into_iter()
-            .chain(tf.params.iter().cloned())
-            .map(|(n, ty)| HandlerParam {
+        params: (me.into_iter().map(|p| (p, None)))
+            .chain((tf.params.iter().cloned()).zip(tf.defaults.iter().cloned()))
+            .map(|((n, ty), default)| HandlerParam {
                 name: n,
                 name_range: at,
                 label: None,
@@ -4777,7 +4869,7 @@ pub(crate) fn trait_fn_sig(
                 with: Vec::new(),
                 with_at: at.end,
                 with_ranges: Vec::new(),
-                default: None,
+                default,
                 held: None,
             })
             .collect(),
@@ -4914,7 +5006,16 @@ pub fn trait_waits(prelude: &HostPrelude, units: &[UnitSig]) -> Vec<(String, Dia
 
 /// A type's name with the prelude's names, for messages.
 pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
-    struct N<'a>(&'a HostPrelude);
+    type_name_with(prelude, &[], ty)
+}
+
+/// [`type_name`], a conserved type's name read from `conserved`, the mod's own in order.
+pub(crate) fn type_name_with(
+    prelude: &HostPrelude,
+    conserved: &[(String, TextRange, String)],
+    ty: Ty,
+) -> String {
+    struct N<'a>(&'a HostPrelude, &'a [(String, TextRange, String)]);
     impl crate::ty::Names for N<'_> {
         fn host_type_name(&self, id: u16) -> String {
             self.0.type_name(id)
@@ -4925,8 +5026,9 @@ pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
         fn unit_name(&self, _: u16) -> String {
             "?".into()
         }
-        fn conserved_name(&self, _: u16) -> String {
-            "?".into()
+        fn conserved_name(&self, id: u16) -> String {
+            let named = self.1.get(usize::from(id));
+            named.map_or_else(|| "?".into(), |(name, ..)| name.clone())
         }
         fn trait_name(&self, id: u16) -> String {
             self.0.trait_name(id)
@@ -4938,7 +5040,7 @@ pub fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
             crate::diag::host_named(self.0.words().host(), name)
         }
     }
-    ty.name(&N(prelude))
+    ty.name(&N(prelude, conserved))
 }
 
 pub(crate) fn capitalize(s: &str) -> String {
@@ -4965,6 +5067,12 @@ fn type_name_check(kind: &str, name: &SyntaxToken, diags: &mut Vec<Diagnostic>) 
         .help("start it with a capital letter: only values, fields and functions start with a small one")
         .fix(format!("rename it `{fixed}`"), name.range, fixed),
     );
+}
+
+/// Whether the fix of error `code` writes a declared name another way, so that its uses
+/// are to follow it.
+pub fn respells(code: &str) -> bool {
+    matches!(code.strip_prefix("P0"), Some("401" | "405"))
 }
 
 /// A value's name starts with a small letter [C8]: a var, a setting, a function, a
@@ -5071,10 +5179,13 @@ fn var_sig(
     local_side: bool,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<VarSig> {
-    if broken(v.syntax()) {
-        return var_sig_in(v, members, cx, local_side, &mut Vec::new());
-    }
-    var_sig_in(v, members, cx, local_side, diags)
+    let mut sig = if broken(v.syntax()) {
+        var_sig_in(v, members, cx, local_side, &mut Vec::new())
+    } else {
+        var_sig_in(v, members, cx, local_side, diags)
+    }?;
+    sig.persist |= crate::limits::kept_with_conserved(&cx.prelude.limits, sig.ty);
+    Some(sig)
 }
 
 fn var_sig_in(
@@ -5274,8 +5385,21 @@ fn var_sig_in(
                 base: Some(base),
                 name: Some(n),
             } => {
-                matches!(base.kind(), ExprKind::Name(t) if cx.conserved.get(a as usize) == Some(&t.text))
-                    && n.text == "zero"
+                // As its type names it: bare, or by its mod (`beltworks.Coins.zero`).
+                let held = match base.kind() {
+                    ExprKind::Name(t) => cx.prelude.type_name_in(cx.file, &t.text),
+                    ExprKind::Field {
+                        base: Some(q),
+                        name: Some(t),
+                    } => match q.kind() {
+                        ExprKind::Name(q) => {
+                            cx.prelude.type_of_mod(cx.prelude.mod_id(&q.text), &t.text)
+                        }
+                        _ => "",
+                    },
+                    _ => "",
+                };
+                n.text == "zero" && cx.prelude.conserved_kind(held) == Some(a)
             }
             _ => false,
         });
@@ -5363,7 +5487,7 @@ fn var_sig_in(
         }
         (None, Some((value, vty, range))) => {
             if vty == Ty::None {
-                let held = put_in(members, &name.text, false, cx.prelude);
+                let held = put_in(members, &name.text, false, cx.prelude, cx.file);
                 diags.push(
                     Diagnostic::error(
                         "P0412",
@@ -5479,8 +5603,22 @@ fn lasting(prelude: &HostPrelude, ty: Ty) -> Lasting {
     }
 }
 
+/// Whether `ty` is or holds an enum with a unique value in a case: a var keeps none,
+/// since the cell a unique value is kept in is named by its place, and a case's
+/// value is there only while the case is.
+fn holds_unique_case(ty: Ty) -> bool {
+    match ty {
+        Ty::Payload(_) => ty.is_unique(),
+        Ty::Opt(t) | Ty::List(t) => holds_unique_case(*t),
+        Ty::Map(kv) => holds_unique_case(kv.0) || holds_unique_case(kv.1),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_unique_case(*t)),
+        _ => false,
+    }
+}
+
 fn var_type_ok(ty: Ty) -> bool {
     match ty {
+        t if holds_unique_case(t) => false,
         Ty::Int
         | Ty::Bool
         | Ty::Str
@@ -5739,7 +5877,7 @@ fn var_init(
         let mut item = want.and_then(Ty::item);
         let mut out = Vec::new();
         for x in items {
-            match written(x, item, cx.prelude, diags) {
+            match written(x, item, cx.prelude, cx.file, diags) {
                 Written::Value(c, ty, range) => {
                     let to = *item.get_or_insert(ty);
                     match fit(c, ty, to) {
@@ -5776,7 +5914,7 @@ fn var_init(
             }
         }
         let Some(item) = item else {
-            let held = put_in(members, var, true, cx.prelude);
+            let held = put_in(members, var, true, cx.prelude, cx.file);
             diags.push(
                 Diagnostic::error(
                     "P0412",
@@ -5794,7 +5932,7 @@ fn var_init(
         };
         return Some((Const::List(out), Ty::list(item), e.range()));
     }
-    match written(e, want, cx.prelude, diags) {
+    match written(e, want, cx.prelude, cx.file, diags) {
         Written::Value(c, ty, range) => Some((c, ty, range)),
         Written::Reported => None,
         Written::BareCase(case, case_range) => {
@@ -5870,7 +6008,13 @@ fn var_init(
 /// What the unit's code puts in the var `var` (`best = 3`), or adds to it when
 /// `list` (`items.add("rope")`), when that is a value written out: its type's
 /// name, for P0412's help.
-fn put_in(members: &[Member<'_>], var: &str, list: bool, prelude: &HostPrelude) -> Option<String> {
+fn put_in(
+    members: &[Member<'_>],
+    var: &str,
+    list: bool,
+    prelude: &HostPrelude,
+    file: &str,
+) -> Option<String> {
     let is_var = |e: Option<ast::Expr<'_>>| matches!(e.map(|e| e.kind()), Some(ExprKind::Name(n)) if n.text == var);
     for m in members {
         let node = match m {
@@ -5908,7 +6052,7 @@ fn put_in(members: &[Member<'_>], var: &str, list: bool, prelude: &HostPrelude) 
                 a.value()
             };
             let Some(value) = value else { continue };
-            if let Written::Value(_, ty, _) = written(value, None, prelude, &mut Vec::new())
+            if let Written::Value(_, ty, _) = written(value, None, prelude, file, &mut Vec::new())
                 && ty != Ty::None
             {
                 return Some(type_name(prelude, ty));
@@ -5961,6 +6105,7 @@ pub(crate) fn written(
     e: ast::Expr<'_>,
     want: Option<Ty>,
     prelude: &HostPrelude,
+    file: &str,
     diags: &mut Vec<Diagnostic>,
 ) -> Written {
     let unknown_case = |en: &str, cases: &[String], case: &SyntaxToken| {
@@ -5979,7 +6124,7 @@ pub(crate) fn written(
         d
     };
     match e.kind() {
-        ExprKind::Paren(Some(inner)) => written(inner, want, prelude, diags),
+        ExprKind::Paren(Some(inner)) => written(inner, want, prelude, file, diags),
         ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => Written::Not,
         ExprKind::Literal(t) if !fixed_text(t, diags) => Written::Reported,
         // Text with `{…}` written here: nothing fills them in (P0479).
@@ -6017,7 +6162,7 @@ pub(crate) fn written(
                     }
                 };
             }
-            match written(inner, want, prelude, diags) {
+            match written(inner, want, prelude, file, diags) {
                 Written::Value(Const::Float(b), ty, _) => {
                     Written::Value(Const::float(-f64::from_bits(b)), ty, e.range())
                 }
@@ -6063,7 +6208,7 @@ pub(crate) fn written(
             base: Some(base),
             name: Some(case),
         } => {
-            let (en, found) = match enum_named(base, prelude, diags) {
+            let (en, found) = match enum_named(base, prelude, file, diags) {
                 Ok(found) => found,
                 Err(w) => return w,
             };
@@ -6094,7 +6239,7 @@ pub(crate) fn written(
         ExprKind::Call {
             callee: Some(callee),
             args,
-        } => written_case(callee, &args, e.range(), want, prelude, diags),
+        } => written_case(callee, &args, e.range(), want, prelude, file, diags),
         ExprKind::DotCase(Some(case)) => match want.map(|t| t.inner().unwrap_or(t)) {
             Some(Ty::Enum(id)) => {
                 let en = &prelude.enums[id as usize];
@@ -6121,14 +6266,15 @@ pub(crate) fn written(
 /// The type an enum's name written before a case names: `Style`, `engine.Style` or
 /// `beltworks.Speed`, the enum named bare or by its mod [X1; the owner's decision,
 /// 2026-12-04]: its name, and its type when there is one. `Err` is what the value
-/// written is when it names none.
+/// written is when it names none. A bare name is what file `file` means by it.
 fn enum_named<'a>(
     base: ast::Expr<'a>,
     prelude: &HostPrelude,
+    file: &str,
     diags: &mut Vec<Diagnostic>,
 ) -> Result<(&'a SyntaxToken, Option<Ty>), Written> {
     match base.kind() {
-        ExprKind::Name(en) => Ok((en, prelude.ty(&en.text))),
+        ExprKind::Name(en) => Ok((en, prelude.ty(prelude.type_name_in(file, &en.text)))),
         ExprKind::Field {
             base: Some(q),
             name: Some(en),
@@ -6167,6 +6313,7 @@ fn written_case(
     range: TextRange,
     want: Option<Ty>,
     prelude: &HostPrelude,
+    file: &str,
     diags: &mut Vec<Diagnostic>,
 ) -> Written {
     let (ty, case) = match callee.kind() {
@@ -6177,7 +6324,7 @@ fn written_case(
         ExprKind::Field {
             base: Some(base),
             name: Some(case),
-        } => match enum_named(base, prelude, diags) {
+        } => match enum_named(base, prelude, file, diags) {
             Ok((_, Some(ty @ Ty::Payload(_)))) => (ty, case),
             Ok(_) => return Written::Not,
             Err(w) => return w,
@@ -6265,7 +6412,7 @@ fn written_case(
             ok = false;
             continue;
         };
-        match case_value_written(v, *fty, field, prelude, diags) {
+        match case_value_written(v, *fty, field, prelude, file, diags) {
             Some(c) => given[at] = Some(c),
             None => ok = false,
         }
@@ -6301,6 +6448,7 @@ fn case_value_written(
     want: Ty,
     field: &str,
     prelude: &HostPrelude,
+    file: &str,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Const> {
     if want.is_float_vector()
@@ -6331,6 +6479,7 @@ fn case_value_written(
                 Ty::Distance,
                 PLACE_AXES[at],
                 prelude,
+                file,
                 diags,
             )?);
         }
@@ -6348,7 +6497,7 @@ fn case_value_written(
         }
         return Some(Const::Struct(out));
     }
-    match written(v, Some(want), prelude, diags) {
+    match written(v, Some(want), prelude, file, diags) {
         Written::Value(c, vty, range) => match fit(c, vty, want) {
             Some((c, _)) => Some(c),
             None => {
@@ -6711,7 +6860,10 @@ fn setting_sig_in(
     if declared.is_none() && s.ty().is_some_and(|t| t.is_list()) {
         return None;
     }
-    let with: Vec<(String, TextRange)> = s.ty().map(|t| cx.prelude.with_of(t)).unwrap_or_default();
+    let with: Vec<(String, TextRange)> = s
+        .ty()
+        .map(|t| cx.prelude.with_of(cx.file, t))
+        .unwrap_or_default();
     // A setting that points at a placed thing starts unset: the creator picks it in
     // the viewport (`let hill: Zone`) [M1].
     if let Some(ty) = declared
@@ -6807,6 +6959,23 @@ fn setting_sig_in(
             }
         },
     };
+    if ty == Ty::None {
+        diags.push(
+            Diagnostic::error(
+                "P0412",
+                e.range(),
+                format!(
+                    "`{}` starts as `none`, so say what it holds otherwise",
+                    name.text
+                ),
+            )
+            .help(format!(
+                "give it a type, `let {}: Type? = none`, with `Type` what it holds when it isn't `none`, such as `int`",
+                name.text
+            )),
+        );
+        return None;
+    }
     let init_text = cx
         .src
         .get(e.range().start as usize..e.range().end as usize)
@@ -6860,7 +7029,7 @@ fn range_type(
     // A missing end is the parser's error already.
     let (low_e, high_e) = (r.low()?, r.high()?);
     let end = |e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>| -> Option<(Const, Ty)> {
-        match written(e, None, cx.prelude, diags) {
+        match written(e, None, cx.prelude, cx.file, diags) {
             Written::Value(c, ty, _) if range_kind(ty) => Some((c, ty)),
             Written::Reported => None,
             _ => {
@@ -7148,7 +7317,7 @@ fn setting_value(
             }
             Some((Const::Asset(key), ty, false))
         }
-        _ => match written(e, want, cx.prelude, diags) {
+        _ => match written(e, want, cx.prelude, cx.file, diags) {
             Written::Value(c, ty, _) => {
                 let zero = c == Const::Int(0) || c == Const::float(0.0);
                 Some((c, ty, matches!(ty, Ty::Int | Ty::Float) && !zero))
@@ -7544,7 +7713,7 @@ fn field_setting_value(
     if let Ty::Struct(_) = want {
         return struct_setting(v, want, field, cx, diags);
     }
-    match written(v, Some(want), cx.prelude, diags) {
+    match written(v, Some(want), cx.prelude, cx.file, diags) {
         Written::Value(c, vty, range) => match fit(c, vty, want) {
             Some((c, _)) => Some(c),
             None => {
@@ -8199,7 +8368,9 @@ pub fn imports_of(
             .iter()
             .any(|(dm, dn, _)| *dm == id && *dn == n.text);
         let held = prelude.type_of_mod(&id, &n.text);
-        let ty = prelude.ty(held).is_some() && prelude.mod_of(held) == id;
+        // The types are declared after: one of a dependency's is in scope unless the
+        // host's own has the name.
+        let ty = prelude.ty(held).is_none();
         if !unit && !ty {
             // A type of its that the mod's own, the engine's or another dependency's
             // name keeps out of scope, or a block or an amount.
@@ -8521,7 +8692,7 @@ fn fn_sig(
                 .ty()
                 .map(|t| {
                     cx.prelude
-                        .with_of(t.item().unwrap_or(t))
+                        .with_of(cx.file, t.item().unwrap_or(t))
                         .into_iter()
                         .map(|(w, _)| w)
                         .collect()
@@ -8532,7 +8703,7 @@ fn fn_sig(
                 .ty()
                 .map(|t| {
                     cx.prelude
-                        .with_of(t.item().unwrap_or(t))
+                        .with_of(cx.file, t.item().unwrap_or(t))
                         .into_iter()
                         .map(|(_, r)| r)
                         .collect()
@@ -8542,7 +8713,9 @@ fn fn_sig(
             // (`in_group: string = ""`), filled in at the call, in this mod and in a
             // dependent alike (its surface writes the default) [base-lib-3; was
             // P0911].
-            default: p.default().and_then(|d| param_default(d, ty, cx, diags)),
+            default: p
+                .default()
+                .and_then(|d| param_default(d, ty, cx.prelude, cx.file, diags)),
             held,
         });
     }
@@ -8561,6 +8734,23 @@ fn fn_sig(
             f.fails().map_or(name.range, |t| t.range()),
             "a function fails with an enum of reasons",
         ));
+    }
+    // A failed call is undone, so what it took is its caller's again: a reason that
+    // carried it back would make two of it [A2, A6].
+    if let Some(e) = fails
+        && e.is_unique()
+    {
+        diags.push(
+            Diagnostic::error(
+                "P0702",
+                f.fails().map_or(name.range, |t| t.range()),
+                format!(
+                    "a function can't fail with {}, which holds something one of a kind",
+                    a_type(cx.prelude, e)
+                ),
+            )
+            .help("a call that fails is undone, so its caller still has what it gave: leave it out of the reason"),
+        );
     }
     // The amount its body mints: `Coins.mint(`.
     let mints = code.and_then(|b| {
@@ -8966,12 +9156,24 @@ fn handler_sig(
                 filter: written.filter(|t| t.is_narrowed()),
                 with: p
                     .ty()
-                    .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
+                    .map(|t| {
+                        cx.prelude
+                            .with_of(cx.file, t)
+                            .into_iter()
+                            .map(|(w, _)| w)
+                            .collect()
+                    })
                     .unwrap_or_default(),
                 with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
                 with_ranges: p
                     .ty()
-                    .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
+                    .map(|t| {
+                        cx.prelude
+                            .with_of(cx.file, t)
+                            .into_iter()
+                            .map(|(_, r)| r)
+                            .collect()
+                    })
                     .unwrap_or_default(),
                 default: None,
                 held: None,
@@ -9144,12 +9346,24 @@ fn handler_sig(
         let base = ep.ty;
         let with: Vec<String> = p
             .ty()
-            .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
+            .map(|t| {
+                cx.prelude
+                    .with_of(cx.file, t)
+                    .into_iter()
+                    .map(|(w, _)| w)
+                    .collect()
+            })
             .unwrap_or_default();
         let with_at = p.ty().map_or(pname.range.end, |t| t.range().end);
         let with_ranges: Vec<TextRange> = p
             .ty()
-            .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
+            .map(|t| {
+                cx.prelude
+                    .with_of(cx.file, t)
+                    .into_iter()
+                    .map(|(_, r)| r)
+                    .collect()
+            })
             .unwrap_or_default();
         // The type as written, its `?` with it: a value the event may not have is
         // written `T?` (`on killed(kind: Archetype?)`).
@@ -9320,7 +9534,7 @@ fn call_default(
         Ty::Opt(t) => *t,
         t => t,
     };
-    match written(d, Some(ty), cx.prelude, diags) {
+    match written(d, Some(ty), cx.prelude, cx.file, diags) {
         Written::Value(c, t, _) if t == ty || t == inner || (t == Ty::None && ty != inner) => {
             Some(c)
         }
@@ -9343,10 +9557,11 @@ fn call_default(
 /// before any code runs, as a var's start and a setting's default are (P0409). It is
 /// filled in at the call, in the mod and in a dependent. A request's default is
 /// [`call_default`]'s (P0512).
-fn param_default(
+pub(crate) fn param_default(
     d: ast::Expr<'_>,
     ty: Ty,
-    cx: &ItemCx<'_>,
+    prelude: &HostPrelude,
+    file: &str,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Const> {
     let inner = match ty {
@@ -9364,7 +9579,11 @@ fn param_default(
         );
         return None;
     }
-    match written(d, Some(ty), cx.prelude, diags) {
+    match written(d, Some(ty), prelude, file, diags) {
+        // A whole number written out is that float, as anywhere one is wanted [B8].
+        Written::Value(Const::Int(n), Ty::Int, _) if inner == Ty::Float => {
+            Some(Const::float(n as f64))
+        }
         Written::Value(c, t, _) if t == ty || t == inner || (t == Ty::None && ty != inner) => {
             Some(c)
         }
@@ -9376,7 +9595,7 @@ fn param_default(
                     d.range(),
                     format!(
                         "a parameter's default is {} written out",
-                        a_type(cx.prelude, ty)
+                        a_type(prelude, ty)
                     ),
                 )
                 .help("write the value itself, such as `0`, `true`, `\"\"` or `0s`"),
@@ -9510,12 +9729,24 @@ fn call_sig(
             filter: None,
             with: p
                 .ty()
-                .map(|t| cx.prelude.with_of(t).into_iter().map(|(w, _)| w).collect())
+                .map(|t| {
+                    cx.prelude
+                        .with_of(cx.file, t)
+                        .into_iter()
+                        .map(|(w, _)| w)
+                        .collect()
+                })
                 .unwrap_or_default(),
             with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
             with_ranges: p
                 .ty()
-                .map(|t| cx.prelude.with_of(t).into_iter().map(|(_, r)| r).collect())
+                .map(|t| {
+                    cx.prelude
+                        .with_of(cx.file, t)
+                        .into_iter()
+                        .map(|(_, r)| r)
+                        .collect()
+                })
                 .unwrap_or_default(),
             default,
             held: None,
@@ -9561,27 +9792,68 @@ pub fn closest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>) -> Opt
     let mut best: Option<(usize, &str)> = None;
     for c in candidates {
         let d = distance(word, c);
-        if d <= 2.max(word.len() / 3) && best.is_none_or(|(b, _)| d < b) {
+        // More than half of a short word changed is another word: `nil` isn't `n`.
+        let near = d <= 2.max(word.len() / 3) && 2 * d <= word.len().max(c.len());
+        if near && best.is_none_or(|(b, _)| d < b) {
             best = Some((d, c));
         }
     }
     best.map(|(_, c)| c)
 }
 
+/// A name another language gives something Patina writes otherwise, met where a value
+/// is wanted: what it is written as, when a word stands for it, and how to say it.
+pub(crate) fn other_languages_name(word: &str) -> Option<(&'static str, &'static str)> {
+    Some(match word {
+        "null" | "nil" | "None" | "undefined" | "NULL" => {
+            ("none", "a value that isn't there is `none`")
+        }
+        "True" | "TRUE" => ("true", "it is written `true`"),
+        "False" | "FALSE" => ("false", "it is written `false`"),
+        _ => return None,
+    })
+}
+
+/// A function another language gives every program, which Patina writes otherwise: how.
+pub(crate) fn other_languages_fn(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "not" => "write `!` before what it turns round: `!a`",
+        "len" | "length" | "size" | "count" => {
+            "a string's length is `s.length`, and how many a list or a map holds is `xs.count`"
+        }
+        "str" | "string" | "tostring" | "to_string" => {
+            "a value becomes text inside a string: `\"{n}\"`"
+        }
+        "int" => "a float becomes a whole number with `round(x)`, `floor(x)` or `ceil(x)`",
+        "float" => "a whole number is taken as a float wherever one is wanted",
+        "range" => "a range is `0 until n`, or `1..n` with its end",
+        "clamp" => "keep `x` from `low` to `high` with `min(max(x, low), high)`",
+        "sleep" | "delay" => "code waits where it stands: `wait 2s`",
+        "println" | "printf" | "echo" | "log" => "a line for the log is `print(\"…\")`",
+        _ => return None,
+    })
+}
+
+/// How many letters are changed, added, left out, or swapped with the one beside them
+/// between `a` and `b`.
 fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
+    // Three rows of the table: the row above the last one is what a swap comes from.
+    let mut above: Vec<usize> = Vec::new();
+    let mut last: Vec<usize> = (0..=b.len()).collect();
     for i in 1..=a.len() {
-        let mut prev = row[0];
-        row[0] = i;
+        let mut row = vec![i];
         for j in 1..=b.len() {
-            let cur = row[j];
-            row[j] = (row[j] + 1)
+            let mut d = (last[j] + 1)
                 .min(row[j - 1] + 1)
-                .min(prev + usize::from(a[i - 1] != b[j - 1]));
-            prev = cur;
+                .min(last[j - 1] + usize::from(a[i - 1] != b[j - 1]));
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d = d.min(above[j - 2] + 1);
+            }
+            row.push(d);
         }
+        above = std::mem::replace(&mut last, row);
     }
-    row[b.len()]
+    last[b.len()]
 }

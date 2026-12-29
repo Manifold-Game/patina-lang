@@ -1,0 +1,20 @@
+tick 1
+the counter hears 1
+the divider hears 1
+10
+the log hears 1
+done at 1
+logged 1
+tick 2
+the counter hears 2
+undone: the divider hears 2
+the log hears 2
+done at 2
+logged 2
+! fault in Divider.counter.ticked: scripts/t.pta:30: `div` by zero
+store Counter--version = 1
+store Counter.ticks = 2
+store Divider--version = 1
+store Divider.heard = 1
+store Log--version = 1
+store Log.last = 2

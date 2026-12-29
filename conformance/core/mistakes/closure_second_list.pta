@@ -1,0 +1,10 @@
+// A closure kept in a `let` is checked with each list it is given.
+
+actor Sums {
+    fn go() -> int {
+        let next = x => x + 1
+        let numbers = [1, 2].map(next)
+        let words = ["a", "b"].map(next)
+        return numbers.count + words.count
+    }
+}

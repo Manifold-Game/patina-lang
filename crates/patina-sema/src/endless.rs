@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 
 use crate::diag::Diagnostic;
 use crate::items::{Audience, UnitSig};
-use crate::thir::{ExprKind, LocalId, Node, Place, Stmt, TypedBody, walk};
+use crate::thir::{ExprKind, LocalId, Node, Place, Stmt, TypedBody, changes, walk};
 use crate::ty::Ty;
 use patina_syntax::TextRange;
 
@@ -38,12 +38,8 @@ pub fn check(units: &[UnitSig], bodies: &[BodyIn<'_>]) -> Vec<Diagnostic> {
     let mut written: BTreeSet<(usize, usize)> = BTreeSet::new();
     for b in bodies {
         walk(&b.body.stmts, &mut |n| {
-            if let Node::Stmt(Stmt::Assign {
-                place: Place::Var(i),
-                ..
-            }) = n
-            {
-                written.insert((b.unit, *i));
+            if let Some(Place::Var(i)) = changes(&n) {
+                written.insert((b.unit, i));
             }
             true
         });
@@ -126,14 +122,13 @@ fn stuck(
     let mut waits = false;
     let mut leaves = false;
     walk(body, &mut |n| {
+        if matches!(changes(&n), Some(Place::Local(id)) if locals.contains(&id)) {
+            leaves = true;
+        }
         match n {
             Node::Stmt(Stmt::Return { .. } | Stmt::Fail { .. } | Stmt::Break { .. }) => {
                 leaves = true
             }
-            Node::Stmt(Stmt::Assign {
-                place: Place::Local(id),
-                ..
-            }) if locals.contains(id) => leaves = true,
             Node::Stmt(_) => {}
             Node::Expr(e) => match &e.kind {
                 ExprKind::Wait(_) => waits = true,

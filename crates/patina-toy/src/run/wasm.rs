@@ -16,9 +16,9 @@
 //! `mods.call` is routed by the [`Router`] to the instance that serves it, whose
 //! `serve` runs inside the call; `mods.loaded` and `mods.things` are the router's
 //! answers. A call back into a mod that is running traps, and so does the caller.
-//! What a run sends past its mod waits in the [`Outbox`] until the outermost run
-//! ends: an event (`mods.raise`) then goes to each mod that hears it, through its
-//! `hear`; an answer to a paused call (`tasks.send`) to each mod that listens for
+//! What a run sends waits in the [`Outbox`] until the outermost run
+//! ends: an event (`mods.raise`) then goes to each handler that hears it, through its
+//! mod's `hear`; an answer to a paused call (`tasks.send`) to each mod that listens for
 //! its key (`tasks.listen`), through its `deliver`.
 //!
 //! The module begins and ends each run's transaction itself
@@ -76,10 +76,14 @@ struct Host {
     wakes: Vec<i64>,
     router: Router,
     mods: Vec<Exports>,
+    /// Each mod's module, and its spare instances: each runs a struct's function while
+    /// the mod is running ([`Router::enter_routed`]).
+    modules: Vec<Module>,
+    spares: Vec<Vec<Exports>>,
     /// The toy's seeded draw (`random.draw`).
     dice: super::stage::Dice,
-    /// The toy's ledger, and what each mod's cells are named by in it
-    /// ([`Ledger::cell`]).
+    /// The toy's ledger, and what each mod's cells in it, and its `saved` vars' keys in
+    /// the store, are named by ([`Ledger::cell`]).
     ledger: Ledger,
     prefixes: Vec<String>,
     /// What the runs sent past their mods, until the outermost run ends.
@@ -214,12 +218,19 @@ fn serve_routed(
     let n = args.len() as i32;
     let (unit, function) = (routed.unit as i64, routed.function as i64);
     let target = routed.module;
-    c.data_mut()
+    let spare = c
+        .data_mut()
         .router
-        .enter(target, handle as u64)
+        .enter_routed(routed, handle as u64)
         .map_err(refused)?;
-    states::keep_entered(&mut *c, target).map_err(refused)?;
-    let t = c.data().mods[target].clone();
+    let t = match spare {
+        0 => {
+            states::keep_entered(&mut *c, target).map_err(refused)?;
+            c.data().mods[target].clone()
+        }
+        n => spare_instance(c, target, n).map_err(refused)?,
+    };
+    let kept = (spare > 0).then(|| c.data().kept_aside());
     let serve = t
         .serve
         .ok_or_else(|| refused("the mod serves no calls".into()))?;
@@ -228,6 +239,9 @@ fn serve_routed(
         .write(&mut *c, at as u32 as usize, &args)
         .map_err(|e| refused(format!("the call's bytes: {e}")))?;
     let area = serve.call(&mut *c, (unit, function, handle, at, n))?;
+    if let Some(kept) = kept {
+        c.data_mut().put_aside_back(kept);
+    }
     c.data_mut().router.leave();
     let mut words = [0u8; 12];
     t.memory
@@ -248,6 +262,38 @@ fn serve_routed(
         .write(&mut *c, ret as u32 as usize, &area)
         .map_err(|e| refused(format!("`call`'s return area: {e}")))
 }
+
+/// Mod `m`'s `n`th spare instance, made when it is first needed.
+fn spare_instance(c: &mut Caller<'_, Host>, m: usize, n: usize) -> Result<Exports, String> {
+    while c.data().spares[m].len() < n {
+        let (engine, module) = (c.engine().clone(), c.data().modules[m].clone());
+        let made = instance_of(&engine, &module, m, &mut *c)?;
+        c.data_mut().spares[m].push(made);
+    }
+    Ok(c.data().spares[m][n - 1].clone())
+}
+
+impl Host {
+    /// What a run on a spare instance could write of its mod's: the store, the mods'
+    /// wakes, and what they listen for.
+    fn kept_aside(&self) -> Aside {
+        (
+            self.store.clone(),
+            self.wakes.clone(),
+            self.listening.clone(),
+        )
+    }
+
+    /// Nothing a run on a spare instance saved is kept.
+    fn put_aside_back(&mut self, (store, wakes, listening): Aside) {
+        self.store = store;
+        self.wakes = wakes;
+        self.listening = listening;
+    }
+}
+
+/// [`Host::kept_aside`]'s.
+type Aside = (crate::run::store::Store, Vec<i64>, Vec<Vec<u64>>);
 
 /// `mods.things`: every unit that offers the trait, on the toy's one carrier
 /// (handle 0); none on another handle.
@@ -302,14 +348,21 @@ fn give_option(c: &mut Caller<'_, Host>, v: Option<u32>, ret: i32) -> Result<(),
         .map_err(|e| refused(format!("an option's return area: {e}")))
 }
 
-/// Mod `i`'s cell `cell`, as the toy's ledger names it.
+/// The name the toy keeps mod `i`'s `cell` under: a cell of the ledger's, or a
+/// `saved` var's key of the store's.
 fn cell(c: &Caller<'_, Host>, i: usize, p: i32, n: i32) -> Result<String, wasmi::Error> {
     Ok(Ledger::cell(&c.data().prefixes[i], &text(c, p, n)?))
 }
 
-/// A spent held value traps the run.
-fn spent(e: super::ledger::Spent) -> wasmi::Error {
-    refused(e.to_string())
+/// What the ledger refuses traps the run, saying why.
+fn answered<T>(
+    c: &mut Caller<'_, Host>,
+    r: Result<T, super::ledger::Refused>,
+) -> Result<T, wasmi::Error> {
+    r.map_err(|e| {
+        c.data_mut().fault = Some(e.to_string());
+        refused(e.to_string())
+    })
 }
 
 /// The toy's transactions' and ledger's imports for mod `i` ([`super::ledger`]).
@@ -351,7 +404,8 @@ fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors:
         "put",
         move |mut c: Caller<'_, Host>, _handle: i64, p: i32, n: i32, held: i32| {
             let key = cell(&c, i, p, n)?;
-            c.data_mut().ledger.put(&key, held as u32).map_err(spent)
+            let r = c.data_mut().ledger.put(&key, held as u32);
+            answered(&mut c, r)
         },
     )?;
     linker.func_wrap(
@@ -366,11 +420,8 @@ fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors:
         LEDGER,
         "split",
         |mut c: Caller<'_, Host>, held: i32, count: i64, ret: i32| {
-            let part = c
-                .data_mut()
-                .ledger
-                .split(held as u32, count)
-                .map_err(spent)?;
+            let r = c.data_mut().ledger.split(held as u32, count);
+            let part = answered(&mut c, r)?;
             give_option(&mut c, part, ret)
         },
     )?;
@@ -378,22 +429,26 @@ fn link_ledger(linker: &mut Linker<Host>, i: usize) -> Result<(), wasmi::errors:
         LEDGER,
         "merge",
         |mut c: Caller<'_, Host>, into: i32, other: i32| {
-            c.data_mut()
-                .ledger
-                .merge(into as u32, other as u32)
-                .map_err(spent)
+            let r = c.data_mut().ledger.merge(into as u32, other as u32);
+            answered(&mut c, r)
         },
     )?;
     linker.func_wrap(
         LEDGER,
         "burn",
         |mut c: Caller<'_, Host>, held: i32, _reason: i32, _n: i32| {
-            c.data_mut().ledger.burn(held as u32).map_err(spent)
+            let r = c.data_mut().ledger.burn(held as u32);
+            answered(&mut c, r)
         },
     )?;
-    linker.func_wrap(LEDGER, "held-value", |c: Caller<'_, Host>, held: i32| {
-        c.data().ledger.held_value(held as u32).map_err(spent)
-    })?;
+    linker.func_wrap(
+        LEDGER,
+        "held-value",
+        |mut c: Caller<'_, Host>, held: i32| {
+            let r = c.data().ledger.held_value(held as u32);
+            answered(&mut c, r)
+        },
+    )?;
     Ok(())
 }
 
@@ -423,7 +478,7 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
                 let m = h.router.innermost().map_or(0, |(m, _)| m);
                 let site = (known != 0).then_some(site as u32);
                 let said = h.sites.get(m).map_or(why.clone(), |s| s.say(site, &why));
-                h.fault = Some(said);
+                h.fault = Some(h.router.said_by(m, said));
                 Ok(())
             },
         )
@@ -463,8 +518,8 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         .func_wrap(
             STORE,
             "load",
-            |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
-                let key = text(&c, p, n)?;
+            move |mut c: Caller<'_, Host>, p: i32, n: i32, ret: i32| {
+                let key = cell(&c, i, p, n)?;
                 let mut area = [0u8; 12];
                 if let Some(bytes) = super::store::load(&c.data().store, &key) {
                     let at = give(&mut c, &bytes, 1)?;
@@ -482,8 +537,8 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
         .func_wrap(
             STORE,
             "save",
-            |mut c: Caller<'_, Host>, p: i32, n: i32, vp: i32, vn: i32| {
-                let key = text(&c, p, n)?;
+            move |mut c: Caller<'_, Host>, p: i32, n: i32, vp: i32, vn: i32| {
+                let key = cell(&c, i, p, n)?;
                 let value = bytes(&c, vp, vn)?;
                 super::store::save(&mut c.data_mut().store, &key, value);
                 Ok(())
@@ -648,43 +703,91 @@ fn linker(engine: &Engine, i: usize) -> Result<Linker<Host>, String> {
     Ok(linker)
 }
 
+/// The most a run may do before it is stopped as one that never ends, in wasmi's fuel
+/// (about one for each instruction): a few seconds of work.
+const FUEL: u64 = 2_000_000_000;
+
+/// The engine a project runs in: each run's work is counted ([`FUEL`]), and calls nest
+/// ten times deeper than wasmi's own limit of 1,000, which a function that walks a list
+/// by calling itself reaches.
+fn engine() -> Engine {
+    let mut c = wasmi::Config::default();
+    c.consume_fuel(true);
+    c.set_max_recursion_depth(10_000);
+    c.set_max_stack_height(16 << 20);
+    Engine::new(&c)
+}
+
+/// Why a run stopped when its module said nothing: `e`, and how many bytes of memory the
+/// module had then. `None` when `e` says no more than that it stopped.
+fn unsaid(e: &wasmi::Error, memory: usize) -> Option<String> {
+    use wasmi::TrapCode as T;
+    let why = match e.as_trap_code() {
+        Some(T::StackOverflow) => super::TOO_DEEP,
+        Some(T::OutOfFuel) => super::TOO_LONG,
+        // The allocator traps when no more memory is to be had, which is at 2 GiB.
+        Some(T::UnreachableCodeReached | T::MemoryOutOfBounds) if memory >= super::LOTS => {
+            super::TOO_BIG
+        }
+        Some(_) => return None,
+        None => return Some(e.to_string()),
+    };
+    Some(why.to_string())
+}
+
 /// Each of `cores` instantiated in a fresh store holding `host`.
 fn instantiate(engine: &Engine, cores: &[Vec<u8>], host: Host) -> Result<Store<Host>, String> {
     let mut st = Store::new(engine, host);
+    // What the host itself asks of a module (its memory, its state) is no run, and is
+    // not counted.
+    st.set_fuel(u64::MAX).map_err(|e| e.to_string())?;
     for (i, core) in cores.iter().enumerate() {
         let module =
             Module::new(engine, core).map_err(|e| format!("wasmi refuses the module: {e}"))?;
-        let instance = linker(engine, i)?
-            .instantiate_and_start(&mut st, &module)
-            .map_err(|e| format!("instantiating: {e}"))?;
-        let memory = instance
-            .get_memory(&st, "memory")
-            .ok_or("the module exports no memory")?;
-        let export = |name: &str| {
-            instance
-                .get_func(&st, name)
-                .ok_or_else(|| format!("the module exports no `{name}`"))
-        };
-        let typed = |e: wasmi::Error| format!("an export's type: {e}");
-        let serve = match instance.get_func(&st, "serve") {
-            Some(f) => Some(f.typed(&st).map_err(typed)?),
-            None => None,
-        };
-        let exports = Exports {
-            memory,
-            run: export("run")?.typed(&st).map_err(typed)?,
-            resume: export("resume")?.typed(&st).map_err(typed)?,
-            fire: export("fire")?.typed(&st).map_err(typed)?,
-            hear: export("hear")?.typed(&st).map_err(typed)?,
-            deliver: export("deliver")?.typed(&st).map_err(typed)?,
-            serve,
-            save_state: export("save-state")?.typed(&st).map_err(typed)?,
-            load_state: export("load-state")?.typed(&st).map_err(typed)?,
-            realloc: export("cabi_realloc")?.typed(&st).map_err(typed)?,
-        };
-        st.data_mut().mods.push(exports);
+        let exports = instance_of(engine, &module, i, &mut st)?;
+        let h = st.data_mut();
+        h.mods.push(exports);
+        h.modules.push(module);
+        h.spares.push(Vec::new());
     }
     Ok(st)
+}
+
+/// An instance of mod `i`'s `module` in the store `st`.
+fn instance_of(
+    engine: &Engine,
+    module: &Module,
+    i: usize,
+    mut st: impl wasmi::AsContextMut<Data = Host>,
+) -> Result<Exports, String> {
+    let instance = linker(engine, i)?
+        .instantiate_and_start(&mut st, module)
+        .map_err(|e| format!("instantiating: {e}"))?;
+    let memory = instance
+        .get_memory(&st, "memory")
+        .ok_or("the module exports no memory")?;
+    let export = |name: &str| {
+        instance
+            .get_func(&st, name)
+            .ok_or_else(|| format!("the module exports no `{name}`"))
+    };
+    let typed = |e: wasmi::Error| format!("an export's type: {e}");
+    let serve = match instance.get_func(&st, "serve") {
+        Some(f) => Some(f.typed(&st).map_err(typed)?),
+        None => None,
+    };
+    Ok(Exports {
+        memory,
+        run: export("run")?.typed(&st).map_err(typed)?,
+        resume: export("resume")?.typed(&st).map_err(typed)?,
+        fire: export("fire")?.typed(&st).map_err(typed)?,
+        hear: export("hear")?.typed(&st).map_err(typed)?,
+        deliver: export("deliver")?.typed(&st).map_err(typed)?,
+        serve,
+        save_state: export("save-state")?.typed(&st).map_err(typed)?,
+        load_state: export("load-state")?.typed(&st).map_err(typed)?,
+        realloc: export("cabi_realloc")?.typed(&st).map_err(typed)?,
+    })
 }
 
 impl Wasm {
@@ -708,7 +811,7 @@ impl Wasm {
         router: Router,
         store: crate::run::store::Store,
     ) -> Result<Wasm, String> {
-        let engine = Engine::default();
+        let engine = engine();
         let cores: Vec<Vec<u8>> = mods.iter().map(|(_, c)| c.clone()).collect();
         let host = Host {
             lines: Vec::new(),
@@ -719,6 +822,8 @@ impl Wasm {
             wakes: vec![-1; mods.len()],
             router,
             mods: Vec::new(),
+            modules: Vec::new(),
+            spares: Vec::new(),
             dice: super::stage::Dice::default(),
             ledger: Ledger::default(),
             prefixes: mods.iter().map(|(id, _)| id.clone()).collect(),
@@ -777,24 +882,45 @@ impl Wasm {
         f: impl FnOnce(&mut Store<Host>, &Exports) -> Result<T, wasmi::Error>,
     ) -> Result<T, Stop> {
         let e = self.store.data().mods[m].clone();
+        let (printed, sent) = (
+            self.store.data().lines.len(),
+            self.store.data().outbox.len(),
+        );
         let router = &mut self.store.data_mut().router;
         router.clear();
         router.enter(m, 0).map_err(Stop::Broken)?;
+        let fuel =
+            |st: &mut Store<Host>, n| (st.set_fuel(n)).map_err(|e| Stop::Broken(e.to_string()));
+        fuel(&mut self.store, FUEL)?;
         let r = f(&mut self.store, &e);
+        fuel(&mut self.store, u64::MAX)?;
+        if let Err(e) = &r
+            && self.store.data().fault.is_none()
+        {
+            let mods = self.store.data().mods.clone();
+            let most = (mods.iter())
+                .map(|x| x.memory.data_size(&self.store))
+                .max()
+                .unwrap_or(0);
+            self.store.data_mut().fault = unsaid(e, most);
+        }
         self.store.data_mut().router.clear();
         if r.is_err() {
             self.store.data_mut().ledger.abort();
             if let Some(undo) = self.store.data_mut().entered.abort() {
                 states::put_back(&mut self.store, undo).map_err(Stop::Broken)?;
             }
-            self.store.data_mut().outbox.drop_all();
+            let h = self.store.data_mut();
+            h.outbox.truncate(sent);
+            crate::run::mark_undone(&mut h.lines[printed..]);
         }
         r.map_err(|_| Stop::Fault)
     }
 
     /// Everything the runs sent, handed on in order, each delivery a run of its
-    /// own whose sends join the queue: an event to the `hear` of every mod that
+    /// own whose sends join the queue: an event to the `hear` of each handler that
     /// hears it, an answer to the `deliver` of every mod that listens for its key.
+    /// One that faults undoes itself alone, and the rest is still handed on.
     fn hand_on(&mut self) -> Result<(), Stop> {
         while let Some(sent) = self.store.data_mut().outbox.take_next() {
             match sent {
@@ -804,14 +930,12 @@ impl Wasm {
                     handle,
                     payload,
                 } => {
-                    for m in self.store.data().router.hearers(event) {
-                        if m == from {
-                            continue;
-                        }
-                        let (p, n) = self.put(m, &payload).map_err(Stop::Broken)?;
-                        self.one_run(m, |st, e| {
-                            e.hear.call(st, (event as i64, handle as i64, p, n))
-                        })?;
+                    for h in self.store.data().router.hearers(from, event) {
+                        let (p, n) = self.put(h.module, &payload).map_err(Stop::Broken)?;
+                        let r = self.one_run(h.module, |st, e| {
+                            (e.hear).call(st, (h.handler as i64, handle as i64, p, n))
+                        });
+                        self.delivered(&h.by, r)?;
                     }
                 }
                 Sent::Answer { key, payload } => {
@@ -820,12 +944,24 @@ impl Wasm {
                             continue;
                         }
                         let (p, n) = self.put(m, &payload).map_err(Stop::Broken)?;
-                        self.one_run(m, |st, e| e.deliver.call(st, (key as i64, p, n)))?;
+                        let r = self.one_run(m, |st, e| e.deliver.call(st, (key as i64, p, n)));
+                        self.delivered("a waiting call's answer", r)?;
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// A delivery to `by` ended: a fault kept beside the others'.
+    fn delivered(&mut self, by: &str, r: Result<(), Stop>) -> Result<(), Stop> {
+        if r == Err(Stop::Fault) {
+            let h = self.store.data_mut();
+            let why = h.fault.take();
+            h.outbox.faulted(by, why);
+            return Ok(());
+        }
+        r
     }
 
     /// `bytes` in mod `m`'s memory ([`states::put`]).
@@ -852,6 +988,8 @@ impl Wasm {
             wakes: vec![-1; cores.len()],
             router: old.router.clone(),
             mods: Vec::new(),
+            modules: Vec::new(),
+            spares: Vec::new(),
             dice: old.dice.clone(),
             ledger: old.ledger.clone(),
             prefixes: old.prefixes.clone(),
@@ -970,6 +1108,10 @@ impl Tier for Wasm {
         self.store.data_mut().fault.take()
     }
 
+    fn take_faulted(&mut self) -> Vec<String> {
+        self.store.data_mut().outbox.take_faults()
+    }
+
     fn store(&self) -> crate::run::store::Store {
         self.store.data().store.clone()
     }
@@ -978,3 +1120,7 @@ impl Tier for Wasm {
         self.store.data().ledger.cells()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/src/run/wasm_test.rs"]
+mod tests;

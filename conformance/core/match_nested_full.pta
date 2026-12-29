@@ -1,0 +1,35 @@
+// run: call Sorter.go
+// Arms that look inside a case's values cover the case between them, with no `else`:
+// each kind of `.one`, and of `.two` in both places. A `true` and a `false` cover a
+// bool the same way.
+
+enum Inner {
+    x
+    y(n: int)
+}
+
+enum Outer {
+    a
+    one(f: Inner)
+    two(f: Inner, g: Inner)
+    flag(on: bool, n: int)
+}
+
+actor Sorter {
+    fn kind(e: Outer) -> int => match e {
+        .a => 1
+        .one(.x) => 2
+        .one(.y(n)) => n
+        .two(.x, .x) => 3
+        .two(.x, .y(_)) => 4
+        .two(.y(_), _) => 5
+        .flag(true, _) => 6
+        .flag(false, n) => n
+    }
+
+    fn go() {
+        print("{kind(.a)} {kind(.one(.x))} {kind(.one(.y(9)))}")
+        print("{kind(.two(.x, g: .x))} {kind(.two(.x, g: .y(1)))} {kind(.two(.y(1), g: .x))}")
+        print("{kind(.flag(true, n: 8))} {kind(.flag(false, n: 8))}")
+    }
+}

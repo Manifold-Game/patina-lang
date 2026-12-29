@@ -1,0 +1,1 @@
+16:20 P0706 `cut()` would vanish here: only its `left` is read, and it's never given to anyone.

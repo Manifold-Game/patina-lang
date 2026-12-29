@@ -28,7 +28,7 @@
 //! | P0984 | a unit on another carrier: a call or var of it, or asking whether a carrier has it (`?`, `with`) | the call's name, or what asks |
 //! | P0984 | a call onto another carrier's unit whose code starts a task or emits, on a host that runs it inside the caller's run | the call's name |
 //! | P0984 | `if mod`, on a host that doesn't say which mods are loaded | the mod's name |
-//! | P0984 | a handler of another mod's event, on a host that tells a mod only its own | the event |
+//! | P0984 | a handler of an event a unit raises, the mod's own or another mod's, on a host that carries none back to a handler | the event |
 //! | P0984 | a struct that leaves a dependency's trait's function to its default, on a host that carries no struct to another mod (the generic backend's without `guest.mods.call-struct`) | the struct's name |
 //! | P0985 | a var whose value the backend can't keep between runs (a unique value, without a ledger) | the var |
 //! | P0986 | an `upgrade(old)`, once nothing else is wrong with it | the `upgrade` |
@@ -136,9 +136,11 @@ pub enum Lack {
     /// Finding what offers a trait (P0989): `world.all(Opens)`, `other.Opens?`. The
     /// host lists no mod's offers (the generic backend's `guest.mods.things`).
     FindingByTrait,
-    /// Hearing another mod's event (P0984): `on vault.paid(…)` where `vault` is a
-    /// dependency's unit. The host tells a mod only the events its own units raise.
-    ModEvents,
+    /// Hearing an event a unit raises (P0984), the mod's own (`on opened`, `on
+    /// door.opened`) or a dependency's (`on vault.paid(…)`), and one the host fires.
+    /// A handler runs in a run of its own after the run that raised its event, which
+    /// the host starts (the generic backend's `guest.mods.raise` and `hear`).
+    Events,
     /// A struct of the mod's that offers a dependency's trait and leaves one of its
     /// functions to the trait's default (P0984): the default runs in the trait's mod
     /// ([`crate::defaults`]), and the host carries no struct's value to another mod
@@ -167,9 +169,11 @@ pub enum Persisted {
 /// again. Numbers, quantities, bools, strings and enums, a host's flat values of
 /// numbers (a place), and structs, optionals, lists and maps of these. Not what
 /// stands for something only while the host runs (an entity, a thing, a host's
-/// handle, a task, a moment on its clock), nor a unique value, a function or a
-/// trait value.
-pub fn kept_in_store(ty: Ty) -> bool {
+/// handle, a task, a moment on its clock), nor a function or a trait value. On a host
+/// that keeps a ledger (`ledger`), a unique value too, where it is kept between runs
+/// ([`kept_between_runs`]): its amounts are in their cells, and the rest is plain.
+pub fn kept_in_store(ty: Ty, ledger: bool) -> bool {
+    let kept_in_store = |t: Ty| kept_in_store(t, ledger);
     if kept_flat(ty) {
         return true;
     }
@@ -190,7 +194,8 @@ pub fn kept_in_store(ty: Ty) -> bool {
         | Ty::Squared(_) => true,
         t if t.is_carrier() => false,
         Ty::Host(_) => ty.is_float_vector(),
-        Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, t)| kept_in_store(*t)),
+        Ty::Conserved(_) => ledger,
+        Ty::Struct(s) => (ledger || !s.unique) && s.fields.iter().all(|(_, t)| kept_in_store(*t)),
         Ty::Payload(p) => p
             .cases
             .iter()
@@ -199,6 +204,26 @@ pub fn kept_in_store(ty: Ty) -> bool {
         Ty::Map(kv) => kept_in_store(kv.0) && kept_in_store(kv.1),
         _ => false,
     }
+}
+
+/// Whether a var of type `ty` is persisted without a modifier to say so, on a host
+/// whose limits are `limits`: a map whose values keep amounts, where the host's store
+/// keeps the vars a modifier marks ([`Persisted::Values`]). The amounts are in the
+/// host's ledger, each in the cell of its entry's key (`Bank.boxes/7`), and the ledger
+/// outlives a release: without its keys, what they hold would be in no var's hands.
+pub fn kept_with_conserved(limits: &Limits, ty: Ty) -> bool {
+    fn holds_conserved(ty: Ty) -> bool {
+        match ty {
+            Ty::Conserved(_) => true,
+            Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_conserved(*t)),
+            _ => false,
+        }
+    }
+    limits.persisted == Persisted::Values
+        && !limits.lacks(Lack::KeptUnique)
+        && matches!(ty, Ty::Map(kv) if holds_conserved(kv.1))
+        && kept_between_runs(ty, true)
+        && kept_in_store(ty, true)
 }
 
 /// Whether nothing of unit `unit` outlives a release on a host whose limits are
@@ -417,12 +442,12 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             format!("{what}, whose default runs in the trait's mod, and this host carries no struct's value to another mod"),
         )
         .help("write the function in the struct, or offer the trait from a unit, whose thing the host carries"),
-        Lack::ModEvents => Diagnostic::error(
+        Lack::Events => Diagnostic::error(
             "P0984",
             at,
-            format!("`{what}` is another mod's event, and this host tells a mod only the events its own code raises"),
+            format!("this host runs no handlers of events, so nothing would hear `{what}`"),
         )
-        .help("call a function of your own mod from the other mod's code, or have its function give back what happened"),
+        .help("call the function that should run instead of raising an event"),
         Lack::FindingByTrait => Diagnostic::error(
             "P0989",
             at,
@@ -661,7 +686,8 @@ pub fn check_mod(
         .map_or("persist", |(w, _)| w.as_str());
     for u in units.iter().filter(|u| u.foreign.is_none()) {
         for v in &u.vars {
-            if let Some(d) = var_refusal(limits, persist_word, u, v) {
+            let ty = crate::items::type_name_with(prelude, conserved, v.ty);
+            if let Some(d) = var_refusal(limits, persist_word, u, v, &ty) {
                 out.push((u.file.clone(), d));
             }
         }
@@ -691,12 +717,14 @@ pub fn check_mod(
 }
 
 /// What the host refuses of var `v` of unit `u`: a value it can't keep between runs
-/// (P0985), else a persisted var of a type it doesn't keep (P0987).
+/// (P0985), else a persisted var of a type it doesn't keep (P0987). `ty` is its type's
+/// name.
 fn var_refusal(
     limits: &Limits,
     persist_word: &str,
     u: &UnitSig,
     v: &crate::items::VarSig,
+    ty: &str,
 ) -> Option<Diagnostic> {
     if v.ty.is_error() {
         return None;
@@ -713,7 +741,7 @@ fn var_refusal(
                 v.name_range,
                 format!(
                     "`{}` would keep a unique value as `{}`, and this host's ledger keeps one only as a var's own value or a map's value",
-                    v.name, v.ty
+                    v.name, ty
                 ),
             )
             .help("keep it in a var of its own type, or in a map by a key (`[int: T]`)")
@@ -723,7 +751,7 @@ fn var_refusal(
                 v.name_range,
                 format!(
                     "`{}` would keep a unique value (its type is `{}`), and this host can't keep one between runs",
-                    v.name, v.ty
+                    v.name, ty
                 ),
             )
             .help("hold the unique value in a local while a run uses it, and keep its plain fields in the var")
@@ -733,7 +761,7 @@ fn var_refusal(
                 v.name_range,
                 format!(
                     "this host can't keep a var of type `{}` between runs: it keeps numbers, quantities, bools, strings, enums, structs, entities, optionals, lists and maps of these, and its handles and points",
-                    v.ty
+                    ty
                 ),
             )
         };
@@ -744,13 +772,13 @@ fn var_refusal(
     }
     let message = match limits.persisted {
         Persisted::Any => return None,
-        Persisted::Values if kept_in_store(v.ty) => return None,
+        Persisted::Values if kept_in_store(v.ty, ledger) => return None,
         Persisted::Nothing => format!(
             "`{}.{}` is marked `{persist_word}`, and this host has no store to keep it in",
             u.name, v.name
         ),
         Persisted::Values => {
-            let ty = a(&v.ty.to_string());
+            let ty = a(ty);
             let (article, ty) = ty.split_once(' ').unwrap_or(("a", &ty));
             format!(
                 "`{}.{}` is marked `{persist_word}`, and this host's store can't keep {article} `{ty}`: it keeps numbers, quantities, bools, strings and enums, and structs, optionals, lists and maps of them",

@@ -1,0 +1,65 @@
+// A map read out of where it is kept is a copy, from wherever it was read: a change to
+// it leaves the place it came from as it was.
+// run: call Bags.go
+
+struct Kit {
+    m: [string: int]
+}
+
+actor Bags {
+    var bags: [string: [string: int]] = [:]
+    var list: [[string: int]] = []
+    var kits: [Kit] = []
+
+    fn seen(what: string, m: [string: int]) {
+        print("{what}: {m["gold"] ?? -1} of {m.count}")
+    }
+
+    fn go() {
+        bags["a"] = ["gold": 5]
+        list = [["gold": 5], ["gold": 6]]
+        let spare: [string: int]? = ["gold": 5]
+        kits = [Kit(m: ["gold": 5])]
+
+        var a = bags["a"] ?? [:]
+        a["gold"] = 99
+        var b = bags["a", or: [:]]
+        b["silver"] = 1
+        seen("a map of maps", m: bags["a"] ?? [:])
+
+        var c = list[0] ?? [:]
+        c["gold"] = 99
+        var d = list.first ?? [:]
+        d["gold"] = 98
+        var e = list.last ?? [:]
+        e["gold"] = 97
+        seen("a list, first", m: list[0] ?? [:])
+        seen("a list, last", m: list[1] ?? [:])
+        for m in list {
+            var mine = m
+            mine["gold"] = 96
+        }
+        seen("a list, looped", m: list[0] ?? [:])
+
+        var f = spare ?? [:]
+        f["gold"] = 99
+        seen("an optional", m: spare ?? [:])
+
+        for k in kits {
+            var mine = k.m
+            mine["gold"] = 99
+        }
+        for k in kits { seen("a struct's field", m: k.m) }
+
+        // Two holders of what was taken out are two maps too.
+        let out = list.remove(at: 0) ?? [:]
+        var mine = out
+        mine["gold"] = 95
+        seen("taken from a list", m: out)
+        let gone = bags.remove("a") ?? [:]
+        var ours = gone
+        ours["gold"] = 95
+        seen("taken from a map", m: gone)
+        seen("changed", m: ours)
+    }
+}

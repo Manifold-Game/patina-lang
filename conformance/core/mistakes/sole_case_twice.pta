@@ -1,0 +1,24 @@
+// An enum's value holds its case's values: matched, the `sole` one is taken out of it.
+
+sole struct Key {
+    code: int
+}
+
+enum Drop {
+    key(k: Key)
+    nothing
+}
+
+actor Vault {
+    fn go() {
+        let drop: Drop = .key(Key(code: 1))
+        match drop {
+            .key(k) => k.destroy()
+            .nothing => print("nothing")
+        }
+        match drop {
+            .key(k) => k.destroy()
+            .nothing => print("nothing")
+        }
+    }
+}

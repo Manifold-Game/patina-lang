@@ -3,7 +3,8 @@
 //!
 //! A trait value is its struct's name and its bytes; a call through it works out
 //! once which of the mod's structs it is and decodes it into cells
-//! ([`patina_ir::DATA_OFFER`], [`patina_ir::DATA_DECODE`]), and a trait value's
+//! ([`patina_ir::DATA_OFFER`], [`patina_ir::DATA_DECODE`]; [`patina_ir::DATA_ENCODE`]
+//! where one is made of text or lists), and a trait value's
 //! names and bytes are the codec's ([`patina_ir::TRAIT_NAMES`],
 //! [`crate::codec::DATA_BYTES`]). None of it asks the host anything, so every host
 //! has it; what a host's own data adds (kept kinds) is its backend's.
@@ -38,9 +39,12 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
                     && !have.contains(n.as_str())
                     && (n.starts_with(patina_ir::DATA_OFFER)
                         || n.starts_with(patina_ir::DATA_DECODE)
+                        || n.starts_with(patina_ir::DATA_ENCODE)
                         || n.starts_with(patina_ir::TRAIT_NAMES)
                         || n.starts_with(patina_ir::TRAIT_KEY)
-                        || n.starts_with(codec::DATA_BYTES))
+                        || n.starts_with(codec::DATA_BYTES)
+                        || n == codec::data_time::READ
+                        || n == codec::data_time::WRITE)
                 {
                     wanted.insert(n.clone());
                 }
@@ -50,7 +54,12 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
             return Ok(());
         }
         for n in wanted {
-            let f = if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
+            let f = if n == codec::data_time::READ {
+                // A time in a trait value's struct, which is text in its bytes.
+                codec::data_time::read_fn(m)
+            } else if n == codec::data_time::WRITE {
+                codec::data_time::write_fn()
+            } else if let Some(t) = n.strip_prefix(patina_ir::DATA_OFFER) {
                 let t = trait_index(&n, t)?;
                 let offers = patina_ir::lower::trait_offers(prelude, t);
                 // Its own structs' keys too: a value of one that crossed to another
@@ -68,13 +77,17 @@ pub fn trait_fns(m: &mut Module, prelude: &HostPrelude) -> Result<(), String> {
             } else if let Some(t) = n.strip_prefix(patina_ir::TRAIT_NAMES) {
                 codec::trait_names_fn(trait_index(&n, t)?, prelude, m)
             } else {
-                let sname = &n[patina_ir::DATA_DECODE.len()..];
+                let written = n.strip_prefix(patina_ir::DATA_ENCODE);
+                let sname = written.unwrap_or(&n[patina_ir::DATA_DECODE.len()..]);
                 let s = prelude
                     .structs
                     .iter()
                     .find(|s| s.name == sname)
-                    .ok_or_else(|| format!("no struct `{sname}` to decode"))?;
-                codec::data_decoder(sname, s.ty)
+                    .ok_or_else(|| format!("no struct `{sname}` for `{n}`"))?;
+                match written {
+                    Some(_) => codec::data_encoder(sname, s.ty),
+                    None => codec::data_decoder(sname, s.ty),
+                }
             };
             m.functions.push(f);
         }

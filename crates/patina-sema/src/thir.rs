@@ -369,6 +369,9 @@ pub enum ExprKind {
     ToFloat(Box<Expr>),
     /// A value where a `T?` is wanted: it is there [F1].
     Some(Box<Expr>),
+    /// The value of a `T?` that a test before it found there: the thing an arm's
+    /// `with Trait` asks for, under the arm's name.
+    There(Box<Expr>),
     /// `value ?? default` over a `T?`: the value when it is there [F1, F11].
     OptOr {
         value: Box<Expr>,
@@ -1008,6 +1011,7 @@ impl Clone for ExprKind {
             | K::Maths(..)
             | K::ToFloat(_)
             | K::Some(_)
+            | K::There(_)
             | K::VecOp(..)
             | K::VecWith(..)
             | K::ScriptCall { .. }
@@ -1098,6 +1102,7 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::Maths(f, x) => K::Maths(*f, x.clone()),
         K::ToFloat(x) => K::ToFloat(x.clone()),
         K::Some(x) => K::Some(x.clone()),
+        K::There(x) => K::There(x.clone()),
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::VecWith(op, a, b) => K::VecWith(*op, a.clone(), b.clone()),
         K::ScriptCall { name, arg } => K::ScriptCall {
@@ -1586,6 +1591,17 @@ pub struct RaceArm {
     pub trigger: Trigger,
     pub stmts: Vec<Stmt>,
     pub value: Option<Expr>,
+}
+
+/// Whether a `wait first` has a call written before another of its arms. Such a call
+/// wins a tie with the arm after it, so the race keeps each call's place and resumes
+/// it before it knows whether it lost; a race whose one call is its last arm has
+/// nothing to keep but when that call is due.
+pub fn race_of_calls(arms: &[RaceArm]) -> bool {
+    let first = arms
+        .iter()
+        .position(|a| matches!(a.trigger, Trigger::Call(_)));
+    first.is_some_and(|i| i + 1 < arms.len())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -2112,6 +2128,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::UnitOn(a, _)
         | ExprKind::Count(a)
         | ExprKind::Some(a)
+        | ExprKind::There(a)
         | ExprKind::MapKey { key: a, .. } => ex(a),
         ExprKind::Maths(_, xs) => xs.iter().for_each(&mut *ex),
         ExprKind::ListFn { list, arg, .. } => {
@@ -2389,6 +2406,7 @@ pub fn watched_reads(e: &Expr) -> Option<Watched> {
             | K::ToFloat(_)
             | K::Count(_)
             | K::Some(_)
+            | K::There(_)
             | K::Field { .. }
             | K::VecOp(..)
             | K::VecWith(..)
@@ -2533,6 +2551,47 @@ pub fn waits_for_event(stmts: &[Stmt]) -> bool {
         !found
     });
     found
+}
+
+/// The local or var of the unit's own that `n` itself changes: an assignment, or a
+/// change to a list, a map or an amount where it is kept (`xs.add(1)`,
+/// `m.remove(k)`, `purse.merge(c)`). What a call it makes changes is not in it.
+pub fn changes(n: &Node<'_>) -> Option<Place> {
+    let e = match n {
+        Node::Stmt(Stmt::Assign { place, .. }) => return Some(*place),
+        Node::Stmt(Stmt::MapSet { var, .. }) => return Some(Place::Var(*var)),
+        Node::Stmt(_) => return None,
+        Node::Expr(e) => e,
+    };
+    let local = |e: &Expr| match &e.kind {
+        ExprKind::Local(id) => Some(Place::Local(*id)),
+        ExprKind::Var(i) => Some(Place::Var(*i)),
+        _ => None,
+    };
+    match &e.kind {
+        ExprKind::ListEdit { place, .. } => Some(*place),
+        ExprKind::ListAdd { local, .. } | ExprKind::MapPut { local, .. } => {
+            Some(Place::Local(*local))
+        }
+        ExprKind::MapKey {
+            op: MapOp::Remove,
+            var,
+            ..
+        } => Some(Place::Var(*var)),
+        ExprKind::MapAt {
+            op: MapOp::Remove,
+            home,
+            ..
+        } => match home {
+            MapHome::Local(id) => Some(Place::Local(*id)),
+            MapHome::Value(m) => local(m),
+        },
+        ExprKind::ConservedVar { op, var, .. } if *op != ConservedUse::Value => {
+            Some(Place::Var(*var))
+        }
+        ExprKind::ConservedHeld { op, target, .. } if *op != ConservedUse::Value => local(target),
+        _ => None,
+    }
 }
 
 /// Visit every statement and expression of `stmts`, each before what is inside it.
@@ -2758,9 +2817,11 @@ fn map_expr(e: &mut Expr, f: &mut dyn FnMut(Mut<'_>)) {
             map_expr(low, f);
             map_expr(high, f);
         }
-        ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::ToFloat(x) | ExprKind::Some(x) => {
-            map_expr(x, f)
-        }
+        ExprKind::Try(x)
+        | ExprKind::ToInt(_, x)
+        | ExprKind::ToFloat(x)
+        | ExprKind::Some(x)
+        | ExprKind::There(x) => map_expr(x, f),
         ExprKind::Maths(_, xs) => xs.iter_mut().for_each(|x| map_expr(x, f)),
         ExprKind::OptOr { value, default } => {
             map_expr(value, f);

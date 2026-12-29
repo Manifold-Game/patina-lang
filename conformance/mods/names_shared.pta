@@ -1,0 +1,35 @@
+// Names two mods share. A dependency's name this mod never writes clashes with nothing
+// (`Bell`, a unit in one and a struct in the other). `one.Ids` and `two.Ids` are each
+// their own mod's, for a type alias as for a struct, and a trait named by its mod in an
+// offer (`: one.Named`) is that mod's, not this mod's own `Named`.
+// run: call app::App.go
+// mod one
+pub struct Bell { y: int }
+pub type Ids = [int]
+pub enum Speed { slow }
+pub trait Named { fn name() -> string }
+pub actor Reg { pub fn named() -> int => world.all(Named).count }
+// mod two
+pub actor Bell { pub fn z() -> int => 4 }
+pub type Ids = [string]
+// mod app uses one, two
+type Speed = int
+trait Named { fn name() -> string }
+actor Theirs: one.Named { fn name() -> string => "theirs" }
+actor Own: Named { fn name() -> string => "own" }
+actor App {
+    needs r: Reg
+    var i1: one.Ids = []
+    var i2: two.Ids = []
+
+    fn go() -> int {
+        i1.add(1)
+        i2.add("a")
+        let mine: Speed = 3
+        let its: one.Speed = .slow
+        print("{i1.count + i2.count} {mine} {its}")
+        for x in world.all(Named) { print(x.name()) }
+        for x in world.all(one.Named) { print(x.name()) }
+        return r.named()
+    }
+}

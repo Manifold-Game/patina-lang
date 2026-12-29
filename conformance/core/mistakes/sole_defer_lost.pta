@@ -1,0 +1,15 @@
+// What a `defer` makes must go somewhere too.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn go() {
+        defer {
+            let k = Key(code: 1)
+            print("key {k.code}")
+        }
+        print("go")
+    }
+}

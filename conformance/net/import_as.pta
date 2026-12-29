@@ -1,0 +1,32 @@
+// run: node 1 liba::Lib, node 2 user::Reader, beats 2, call 2 user::Reader.report
+// A dependency's part under the mod's own name for it (`import … as`): after `?.`,
+// in a search, and to make a value of its enum.
+// mod liba
+pub part Lib {
+    pub var n = 0
+
+    pub fn add(k: int = 1) -> int {
+        n += k
+        return n
+    }
+}
+
+pub enum Hue {
+    red
+    blue
+}
+// mod user uses liba
+import liba.Lib as Other
+import liba.Hue as Tint
+
+part Reader {
+    fn report() -> int {
+        var total = 0
+        for e in world.all(Other) {
+            total += e.Other?.add() ?? 100
+            total += e.Other?.add(k: 5) ?? 100
+        }
+        let h = Tint.red
+        return if h == .red { total } else { 0 }
+    }
+}

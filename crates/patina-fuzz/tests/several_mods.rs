@@ -29,7 +29,7 @@ fn check(p: &Program) -> Result<(), String> {
         // Every loaded mod's state, after the plan; none after a fault, which ends a
         // plan (a component a trap went through can't be entered again), and which
         // the model never expects: the transcript shows it.
-        let read = ran.fault.is_none();
+        let read = ran.faults.is_empty();
         for (k, spec) in (mods.specs.iter().enumerate()).filter(|(_, s)| read && !s.unloaded) {
             let got = tier.run(&multi::report(k));
             t += &format!(

@@ -12,6 +12,8 @@ fn heard_through(module: &str, event: u64) -> Hears {
         signature: 7,
         name: format!("{module}::Weighs.tipped"),
         of_trait: true,
+        handler: 9,
+        by: "W.tipped".into(),
     }
 }
 
@@ -115,5 +117,9 @@ fn a_traits_event_is_heard_by_its_id_from_any_mod() {
     };
     r.register("yard", &deps, yard)
         .expect("hears a mod it doesn't depend on");
-    assert_eq!(r.hearers(id), [0, 2]);
+    // From the raising mod, whose own handlers of it hear it by its unit's event.
+    let mods: Vec<usize> = r.hearers(1, id).iter().map(|h| h.module).collect();
+    assert_eq!(mods, [0, 2]);
+    let names: Vec<String> = r.hearers(2, id).into_iter().map(|h| h.by).collect();
+    assert_eq!(names, ["shapes::W.tipped"]);
 }

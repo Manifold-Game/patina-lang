@@ -1,0 +1,47 @@
+// A handler that faults undoes its own run alone, with what it did in other mods: the
+// raising mod keeps what its run did, and every other mod's handlers still run. The
+// fault names the handler and its mod.
+// run: ticks 1
+// mod belts
+pub actor Belt {
+    saved var moved = 0
+    pub var checks = 0
+    pub event carried(load: int)
+
+    pub fn check() -> int {
+        checks += 1
+        print("belt checked {checks}")
+        return checks
+    }
+
+    on tick {
+        moved += 3
+        emit carried(load: 3)
+        emit carried(load: 4)
+    }
+
+    on carried(load: int) {
+        print("belt heard {load}, checked {checks} times")
+    }
+}
+// mod gauges uses belts
+actor Gauge {
+    needs belt: Belt
+    saved var read = 0
+
+    on belt.carried(load: int) {
+        read += load
+        print("gauge reads {read} after check {belt.check()}")
+        print("{12 div (load - 3)}")
+    }
+}
+// mod lamps uses belts
+actor Lamp {
+    needs belt: Belt
+    saved var lit = 0
+
+    on belt.carried(load: int) {
+        lit += load
+        print("lamp lit {lit}, checked {belt.checks} times")
+    }
+}

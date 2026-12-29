@@ -424,13 +424,14 @@ fn trait_sig(t: &TraitSig, s: &mut Sides) {
         let TraitFn {
             name,
             params,
+            defaults,
             ret,
             fails,
             has_default,
             acts,
             doc,
         } = f;
-        s.what(&(name, params, ret, fails, has_default, acts, doc));
+        s.what(&(name, params, defaults, ret, fails, has_default, acts, doc));
     }
 }
 
@@ -452,6 +453,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         module: _,
         deps: _,
         no_interface: _,
+        other_toolchain: _,
         optional: _,
         conserved_names: _,
         case_were: _,
@@ -510,6 +512,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         module,
         deps,
         no_interface,
+        other_toolchain,
         optional,
         conserved_names,
         case_were,
@@ -547,7 +550,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
     // is a warning [X6].
     s.what(&(
         module,
-        (deps, no_interface, optional),
+        (deps, no_interface, other_toolchain, optional),
         conserved_names,
         origins,
         publics,

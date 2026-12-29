@@ -163,7 +163,28 @@ pub fn optional_uses(
     ) {
         use patina_syntax::{SyntaxElement as E, SyntaxKind as K};
         // A name declares, except one a `with` lists: that names a unit
-        // (`Player with Purse`).
+        // (`Player with Purse`). An `import` names what the file uses inside `if mod`,
+        // and what an `extend` adds to is declared elsewhere.
+        if node.kind == K::ImportItem {
+            return;
+        }
+        if node.kind == K::ExtendItem {
+            for child in &node.children {
+                if let E::Node(n) = child {
+                    if n.kind == K::Name {
+                        for t in n.children.iter().filter_map(|c| match c {
+                            E::Token(t) if t.kind == K::Ident => Some(t),
+                            _ => None,
+                        }) {
+                            f(t, inside, scope);
+                        }
+                    } else {
+                        walk(n, inside, scope, f);
+                    }
+                }
+            }
+            return;
+        }
         let inside = inside || node.kind == K::Name;
         // `if mod x { … }`: its block, and nothing after it, is x's.
         let opened = (node.kind == K::IfStmt)
@@ -214,7 +235,14 @@ pub fn optional_uses(
             if declared || own.contains(&t.text) {
                 return;
             }
-            let Some(module) = module_of(&t.text) else {
+            // What the file imports is whose it imports it from.
+            let imported = prelude
+                .imports
+                .iter()
+                .find(|i| i.file == *file && i.called == t.text)
+                .map(|i| i.module.clone())
+                .filter(|m| prelude.optional.contains(m));
+            let Some(module) = imported.or_else(|| module_of(&t.text)) else {
                 return;
             };
             if scope.iter().any(|s| same(s, &module)) {
@@ -267,6 +295,10 @@ pub fn surface_fns(
     let Some(sf) = ast::SourceFile::cast(tree) else {
         return Vec::new();
     };
+    // Its types as its own file names them [X1].
+    let file = (prelude.type_files.iter())
+        .find(|(_, of)| *of == module)
+        .map_or("", |(file, _)| file.as_str());
     let mut out = Vec::new();
     let words = prelude.words();
     for c in words.items(sf, KindClass::Attached) {
@@ -276,7 +308,7 @@ pub fn surface_fns(
             let Some(name) = f.name() else { continue };
             let mut diags = Vec::new();
             let mut ty = |t: Option<ast::TypeRef<'_>>| {
-                t.and_then(|t| crate::items::written_type(prelude, &[], t, &mut diags))
+                t.and_then(|t| crate::items::written_type_in(prelude, file, &[], t, &mut diags))
                     .filter(|t| !t.is_error())
             };
             let params: Option<Vec<Ty>> = f.params().map(|p| ty(p.ty())).collect();

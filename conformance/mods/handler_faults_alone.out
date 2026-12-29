@@ -1,0 +1,16 @@
+belt heard 3, checked 0 times
+undone: belt checked 1
+undone: gauge reads 3 after check 1
+lamp lit 3, checked 0 times
+belt heard 4, checked 0 times
+belt checked 1
+gauge reads 4 after check 1
+12
+lamp lit 7, checked 1 times
+! fault in gauges::Gauge.belt.carried: in `gauges`, scripts/main.pta:8: `div` by zero
+store belts::Belt--version = 1
+store belts::Belt.moved = 3
+store gauges::Gauge--version = 1
+store gauges::Gauge.read = 4
+store lamps::Lamp--version = 1
+store lamps::Lamp.lit = 7

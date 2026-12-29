@@ -4,7 +4,7 @@
 //! Messages are `serde_json::Value`s with a thin typed layer: the server builds and
 //! reads the few shapes milestone 1 needs by hand (spec C-L1: no protocol crate).
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
 use serde_json::{Value, json};
 
@@ -104,9 +104,17 @@ pub fn read_frame(r: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
             })?);
         }
     }
-    let n = length.unwrap_or(0);
-    let mut body = vec![0; n];
-    r.read_exact(&mut body)?;
+    // Read as it comes: a header may claim any length, and room for it is made only
+    // for what is there.
+    let n: usize = length.unwrap_or(0);
+    let mut body = Vec::new();
+    r.take(n as u64).read_to_end(&mut body)?;
+    if body.len() < n {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!("a message of {n} bytes ends after {}", body.len()),
+        ));
+    }
     Ok(Some(body))
 }
 

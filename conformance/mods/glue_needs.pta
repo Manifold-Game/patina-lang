@@ -1,0 +1,29 @@
+// A mod that offers a trait for another mod's actor uses that actor too: it needs it,
+// finds it with `world.all`, and a function that only works things out reads its `pub var`
+// and `pub let`.
+// run: call wicks::W.go
+// mod lights
+pub trait Glows { fn brightness() -> int }
+// mod candles
+pub actor Candle {
+    pub var wax = 3
+    pub let size = 9
+
+    pub fn light() { wax -= 1 }
+}
+// mod wicks uses lights, candles
+extend candles.Candle: Glows { fn brightness() -> int => self.wax * 10 }
+trait Sized { fn size() -> int }
+actor W: Sized {
+    needs c: Candle
+
+    fn size() -> int => c.size + c.wax
+
+    fn go() -> int {
+        for x in world.all(Candle) { x.Candle.light() }
+        c.light()
+        for g in world.all(Glows) { print("{g.brightness()}") }
+        for s in world.all(Sized) { print("{s.size()}") }
+        return c.wax
+    }
+}

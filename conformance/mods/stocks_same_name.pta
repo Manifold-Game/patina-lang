@@ -1,0 +1,43 @@
+// Three mods each have a stock named `Coins`: the user's own, and a `pub` one in each
+// of two mods it uses. They are three stocks. The bare name is the user's own; one of
+// another mod is named by that mod, or by an `import`, in a type, a `zero` and a `mint`
+// alike.
+// run: call user::Purse.report
+// mod mint
+pub stock Coins
+
+pub actor Press {
+    pub fn strike(n: int) -> Coins => Coins.mint(n, reason: "struck")
+}
+// mod bank
+pub stock Coins
+
+pub actor Till {
+    var kept: Coins = Coins.zero
+
+    pub fn deposit(c: Coins) -> int {
+        kept.merge(c)
+        return kept.value
+    }
+}
+// mod user uses mint, bank
+import mint.Coins as Struck
+
+stock Coins
+
+actor Purse {
+    needs press: Press
+    needs till: Till
+    var own: Coins = Coins.zero
+    var struck: mint.Coins = mint.Coins.zero
+    var more: Struck = Struck.zero
+
+    fn report() -> int {
+        own.merge(Coins.mint(1, reason: "found"))
+        struck.merge(press.strike(20))
+        more.merge(Struck.mint(300, reason: "struck here"))
+        let banked = till.deposit(bank.Coins.mint(4000, reason: "lent"))
+        print("own {own.value}, struck {struck.value} and {more.value}, banked {banked}")
+        return own.value + struck.value + more.value + banked
+    }
+}

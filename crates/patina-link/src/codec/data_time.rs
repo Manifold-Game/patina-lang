@@ -54,7 +54,7 @@ impl Drop for DataWire {
     }
 }
 
-/// [`READ`]: digits (`_` between them skipped), at most one `.` and more digits, then
+/// [`READ`]: a `-` for a time before now, which only [`WRITE`] writes, then digits (`_` between them skipped), at most one `.` and more digits, then
 /// `ms`, `s`, `min`, `h` or `d`, as the build checks it. The number is read whole,
 /// its point counted, and divided once.
 pub fn read_fn(m: &mut patina_ir::Module) -> Function {
@@ -64,7 +64,11 @@ pub fn read_fn(m: &mut patina_ir::Module) -> Function {
     let digits = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let point = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let scale = b.set(ValTy::I64, Expr::Op(i64c(1)));
-    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let first = b.load(MemTy::U8, l(text), 0);
+    let some = b.bin32(BinOp::GtS, l(len), i32c(0));
+    let minus = b.bin32(BinOp::Eq, l(first), i32c(b'-' as i32));
+    let minus = b.bin32(BinOp::And, l(some), l(minus));
+    let i = b.set(ValTy::I32, Expr::Op(l(minus)));
     b.loop_(|b| {
         let past = b.bin32(BinOp::GeS, l(i), l(len));
         b.emit(Inst::BrIf(l(past), 1));
@@ -99,6 +103,9 @@ pub fn read_fn(m: &mut patina_ir::Module) -> Function {
         b.if_(l(first_dot), |b| b.assign(point, Expr::Op(i32c(1))));
         b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
         b.emit(Inst::Br(0));
+    });
+    b.if_(l(minus), |b| {
+        b.assign(whole, Expr::Bin(BinOp::Sub, ValTy::I64, i64c(0), l(whole)));
     });
     // The unit: the rest of the text, whole.
     let unit = b.bin32(BinOp::Add, l(text), l(i));

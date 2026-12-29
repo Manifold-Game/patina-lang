@@ -1,0 +1,23 @@
+// A struct's field left out is at the default written for it, a list's items and all.
+// run: call Post.go
+
+struct Letter {
+    pages: [int] = [1, 2]
+    notes: [string] = []
+    stamps: int? = 4
+    weight: float = 2.5
+    to: string? = none
+}
+
+actor Post {
+    fn open(count: int? = 3, by: float = 1.5) -> string { return "{count ?? -1} {by}" }
+
+    fn go() -> int {
+        let l = Letter()
+        print("{l.pages.count} {l.pages[1] ?? -1} {l.notes.count} {l.stamps ?? -1} {l.weight}")
+        print(l.to ?? "nobody")
+        print(open())
+        print(open(count: none))
+        return Letter(pages: [7]).pages.count
+    }
+}

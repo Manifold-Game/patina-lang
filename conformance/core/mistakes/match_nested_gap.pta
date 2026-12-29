@@ -1,0 +1,19 @@
+// Arms that look inside a case's values leave a kind out: `.two(.y, .x)`.
+
+enum Inner {
+    x
+    y
+}
+
+enum Outer {
+    one
+    two(f: Inner, g: Inner)
+}
+
+actor Sorter {
+    fn kind(e: Outer) -> int => match e {
+        .one => 1
+        .two(.x, _) => 2
+        .two(_, .y) => 3
+    }
+}

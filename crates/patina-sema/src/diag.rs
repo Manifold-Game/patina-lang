@@ -414,6 +414,19 @@ pub mod common {
         Diagnostic::error("P0506", at, format!("`{handler}` is given nothing"))
     }
 
+    /// P0301: a timer's interval, `written` at `at`, that the core can't work out for
+    /// a host that has no code of its own to ask it with [T5].
+    pub fn no_interval(at: TextRange, written: &str) -> Diagnostic {
+        Diagnostic::error(
+            "P0301",
+            at,
+            format!(
+                "`on every` takes a time worked out before the mod runs, and `{written}` isn't one"
+            ),
+        )
+        .help("write it from times (`2s`), the settings, `*` and `/`: `on every 1 / rate`")
+    }
+
     /// P0830: a rollback modifier (Manifold's `predicted`, written at `at`) on a
     /// handler of `event`, which isn't one of the events the profile lets it stand
     /// on [P2]. The modifier, its events and the sides are the profile's words.

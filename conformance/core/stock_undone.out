@@ -3,5 +3,7 @@
 a split of 50 is refused
 box 1 held 2, the vault 9, 1 boxes left
 = 9
+store Bank--version = 1
+store Bank.boxes = <31 bytes>
 ledger Bank.boxes/4 = 1
 ledger Bank.vault = 9

@@ -1,0 +1,9 @@
+// Closures: one that draws a random number gives another answer each time it runs, so
+// it computes no value of its own.
+
+actor Dice {
+    on start {
+        let rolls = [4, 6, 8].map(sides => random(in: 1..sides))
+        print("{rolls.count}")
+    }
+}

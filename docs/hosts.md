@@ -171,7 +171,8 @@ runtime with the canonical ABI's glue), answer its imports, and call `run`:
    is due;
 3. whenever the host wants a value, `run("<Unit>.<fn>")` for a function.
 
-What a run raises is heard inside the same `run`, after its body. A run that faults
+What a run raises is told to the host, which runs each handler of it after that run,
+in a run of its own ([Events](#events)). A run that faults
 traps: under wasmtime, make a fresh instance before the next run; no state is lost,
 since it is kept where the next sections say.
 
@@ -344,7 +345,7 @@ scripts that need it, and the link says why.
 | `tasks` | `{ "resume", "wake", "rate", "cancel", "signals"? }` | how paused calls are resumed ([Paused calls](#paused-calls)), and how an answer reaches a paused call of another mod's function ([Waiting calls between mods](#waiting-calls-between-mods)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
 | `fire` | an export | the export the host fires its own events through ([Events the host fires](#events-the-host-fires)) |
-| `mods` | `{ "call", "serve", "loaded"?, "things"?, "near"?, "raise"?, "hear"? }` | how mods loaded together call each other, find what offers a trait, ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)), and hear each other's events ([Events between mods](#events-between-mods)) |
+| `mods` | `{ "call", "serve", "loaded"?, "things"?, "near"?, "raise"?, "hear"? }` | how mods loaded together call each other, find what offers a trait, ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)), and how a mod's events reach their handlers, its own and other mods' ([Events](#events)) |
 
 ## The surface profile
 
@@ -602,8 +603,8 @@ interface transactions {
 }
 ```
 
-Every run is a transaction: `begin` comes before its code, and `end(true)` after the
-handlers of what it raised, before its vars are kept. Each call that can fail is one
+Every run is a transaction: `begin` comes before its code, and `end(true)` after it
+has told what it raised, before its vars are kept. Each call that can fail is one
 inside it, ended with whether it failed, and so is a call another mod serves. A
 transaction undone is the host's to put back:
 
@@ -690,7 +691,8 @@ it adds is time:
 
 A started call's first stretch runs in a resume, never inside the run that started it.
 A task's id hashes its unit's name into the high 32 bits and counts the unit's starts in
-the low, so ids survive a save and never repeat. Each kept frame names its function, its
+the low, so ids survive a save and never repeat. Units of one mod whose names hash alike
+get a number each. Each kept frame names its function, its
 place and its shape: a build that no longer has that place drops the call when the state
 is loaded, and tells the host its wake again.
 
@@ -751,10 +753,13 @@ let payload = Payload::new().int(2).string("ada").into_bytes();
 guest.call_fire(&mut store, "knock", &payload)?;
 ```
 
-A fire is a run: the event's handlers run, in the mod's order, then what they raised;
-the paused calls that wait for it wake, and the module tells `wake(0)` when that made
+A fire is a run. It runs no handler itself: it tells the event back through
+`guest.mods.raise`, and the host runs each handler through `hear`, as any event's
+([Events](#events)). The paused calls that wait for it wake, and the module tells
+`wake(0)` when that made
 one due. A name the host declares no event of does nothing. A profile that declares
-events names `guest.fire`, and the host loads only when the export has that shape.
+events names `guest.fire`, `guest.mods.raise` and `guest.mods.hear`, and the host loads
+only when the exports have those shapes.
 
 ## Memory, faults and runaway code
 
@@ -792,7 +797,12 @@ that bounded:
   state is lost, because the state is the host's or the snapshot's.
 - **Runaway code.** A handler that never ends is the host's to stop. Under wasmtime, give
   each run a fuel budget (`Config::consume_fuel`, `Store::set_fuel`) and treat running
-  out as a fault. The Bevy host's default is ten million per handler.
+  out as a fault. The Bevy host's default is ten million per handler; `patina run`'s is
+  two thousand million.
+- **Too deep, too long, too big.** These trap without a word from the module. A host tells
+  them by the engine's trap code (`StackOverflow`, `OutOfFuel`, and an `unreachable` or a
+  memory access out of bounds once the memory is near 2 GiB) and says so, as the toy's
+  `run::wasm` does.
 - **A resumed call that faults** traps the whole resume: nothing it changed is kept, and
   the call stays paused where it was. Stop resuming that handle (the Bevy host sets its
   wake to `-1`) rather than fault on every frame.
@@ -825,11 +835,13 @@ needed: the new build's decoders carry what they are given.
   default around it (a case its enum lost, a new field with no default) drops out of its
   list or map, as an entity that is gone does, and so does a map's entry whose enum key
   another entry kept already holds (two cases renamed into one keep the first). A list
-  or a map of plain values (ints, strings) is kept whole when its type is the same.
+  or a map of plain values (ints, strings) is kept, and what it holds is widened as a
+  var is (`[int]` into `[float]`, `[string: int]` into `[string: int?]`), however deep.
 - **Paused calls** go on in the new code from the wait they are stopped at, when the new
   build has that wait: the same function, the same place in it, the same locals, for
   every frame of the call. Else the call is dropped, so a call never resumes into code
-  that moved (M4).
+  that moved (M4). A timer whose waiting code was dropped is no longer running, so it
+  runs again at its next time.
 - **Conserved amounts** stay in the host's ledger, in cells named by the unit and the
   var (`Bank.vault`, `Bank.jars/7`), so a swap that renames a var keeping them must
   move its cells: `patina_link::carry::cell_moves(old, new)` compares the two builds
@@ -863,14 +875,17 @@ playing from what the host's store saved, the next time it starts: the vars a `p
 modifier marks. The generic backend makes each unit's persisted vars one saved part,
 which the shape ledger versions like any other: a release whose build changes them
 gives the part its next version, and the checker compares the two (P0964, P0970 to
-P0974). After each run the host's store keeps, beside the vars, the version they were
+P0974). On a host with a ledger, a map whose values keep amounts is persisted with no
+modifier: the ledger's cells outlive the release, and each is named by its entry's key.
+A host that loads several mods keeps each mod's keys apart, as it does their cells (the
+toy writes `bank::Bank.total`): two mods may each have a unit of one name. After each run the host's store keeps, beside the vars, the version they were
 kept at, under `<unit>--version` (`Counter--version`, a key no var has).
 
 A unit that writes `upgrade(old)` reads a copy an older release kept: on a module's
 first run, after the persisted vars are loaded by name, the upgrade runs once when the
 store keeps an older version than the build's. `old.best` is what the store keeps under
-`Counter.best`; an old field that isn't a number, a quantity, a bool or text (a struct,
-an enum, a list) reads as none. A store
+`Counter.best`; an old enum is read by its case's name, and an old field that isn't an
+enum, a number, a quantity, a bool or text (a struct, a list) reads as none. A store
 that keeps no version has no older copy, so a new game doesn't run it.
 
 A host of **instances** keeps every var of a copy in the copy's bytes, so a release
@@ -881,8 +896,8 @@ record of the version it was kept at (`--version`, a name no var has; a decoder
 carrying vars by name skips it). When the host takes up a new build over the copies it
 keeps, it calls `upgrade(handle)` for each carrier, a run of its own each: every copy
 on that carrier whose record is older than the build's runs its unit's `upgrade(old)`,
-`old.x` read from the copy's own record of `x` (a number, a bool or text; another type
-reads as none), and is saved at the new version, so a second call leaves it. A swap
+`old.x` read from the copy's own record of `x` (a number, a bool, text or an enum; another
+type reads as none), and is saved at the new version, so a second call leaves it. A swap
 never calls it: a running mod is carried by name alone. When an upgrade traps, the host
 refuses the release: it puts every copy back and runs on at the version it had (the
 net runner does, and takes up the version after at its next release).
@@ -973,6 +988,15 @@ that started it, and a callee that traps traps its caller. A mod already running
 be called again until its run returns (`Router::enter`): the host traps that call, so a
 call never touches its caller's state.
 
+One kind of call is not refused there, since it can touch no state: a struct's function,
+and a trait's default for a struct's value, read the value they are given and nothing
+else. A mod hands its own struct to another's function, which calls the struct back
+while the first mod's run is still going. Those run in a spare instance of the mod, one
+the host makes when it first needs it and keeps: `Routed::of_value` says which calls may,
+and `Router::enter_routed` which instance runs one (`0` the mod's own, `n` its nth
+spare). A mod has at most `calls::SPARES` (8) of them running at once, so two structs
+that call each other without end are refused as any call of a running mod is.
+
 A struct crosses to another mod as a trait value: a call's argument of a trait type,
 or its answer, holds the struct's key (`<mod>::<Struct>`, the mod that declares it)
 and its fields, their length first, as [`patina-wire 1`](reference/value-encoding.md)
@@ -998,26 +1022,43 @@ table lists each trait its units offer, `pub` or not, and `things` answers a mod
 `world.all(Trait)` from the tables, its own included. A find by a trait without `pub`
 names a key only its own mod has, so it finds that mod's units alone.
 
-### Events between mods
+### Events
 
-A `pub` event of a `pub` unit is heard by the mods that depend on its mod
-(`on vault.paid(amount: int)`) when the host carries it, which `guest.mods` declares:
+A module runs no handler inside the run that raised the event. It tells the host, and
+the host runs each handler after that run, whoever raised it: the mod itself, the host
+(`fire`) or another mod. `guest.mods` declares the two functions:
 
 | Field | WIT | Means |
 |---|---|---|
-| `raise` | an import, `func(event: u64, handle: u64, payload: list<u8>)` | an event this mod's run raised, for other mods: its id, the handle it is about, its values |
-| `hear` | an export of the same shape | another mod's event, handed to this one |
+| `raise` | an import, `func(event: u64, handle: u64, payload: list<u8>)` | an event this mod's run raised: its id, the handle it is about, its values |
+| `hear` | an export, `func(handler: u64, handle: u64, payload: list<u8>)` | run one handler of an event, by the handler's id, with the event's values |
 
-An event's id is the FNV-1a hash of `<mod>::<Unit>.<event>`; its values are
+A `pub` event of a `pub` unit is also heard by the mods that depend on its mod
+(`on vault.paid(amount: int)`). An event's id is the FNV-1a hash of
+`<mod>::<Unit>.<event>`; its values are
 [`patina-wire 1`](reference/value-encoding.md) bytes. A mod's call table lists the
-events it tells and those it hears, each with the hash of its spelled shape, so the
-router refuses a hearer built against another shape of the event
-(`Router::register`) and knows who hears what (`Router::hearers`). The raising mod's
-own handlers hear the event inside its run; the host keeps what a run raised until the
-outermost run ends, then hands each event, in the order raised, to the `hear` of every
-other mod that hears it, each a run of its own; what those runs raise joins the back of
-the queue. What an undone transaction raised is dropped with it. Without `raise` and
-`hear`, a handler of another mod's event is refused at the event (P0984).
+events it tells other mods, the handlers of its own events (`hear-own`) and those of
+others' (`hear`), each with the handler's id and name. The router refuses a hearer built
+against another shape of the event (`Router::register`), and
+`Router::hearers(from, event)` answers who hears what mod `from` raised: the mod, the
+handler's id and its name (`by`), in the order to run them. The raising mod's own
+handlers come first, then the other mods' in the order they were loaded.
+
+The host's part, once the outermost run has ended:
+
+1. Take each event in the order it was raised. For each of its hearers, call that mod's
+   `hear(handler, handle, payload)`. Each call is a run of its own.
+2. What those runs raise joins the back of the queue.
+3. When a handler faults, undo that run alone and drop what it raised. The run that
+   raised the event is kept, and the other handlers still run. Report the fault under
+   the handler's name. A wasmtime component can't be entered again after a trap, so
+   make a fresh instance before going on.
+4. What an undone transaction raised is dropped with it.
+5. Bound the queue. Two handlers that raise each other's events never end, and since
+   each is a run of its own, no run's fuel stops them. The toy stops after 100,000
+   deliveries, which is a fault.
+
+Without `raise` and `hear`, a handler of any event is refused at the event (P0984).
 
 A **trait's event** (`on Weighs.tipped(w, by: int)`) crosses the same way, by the trait
 rather than the unit. A unit that offers a `pub` trait (or a dependency's) and raises
@@ -1028,9 +1069,9 @@ handle and its offer) before the event's values. A mod that hears the event thro
 trait hears it by that id, whichever mod raised it, and depends only on the trait's
 mod. Its table writes these as `raise-trait` and `hear-trait` lines; the router checks
 nothing of who raises one, since a raise of another shape of the trait has another id.
-Within a mod, the raise reaches the mod's own handlers of it through the trait inside
-its run, the thing made from the run's handle and the unit's offer, and the host
-hands it to every *other* mod that hears it, as any event.
+The mod's own handlers of it through the trait hear the unit's own event instead, the
+thing made from the run's handle and the unit's offer, and the host hands the trait's
+id to every *other* mod that hears it, as any event.
 
 A mod may also **wait** for a dependency's event (`wait vault.paid`, or `wait
 d.Vault.paid` on an entity value) when the host carries answers between runs too
@@ -1078,7 +1119,7 @@ way, and its own code starts it as any call that waits.
 
 A toolchain for another language joins in two directions:
 
-1. **It writes an interface** for the mods it builds: version 3 text whose header names
+1. **It writes an interface** for the mods it builds: version 4 text whose header names
    it as the producer (`producer=cargo-mod/0.3.1`). It says what a Patina mod's says,
    code apart (P0239): a unique struct, whose rule (handed over, never copied) its own
    side keeps; a struct offering a trait, whose calls the host routes to its mod; and a
@@ -1146,7 +1187,7 @@ script that checks links:
   distance without `guest.mods.near` (P0989);
 - leave a dependency's trait's function to its default in a struct without
   `guest.mods.call-struct` (P0984);
-- hear another mod's event without `guest.mods.raise` and `hear` (P0984), or call a
+- hear any event without `guest.mods.raise` and `hear` (P0984), or call a
   function of another mod that waits without `guest.tasks.signals` (P0980);
 - draw random numbers without `guest.random` (P0982), or keep conserved amounts without
   `guest.ledger` (P0983);
@@ -1158,8 +1199,8 @@ script that checks links:
 - pause code without `guest.tasks`, or call a function that waits onto another
   carrier's unit, or one that starts a task or emits, without `guest.mods.call` and
   `guest.tasks.signals` (P0980, P0984), print without `guest.print` (P0988), or
-  persist a var of a type the store can't keep: a task, a handle, a thing, a unique
-  value or a function (P0987).
+  persist a var of a type the store can't keep: a task, a handle, a thing or a
+  function, or, without `guest.ledger`, a unique value (P0987).
 
 The generic backend fills these in the prelude it gives the checker
 (`GenericBackend::limits`, `patina_sema::limits`); a front end that checks for it takes

@@ -1,0 +1,15 @@
+// Amounts a run holds are counted as the ledger's cells are: merging two that would
+// pass the largest int faults the run.
+// run: call Bank.more
+
+stock Coins
+
+actor Bank {
+    fn more() -> int {
+        var all = Coins.mint(9223372036854775807, reason: "all of them")
+        all.merge(Coins.mint(1, reason: "one more"))
+        let n = all.value
+        all.burn("done")
+        return n
+    }
+}

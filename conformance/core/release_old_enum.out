@@ -1,0 +1,8 @@
+~ released
+Storm, Cross
+= 1
+store Keeper--version = 2
+store Keeper.mood = <40 bytes>
+store Keeper.moved = 1
+store Keeper.temper = <40 bytes>
+store Keeper.weather = <40 bytes>

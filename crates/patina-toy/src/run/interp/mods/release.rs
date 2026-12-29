@@ -62,6 +62,7 @@ impl<'c> InterpMods<'c> {
             .collect();
         let old_router = mods.router.replace(r.router);
         let was_kept = mods.kept.borrow().clone();
+        let sent = mods.host.borrow().outbox.len();
         let mut old = BTreeMap::new();
         for &w in &mine {
             let handle = mods.places[w].1.unwrap_or_default();
@@ -86,6 +87,7 @@ impl<'c> InterpMods<'c> {
             );
             drop(was);
             if let Err(e) = carried {
+                mods.host.borrow_mut().outbox.truncate(sent);
                 self.put_back_release(old, old_router, was_kept);
                 return Err((handle, Stop::Broken(e)));
             }
@@ -94,15 +96,17 @@ impl<'c> InterpMods<'c> {
         for &w in &mine {
             let handle = mods.places[w].1.unwrap_or_default();
             if let Err(stop) = self.upgrade_copies(w, &old[&w], (r.was, r.now)) {
+                mods.host.borrow_mut().outbox.truncate(sent);
                 self.put_back_release(old, old_router, was_kept);
                 return Err((handle, stop));
             }
         }
         for (w, mut was) in old {
             let mut now = self.mods.worlds[w].borrow_mut();
-            now.world.take_tasks(&mut was.world);
+            now.take_tasks(&mut was.world);
         }
-        Ok(())
+        // What the upgrades raised.
+        self.in_run_after(Ok(())).map_err(|stop| (0, stop))
     }
 
     /// The worlds `old` put back, the router that routed them, and the copies the
@@ -181,6 +185,7 @@ fn old_fields(
                     .collect();
                 Old::None(zeros)
             };
+            let key = format!("{}.{name}", u.name);
             let var = held.and_then(|o| o.vars.iter().find(|v| v.name == *name));
             let value = match var {
                 Some(v)
@@ -195,12 +200,22 @@ fn old_fields(
                             .mem
                             .read(vals[0].i32() as u32, vals[1].i32() as u32)
                             .map_or_else(|_| none(), |b| Old::Text(b.to_vec())),
+                        // By its case's name: the two builds may list them otherwise.
+                        Ty::Enum(n) => {
+                            let Ty::Enum(o) = v.ty else {
+                                return (key, none());
+                            };
+                            let was = op.enums[usize::from(o)].cases.get(vals[0].i32() as usize);
+                            (np.enums[usize::from(*n)].cases.iter())
+                                .position(|c| Some(c) == was)
+                                .map_or_else(none, |c| Old::Words(vec![Val::I32(c as i32)]))
+                        }
                         _ => Old::Words(vals),
                     }
                 }
                 _ => none(),
             };
-            (format!("{}.{name}", u.name), value)
+            (key, value)
         })
         .collect()
 }

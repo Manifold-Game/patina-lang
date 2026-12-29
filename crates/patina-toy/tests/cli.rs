@@ -193,6 +193,17 @@ fn interface_check_reads_a_hand_written_interface() {
         out.ends_with("the interface of `belts` reads clean\n"),
         "{out}"
     );
+    let (code, _, err) = toy(&[
+        "interface",
+        "check",
+        good.to_str().unwrap(),
+        "--mod",
+        "Bad Id",
+    ]);
+    assert!(
+        code != 0 && err.contains("`Bad Id` can't be a mod's id"),
+        "{err}"
+    );
     let bad = dir.join("code.pta");
     std::fs::write(
         &bad,
@@ -375,4 +386,56 @@ fn run_takes_an_entry_with_no_folder() {
     let (code, _, err) = toy_in(&dir, &["run", "Counter.total", "."]);
     assert_eq!(code, 2);
     assert!(err.contains("`run` doesn't take `.`"), "{err}");
+}
+
+#[test]
+fn a_run_past_the_hosts_limits_says_which() {
+    for (name, body, why) in [
+        (
+            "deep",
+            "    fn f(n: int) -> int => f(n + 1) + 1\n    on start {\n        print(\"{f(0)}\")\n    }",
+            "calls nested too deep",
+        ),
+        (
+            "big",
+            "    on start {\n        var s = \"aaaaaaaaaaaaaaaa\"\n        for i in 1..40 { s = \"{s}{s}\" }\n        print(\"{s.length}\")\n    }",
+            "used all the memory it may",
+        ),
+    ] {
+        let dir = project(name, &format!("actor A {{\n{body}\n}}\n"));
+        let (code, out, err) = toy(&["run", dir.to_str().unwrap(), "--ticks", "0"]);
+        assert_eq!(code, 1, "{out}{err}");
+        assert!(
+            out.contains("! fault in A.start: ") && out.contains(why),
+            "{out}{err}"
+        );
+    }
+}
+
+/// Two handlers that raise each other's events never end, though each run of theirs
+/// does: the toy stops handing them on, and what they did is kept.
+#[test]
+fn events_that_raise_each_other_without_end_are_stopped() {
+    let dir = project(
+        "endless",
+        "actor A {\n    saved var hit = false\n    event ping\n    event pong\n    on start { emit ping }\n    \
+         on ping {\n        hit = true\n        emit pong\n    }\n    on pong { emit ping }\n}\n",
+    );
+    let (code, out, err) = toy(&["run", dir.to_str().unwrap(), "--ticks", "0"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.starts_with("! fault in the events a run raised led to a hundred thousand more")
+            && out.contains("A.hit = true"),
+        "{out}{err}"
+    );
+}
+
+#[test]
+fn a_hidden_folders_scripts_are_passed_over() {
+    let dir = project("hidden", "actor A {\n    on start { print(\"one\") }\n}\n");
+    let kept = dir.join("scripts/.history");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("a.pta"), "actor A { }\n").unwrap();
+    let (code, out, err) = toy(&["check", dir.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}{err}");
 }

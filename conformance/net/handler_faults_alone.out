@@ -1,0 +1,7 @@
+bell rings 1
+undone: lamp hears 0 as 1
+log hears 0 as 1
+lamp hears 1 as 1
+6
+log hears 1 as 2
+! fault in Lamp.bell.rang: scripts/main.pta:23: `div` by zero

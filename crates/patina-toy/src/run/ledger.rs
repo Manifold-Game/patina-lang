@@ -31,20 +31,32 @@ struct Mark {
     held: Vec<Option<i64>>,
 }
 
-/// A held handle the ledger never gave, or one spent: the module's code is wrong,
-/// and the run traps.
+/// Why the ledger refuses a change: the run traps.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Spent(pub u32);
+pub enum Refused {
+    /// A held handle it never gave, or one spent: the module's code is wrong.
+    Spent(u32),
+    /// A total past the largest it counts to, which would lose the rest.
+    Full,
+}
 
-impl std::fmt::Display for Spent {
+impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the held value {} is spent, or was never given", self.0)
+        match self {
+            Refused::Spent(h) => write!(f, "the held value {h} is spent, or was never given"),
+            Refused::Full => write!(
+                f,
+                "the ledger counts to {} in one place, and this would make more",
+                i64::MAX
+            ),
+        }
     }
 }
 
 impl Ledger {
-    /// The name the toy keeps mod `prefix`'s cell `cell` under: the cell alone for a
-    /// mod that runs alone (`prefix` empty), else `bank::Bank.vault`.
+    /// The name the toy keeps mod `prefix`'s cell `cell` under, or in its store the
+    /// `saved` var's key `cell`: that alone for a mod that runs alone (`prefix`
+    /// empty), else `bank::Bank.vault`. Two mods may name a unit alike.
     pub fn cell(prefix: &str, cell: &str) -> String {
         match prefix {
             "" => cell.to_string(),
@@ -103,10 +115,10 @@ impl Ledger {
     }
 
     /// `held` put into `cell`.
-    pub fn put(&mut self, cell: &str, held: u32) -> Result<(), Spent> {
+    pub fn put(&mut self, cell: &str, held: u32) -> Result<(), Refused> {
         let v = self.spend(held)?;
         let have = self.value(cell);
-        self.set(cell, have + v);
+        self.set(cell, have.checked_add(v).ok_or(Refused::Full)?);
         Ok(())
     }
 
@@ -116,7 +128,7 @@ impl Ledger {
     }
 
     /// `count` split off `held`, held on its own; none when it holds less.
-    pub fn split(&mut self, held: u32, count: i64) -> Result<Option<u32>, Spent> {
+    pub fn split(&mut self, held: u32, count: i64) -> Result<Option<u32>, Refused> {
         let v = self.held_value(held)?;
         if count < 0 || count > v {
             return Ok(None);
@@ -126,24 +138,24 @@ impl Ledger {
     }
 
     /// `other` joins `into`.
-    pub fn merge(&mut self, into: u32, other: u32) -> Result<(), Spent> {
+    pub fn merge(&mut self, into: u32, other: u32) -> Result<(), Refused> {
         let v = self.spend(other)?;
         let w = self.held_value(into)?;
-        self.held[into as usize - 1] = Some(w + v);
+        self.held[into as usize - 1] = Some(w.checked_add(v).ok_or(Refused::Full)?);
         Ok(())
     }
 
     /// `held` ended.
-    pub fn burn(&mut self, held: u32) -> Result<(), Spent> {
+    pub fn burn(&mut self, held: u32) -> Result<(), Refused> {
         self.spend(held).map(|_| ())
     }
 
     /// How much `held` is.
-    pub fn held_value(&self, held: u32) -> Result<i64, Spent> {
+    pub fn held_value(&self, held: u32) -> Result<i64, Refused> {
         (held as usize)
             .checked_sub(1)
             .and_then(|i| self.held.get(i).copied().flatten())
-            .ok_or(Spent(held))
+            .ok_or(Refused::Spent(held))
     }
 
     /// The cell `from` and every cell under it (`from/<key>…`) named `to` from now on:
@@ -171,7 +183,7 @@ impl Ledger {
         self.held.len() as u32
     }
 
-    fn spend(&mut self, held: u32) -> Result<i64, Spent> {
+    fn spend(&mut self, held: u32) -> Result<i64, Refused> {
         let v = self.held_value(held)?;
         self.held[held as usize - 1] = None;
         Ok(v)

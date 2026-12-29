@@ -81,6 +81,10 @@ pub actor Belt {
   a struct of any mod offers only a value trait (P0436). A unit or a struct that offers
   one names it (`pub actor Door: Opens`, `pub struct Crate: Weighs`); a struct's
   functions are left out, as a unit's code is.
+- **Another mod's types, traits and units** are named by their mod (`pub fn at() ->
+  shapes.Pos`), never by the bare name or the `import … as` the mod's own files use: the
+  reader has none of those imports, and may have a type of the name itself. A mod that
+  depends on this one depends on `shapes` too (P0608 at the declaration, when it doesn't).
 - `deprecated("why")` before a declaration is kept: a dependent's use of it warns.
 - A per-handle unit's type key is a mark before it: `@key(belts:conveyor)`.
 

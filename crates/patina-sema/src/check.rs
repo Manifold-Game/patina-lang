@@ -119,6 +119,12 @@ pub fn check_body(cx: CheckCx<'_>, unit: usize, body: BodySyntax<'_>) -> Checked
         kind: BodyKind::Handler,
         withs: Vec::new(),
         trait_withs: Vec::new(),
+        default_of: match &body {
+            BodySyntax::Fn(i, _) => comp.fns[*i].default_of.as_ref().and_then(|d| {
+                (cx.prelude.traits.iter()).find(|t| t.name == d.trait_name && t.file == d.file)
+            }),
+            _ => None,
+        },
         copies: Vec::new(),
         continued: Vec::new(),
         computes: None,
@@ -276,6 +282,8 @@ pub fn check_body(cx: CheckCx<'_>, unit: usize, body: BodySyntax<'_>) -> Checked
     for (p, &id) in params_sig.iter().zip(&params) {
         for name in &p.with {
             if let Some(t) = c.with_trait(name) {
+                let said = format!("with {name}");
+                c.lacks(crate::limits::Lack::FindingByTrait, p.name_range, &said);
                 let hidden = c.declare(
                     &format!("{}.{name}", p.name),
                     Ty::Thing(t),
@@ -711,6 +719,8 @@ struct Cx<'a> {
     cx: CheckCx<'a>,
     unit: &'a UnitSig,
     comp_index: u16,
+    /// The trait whose default this body is, in the unit that offers it.
+    default_of: Option<&'a crate::prelude::TraitSig>,
     locals: Vec<Local>,
     /// Each local's starting value, for tracing a value back to a setting.
     inits: Vec<Option<Expr>>,
@@ -905,6 +915,9 @@ struct Arms {
     failing: bool,
     cases: Vec<String>,
     covered: Vec<bool>,
+    /// For each case, what each arm that looks inside its values takes of them
+    /// ([`crate::patterns`]): together they may cover it.
+    inside: Vec<Vec<Vec<crate::patterns::Shape>>>,
     /// An arm takes the success.
     ok_arm: bool,
     has_else: bool,
@@ -922,6 +935,32 @@ struct Arms {
     arms: Vec<Arm>,
     /// Where a quick fix adds the arms the match lacks [O1].
     end: Option<ArmsEnd>,
+}
+
+/// What stands after a `??`.
+#[derive(Clone, Copy)]
+enum OrRight<'a, 'r> {
+    /// A value.
+    Value(ast::Expr<'a>),
+    /// A way out: `return`, `fail`, `break` or `continue`.
+    Exit(ast::ArmBody<'a>),
+    /// Another `??`: `b ?? c` of `a ?? b ?? c`.
+    Or {
+        left: ast::Expr<'a>,
+        op: &'r SyntaxToken,
+        right: &'r OrRight<'a, 'r>,
+        range: TextRange,
+    },
+}
+
+impl OrRight<'_, '_> {
+    /// The first value of it as written, for messages.
+    fn first_text(self) -> String {
+        match self {
+            OrRight::Value(e) | OrRight::Or { left: e, .. } => node_text(e),
+            OrRight::Exit(_) => String::new(),
+        }
+    }
 }
 
 /// Where a quick fix adds arms to a `match` [O1]: the offset, and the text before
@@ -1017,7 +1056,7 @@ fn arms_end(m: ast::MatchExpr<'_>) -> Option<ArmsEnd> {
 
 /// A closure a `let` keeps (`let weak = foe => foe.health < 10`): its
 /// syntax, the names in scope where it was written, and whether a use has checked
-/// it yet (a mistake inside it is said once, at its first use) [T2].
+/// it yet (a mistake inside it is said once, at the first use that makes it) [T2].
 #[derive(Clone)]
 struct Kept {
     node: std::rc::Rc<SyntaxNode>,
@@ -1841,6 +1880,19 @@ impl Cx<'_> {
         let scales = matches!(op, Some(BinOp::Mul | BinOp::FDiv)) && place_ty.is_floating();
         let value = self.expr(a.value()?, (!scales).then_some(place_ty));
         match op {
+            None if matches!(place_ty, Ty::Conserved(_)) => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0305",
+                        op_tok.range,
+                        format!("`=` would throw away what `{place_name}` holds"),
+                    )
+                    .help(format!(
+                        "put more in with `{place_name}.merge(…)`, and take some out with `{place_name}.split(n)`"
+                    ))
+                }));
+                return None;
+            }
             None => {
                 self.expect(&value, place_ty, &format!("`{place_name}`"));
             }
@@ -1870,7 +1922,7 @@ impl Cx<'_> {
                 return None;
             }
             Some(_) if scales => {
-                let value = self.scale(Box::new(value), &place_name, op_tok);
+                let value = self.scale(Box::new(value), &format!("`{place_name}`"), op_tok);
                 return Some(self.assigned(through, place, op, *value, range));
             }
             Some(_) if place_ty.is_floating() => {
@@ -2092,6 +2144,11 @@ impl Cx<'_> {
                         format!("change it to `{c}`"),
                         name.range,
                         c.to_string(),
+                    );
+                } else if self.unit.glue_for.is_some() {
+                    // A trait's event is raised by what offers the trait itself.
+                    d = d.help(
+                        "an `extend` of another mod's code raises no event, its trait's included: only the mod that declares it does",
                     );
                 } else {
                     d = d.help(format!(
@@ -2456,17 +2513,17 @@ impl Cx<'_> {
         }
         let mut ends = false;
         crate::thir::walk(body, &mut |n| {
+            match crate::thir::changes(&n) {
+                Some(Place::Local(id)) if locals.contains(&id) => ends = true,
+                Some(Place::Var(i)) if vars.contains(&i) => ends = true,
+                _ => {}
+            }
             match n {
                 // A `break` ends this loop, or one inside it: either way the
                 // checker cannot be sure, and says nothing.
                 Node::Stmt(Stmt::Return { .. } | Stmt::Fail { .. } | Stmt::Break { .. }) => {
                     ends = true
                 }
-                Node::Stmt(Stmt::Assign { place, .. }) => match place {
-                    Place::Local(id) if locals.contains(id) => ends = true,
-                    Place::Var(i) if vars.contains(i) => ends = true,
-                    _ => {}
-                },
                 Node::Stmt(_) => {}
                 Node::Expr(e) => match &e.kind {
                     ExprKind::Wait(_) | ExprKind::OrExit { .. } | ExprKind::OptExit { .. } => {
@@ -2719,7 +2776,7 @@ impl Cx<'_> {
             }));
             return Vec::new();
         }
-        let with = self.cx.prelude.with_of(t);
+        let with = self.cx.prelude.with_of(&self.unit.file, t);
         if with.is_empty() || item.is_error() {
             return Vec::new();
         }
@@ -2743,11 +2800,13 @@ impl Cx<'_> {
                 // Asked of each item as `x.Bell?` asks it: refused where that is.
                 self.ask_carried(at, &w);
                 out.push(w);
-            } else if self.cx.prelude.with_from_alias(t, &w) {
+            } else if self.cx.prelude.with_from_alias(&self.unit.file, t, &w) {
                 // Said at the alias.
             } else if self.with_trait(&w).is_some() {
                 // Asked of each item, as an `if let`'s `with` asks it
                 // ([`Self::loop_traits`]).
+                let said = format!("with {w}");
+                self.lacks(crate::limits::Lack::FindingByTrait, at, &said);
             } else {
                 let d = self.no_unit(&w, at);
                 self.diags.push(d);
@@ -2763,7 +2822,11 @@ impl Cx<'_> {
         if !t.with().is_empty() || t.item().is_some() || t.optional() {
             return None;
         }
-        self.with_trait(&t.name()?.text)
+        let named = &t.name()?.text;
+        let prelude = self.cx.prelude;
+        let file = &self.unit.file;
+        let t = prelude.trait_written(file, t.qualifier(), named)?;
+        self.with_trait(&prelude.traits[t as usize].name)
     }
 
     /// `for f: Freezable in entities` [M8, X3; the owner's decision, 2026-12-04]: a
@@ -2825,7 +2888,7 @@ impl Cx<'_> {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for (w, _) in self.cx.prelude.with_of(t) {
+        for (w, _) in self.cx.prelude.with_of(&self.unit.file, t) {
             let Some(tr) = self.with_trait(&w) else {
                 continue;
             };
@@ -3250,7 +3313,7 @@ impl Cx<'_> {
                         "P0311",
                         value.range,
                         format!(
-                            "`{}` {verb} `{place}` by a plain number, but this is {what}",
+                            "`{}` {verb} {place} by a plain number, but this is {what}",
                             op.text
                         ),
                     )
@@ -3500,7 +3563,7 @@ impl Cx<'_> {
                     )
                 }));
             }
-            if let Some((_, at)) = self.cx.prelude.with_of(t).first() {
+            if let Some((_, at)) = self.cx.prelude.with_of(&self.unit.file, t).first() {
                 let at = *at;
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -3562,9 +3625,9 @@ impl Cx<'_> {
     ) -> (LocalId, Vec<String>, Vec<TraitBound>) {
         // `if let p: Player with CoinPurse = to`: a player or an entity that is
         // always there, narrowed by the units it must have [F2].
-        let narrows = i
-            .let_type()
-            .is_some_and(|t| !self.cx.prelude.with_of(t).is_empty() || self.let_thing(t).is_some());
+        let narrows = i.let_type().is_some_and(|t| {
+            !self.cx.prelude.with_of(&self.unit.file, t).is_empty() || self.let_thing(t).is_some()
+        });
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => Ty::Error,
@@ -3612,7 +3675,7 @@ impl Cx<'_> {
                     )
                 }));
             }
-            for (w, at) in self.cx.prelude.with_of(t) {
+            for (w, at) in self.cx.prelude.with_of(&self.unit.file, t) {
                 match self.attached_named(&w) {
                     // Asked of the value as `x.Bell?` asks it: refused where that is.
                     Some(_) => {
@@ -3631,10 +3694,12 @@ impl Cx<'_> {
                     // entity that offers it, asked as `x.Freezable?` is [X3;
                     // trait-remainders].
                     None if self.with_trait(&w).is_some() => {
+                        let said = format!("with {w}");
+                        self.lacks(crate::limits::Lack::FindingByTrait, at, &said);
                         traits.push(w);
                     }
                     // An alias's wrong unit is said at the alias.
-                    None if self.cx.prelude.with_from_alias(t, &w) => {}
+                    None if self.cx.prelude.with_from_alias(&self.unit.file, t, &w) => {}
                     None => {
                         let d = self.no_unit(&w, at);
                         self.diags.push(d);
@@ -3845,6 +3910,15 @@ impl Cx<'_> {
         if self.coerce_zero(a, b.ty) {
             return b.ty;
         }
+        // `none` beside a value: a value that may be none, as an arm's is.
+        if a.ty == Ty::None || b.ty == Ty::None {
+            let ty = Ty::opt(if a.ty == Ty::None { b.ty } else { a.ty });
+            for x in [a, b] {
+                let value = std::mem::replace(x, error_expr(x.range));
+                *x = self.coerce(value, ty);
+            }
+            return ty;
+        }
         let (x, y) = (self.a(a.ty), self.a(b.ty));
         self.report(diag(|| {
             Diagnostic::error(
@@ -3864,10 +3938,19 @@ impl Cx<'_> {
             e.ty = want;
             return true;
         }
+        // A whole number written out is that float: `2`, `-1`.
+        let written = match &e.kind {
+            ExprKind::Int(n) => Some(*n as f64),
+            ExprKind::Unary(UnOp::Neg, x) => match x.kind {
+                ExprKind::Int(n) => Some(-(n as f64)),
+                _ => None,
+            },
+            _ => None,
+        };
         if want == Ty::Float
-            && let ExprKind::Int(n) = e.kind
+            && let Some(n) = written
         {
-            e.kind = ExprKind::Float((n as f64).to_bits());
+            e.kind = ExprKind::Float(n.to_bits());
             e.ty = Ty::Float;
             return true;
         }
@@ -3995,7 +4078,10 @@ impl Cx<'_> {
                 None
             }
             _ => {
-                let d = self.struct_field_change(e, change).unwrap_or_else(|| {
+                let changed = self
+                    .struct_field_change(e, change)
+                    .or_else(|| self.this_field(e));
+                let d = changed.unwrap_or_else(|| {
                     Diagnostic::error(
                         "P0310",
                         e.range(),
@@ -4006,6 +4092,21 @@ impl Cx<'_> {
                 None
             }
         }
+    }
+
+    /// P0204 for `this.n = 4`, another language's word for the unit's own.
+    fn this_field(&self, e: ast::Expr<'_>) -> Option<Diagnostic> {
+        let AK::Field {
+            base: Some(base),
+            name: Some(field),
+        } = e.kind()
+        else {
+            return None;
+        };
+        matches!(base.kind(), AK::Name(b) if b.text == "this").then(|| {
+            Diagnostic::error("P0204", e.range(), "members are used by their bare name")
+                .help(format!("write `{0}`, not `this.{0}`", field.text))
+        })
     }
 
     /// P0310 for `pet.hunger += 1`: a struct's field isn't a place of its own, so
@@ -4135,7 +4236,13 @@ impl Cx<'_> {
             t.range,
             format!("there is nothing called `{}` here", t.text),
         );
-        if let Some(c) = closest(&t.text, names.iter().map(String::as_str)) {
+        if let Some((meant, help)) = crate::items::other_languages_name(&t.text) {
+            d = d.help(help).fix(
+                format!("change it to `{meant}`"),
+                t.range,
+                meant.to_string(),
+            );
+        } else if let Some(c) = closest(&t.text, names.iter().map(String::as_str)) {
             d = d.help(format!("did you mean `{c}`?")).fix(
                 format!("change it to `{c}`"),
                 t.range,
@@ -4466,8 +4573,17 @@ impl Cx<'_> {
             AK::If(i) => self.if_expr(i, expected),
             AK::Prefix { op, operand } => self.prefix(op, operand, expected, range),
             AK::Try(inner) => self.try_expr(inner, range),
-            AK::Binary { lhs, op, rhs } => self.or_else(lhs, op, rhs, range),
-            AK::OrExit { lhs, op, exit } => self.or_exit(lhs, op, exit, range),
+            AK::Binary {
+                lhs: Some(lhs),
+                op,
+                rhs: Some(rhs),
+            } => self.or_chain(lhs, op, OrRight::Value(rhs), range),
+            AK::OrExit {
+                lhs: Some(lhs),
+                op,
+                exit,
+            } => self.or_chain(lhs, op, OrRight::Exit(exit), range),
+            AK::Binary { .. } | AK::OrExit { .. } => error_expr(range),
             AK::DotCase(name) => self.dot_case(name, expected, range),
             AK::Wait(w) => self.wait(w, expected, range, how.statement, how.handled),
             AK::Start(inner) => self.start(inner, range),
@@ -4883,11 +4999,12 @@ impl Cx<'_> {
                 range,
             };
         }
-        let t = prelude.trait_named(&name.text);
+        let t = self.trait_said(&name.text);
+        let held = t.map_or(name.text.as_str(), |t| &prelude.traits[t as usize].name);
         let what = match (on.ty, t) {
             (c, Some(t))
                 if c.is_a_carrier()
-                    && (prelude.is_foreign(&name.text) || prelude.publics.contains(&name.text)) =>
+                    && (prelude.is_foreign(held) || prelude.publics.contains(held)) =>
             {
                 let asked = format!("{}?", name.text);
                 self.lacks(crate::limits::Lack::FindingByTrait, range, &asked);
@@ -4944,11 +5061,8 @@ impl Cx<'_> {
         }
         // `Coins.zero` anywhere but a var's starting value: an amount appears only
         // through `mint`, so an empty one is a var's start alone [O7].
-        if let AK::Name(t) = b.kind()
-            && self.lookup(&t.text).is_none()
-            && self.cx.conserved.contains(&t.text)
-        {
-            return self.conserved_field(t, n, range);
+        if self.conserved_expr(b).is_some() {
+            return self.conserved_field(b, n, range);
         }
         // `Axis.yaw`: an enum case; `beltworks.Speed.fast` of a dependency's enum
         // by its mod [X1].
@@ -5262,16 +5376,63 @@ impl Cx<'_> {
         }
     }
 
-    fn or_else(
+    /// `left ?? right`. `a ?? b ?? c` is the first of them there is: read as
+    /// `a ?? (b ?? c)`, so `b` may be missing or fail as `a` may [F1].
+    fn or_chain(
         &mut self,
-        lhs: Option<ast::Expr<'_>>,
+        left: ast::Expr<'_>,
         op: &SyntaxToken,
-        rhs: Option<ast::Expr<'_>>,
+        right: OrRight<'_, '_>,
         range: TextRange,
     ) -> Expr {
-        let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
-            return error_expr(range);
+        if let AK::Binary {
+            lhs: Some(first),
+            op: before,
+            rhs: Some(second),
+        } = left.kind()
+            && before.text == "??"
+        {
+            let rest = OrRight::Or {
+                left: second,
+                op,
+                right: &right,
+                range: TextRange::new(second.range().start, range.end),
+            };
+            return self.or_chain(first, before, rest, range);
+        }
+        match right {
+            OrRight::Exit(exit) => self.or_exit(left, op, exit, range),
+            right => self.or_else(left, op, right, range),
+        }
+    }
+
+    /// The value after a `??`, of type `want`.
+    fn or_right(&mut self, right: OrRight<'_, '_>, want: Ty) -> Expr {
+        let d = match right {
+            OrRight::Value(e) => self.expr(e, Some(want)),
+            OrRight::Or {
+                left,
+                op,
+                right,
+                range,
+            } => {
+                let mut x = self.or_chain(left, op, *right, range);
+                self.expr_end(&mut x, false, Some(want));
+                x
+            }
+            OrRight::Exit(_) => unreachable!("`or_chain` checks a way out itself"),
         };
+        self.expect(&d, want, "the value after `??`");
+        d
+    }
+
+    fn or_else(
+        &mut self,
+        lhs: ast::Expr<'_>,
+        op: &SyntaxToken,
+        rhs: OrRight<'_, '_>,
+        range: TextRange,
+    ) -> Expr {
         // `old.time_left ?? 0s` in an upgrade [O5].
         if self.is_old_field(lhs) {
             self.old_ok = true;
@@ -5281,8 +5442,7 @@ impl Cx<'_> {
                 return x;
             }
             let want = x.ty.inner().unwrap_or(Ty::Error);
-            let d = self.expr(rhs, Some(want));
-            self.expect(&d, want, "the value after `??`");
+            let d = self.or_right(rhs, want);
             return Expr {
                 kind: ExprKind::OptOr {
                     value: Box::new(x),
@@ -5297,8 +5457,7 @@ impl Cx<'_> {
         if let Some(want) = x.ty.inner()
             && self.fails_of(&x).is_none()
         {
-            let d = self.expr(rhs, Some(want));
-            self.expect(&d, want, "the value after `??`");
+            let d = self.or_right(rhs, want);
             return Expr {
                 kind: ExprKind::OptOr {
                     value: Box::new(x),
@@ -5310,7 +5469,7 @@ impl Cx<'_> {
         }
         if self.fails_of(&x).is_none() {
             if !x.ty.is_error() {
-                let (left, right) = (node_text(lhs), node_text(rhs));
+                let (left, right) = (node_text(lhs), rhs.first_text());
                 self.report(diag(|| {
                     never_needed(op.range, &left, &right, "is never used")
                 }));
@@ -5318,8 +5477,7 @@ impl Cx<'_> {
             return x;
         }
         let want = x.ty;
-        let d = self.expr(rhs, Some(want));
-        self.expect(&d, want, "the value after `??`");
+        let d = self.or_right(rhs, want);
         Expr {
             kind: ExprKind::OrElse {
                 value: Box::new(x),
@@ -5332,14 +5490,11 @@ impl Cx<'_> {
 
     fn or_exit(
         &mut self,
-        lhs: Option<ast::Expr<'_>>,
+        lhs: ast::Expr<'_>,
         op: &SyntaxToken,
         exit: ast::ArmBody<'_>,
         range: TextRange,
     ) -> Expr {
-        let Some(lhs) = lhs else {
-            return error_expr(range);
-        };
         let x = self.handled(lhs);
         let optional = x.ty.inner().filter(|_| self.fails_of(&x).is_none());
         if optional.is_none() && self.fails_of(&x).is_none() && !x.ty.is_error() {
@@ -5563,13 +5718,39 @@ impl Cx<'_> {
             let e = self.expr(*x, want);
             if want.is_none() && !e.ty.is_error() && e.ty != Ty::None {
                 want = Some(e.ty);
+                // `[none, 3]`: the `none` before it is of no type yet, and is held to
+                // the first item's as one after it is.
+                if let Some(none) = out.iter().find(|x: &&Expr| x.ty == Ty::None) {
+                    let (at, holds) = (none.range, e.ty.name(&self.cx));
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0301",
+                            at,
+                            "this list has a `none` in it, and nothing says its items may be missing",
+                        )
+                        .help(format!("write the type where it is kept: `[{holds}?]`"))
+                    }));
+                }
             }
             if let Some(w) = want {
                 self.expect(&e, w, "each item");
             }
             out.push(e);
         }
-        let item = want.unwrap_or(Ty::Error);
+        let Some(item) = want else {
+            // `[none]`: nothing in it says what may be missing.
+            if out.iter().all(|e: &Expr| e.ty == Ty::None) {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0906",
+                        range,
+                        "`none` alone doesn't say what this list holds",
+                    )
+                    .help("write the type where it is kept: `var scores: [int?] = [none]`")
+                }));
+            }
+            return error_expr(range);
+        };
         if item.is_unique() {
             let what = self.a(item);
             self.report(diag(|| {
@@ -5775,6 +5956,7 @@ impl Cx<'_> {
     /// body, which is where the checker goes a level deeper.
     fn match_arm(&mut self, arm: ast::MatchArm<'_>, subject: Ty, arms: &mut Arms, statement: bool) {
         self.scopes.push(Vec::new());
+        let traits_before = self.trait_withs.len();
         if self.arm_head(arm, subject, arms, statement) {
             let Arms {
                 value_ty,
@@ -5784,6 +5966,7 @@ impl Cx<'_> {
             let a = checked.last_mut().expect("arm_head pushed the arm");
             a.value = self.arm_body(arm.body(), value_ty, &mut a.stmts, !statement);
         }
+        self.trait_withs.truncate(traits_before);
         self.scopes.pop();
     }
 
@@ -5914,6 +6097,7 @@ impl Cx<'_> {
             en,
             failing,
             covered: vec![false; cases.len()],
+            inside: vec![Vec::new(); cases.len()],
             cases,
             ok_arm: false,
             has_else: false,
@@ -5989,7 +6173,9 @@ impl Cx<'_> {
             // A type alone, or a name and its type: what the value is [F2]. An
             // alias is the type it names [F12].
             ast::PatternKind::Word(w) if w.kind == SyntaxKind::Ident => {
-                let (written, with) = match self.cx.prelude.alias(&w.text) {
+                let prelude = self.cx.prelude;
+                let named = prelude.type_name_in(&self.unit.file, &w.text);
+                let (written, with) = match prelude.alias(named) {
                     Some(a) => (a.base.clone(), a.with.clone()),
                     None => (w.text.clone(), Vec::new()),
                 };
@@ -6044,8 +6230,12 @@ impl Cx<'_> {
     fn type_written(&self, t: ast::TypeRef<'_>) -> (String, Vec<String>) {
         let prelude = self.cx.prelude;
         (
-            prelude.written_name(t).unwrap_or_default(),
-            prelude.with_of(t).into_iter().map(|(w, _)| w).collect(),
+            prelude.written_name(&self.unit.file, t).unwrap_or_default(),
+            prelude
+                .with_of(&self.unit.file, t)
+                .into_iter()
+                .map(|(w, _)| w)
+                .collect(),
         )
     }
 
@@ -6100,6 +6290,16 @@ impl Cx<'_> {
             .is_some_and(|vs| vs.iter().any(|v| v.name().is_none()));
         if !guarded && !tests {
             arms.covered[i] = true;
+        }
+        // Arms that look inside it may cover it between them.
+        if let (false, true, Over::Values(p)) = (guarded, tests, arms.over)
+            && let Some(row) = crate::patterns::values(self.cx.prelude, pattern, &p.cases[i].1)
+        {
+            arms.inside[i].push(row);
+            let tys: Vec<Ty> = p.cases[i].1.iter().map(|(_, t)| *t).collect();
+            if crate::patterns::covers(self.cx.prelude, &arms.inside[i], &tys) {
+                arms.covered[i] = true;
+            }
         }
         let Over::Values(p) = arms.over else {
             // A case of a plain enum carries nothing to name.
@@ -6531,10 +6731,14 @@ impl Cx<'_> {
                 return None;
             }
         };
-        let known = self.known_units(with, at);
+        // A `pub` trait it names is the thing on the entity that offers it, asked as
+        // `x.Freezable?` is; the rest are units.
+        let (traits, units): (Vec<String>, Vec<String>) =
+            (with.iter().cloned()).partition(|w| self.with_trait(w).is_some());
+        let known = self.known_units(&units, at);
         // Each asked of the value as `x.Bell?` asks it: refused where that is.
         if known {
-            for w in with {
+            for w in &units {
                 self.ask_carried(at, w);
             }
         }
@@ -6570,7 +6774,10 @@ impl Cx<'_> {
             (None, None) => None,
         };
         if let (Some(id), false) = (local, with.is_empty()) {
-            if known {
+            for w in traits {
+                self.arm_trait(at, (id, ty), w, taken);
+            }
+            if known && !units.is_empty() {
                 taken.tests.push(Expr {
                     kind: ExprKind::Has {
                         value: Box::new(Expr {
@@ -6578,20 +6785,59 @@ impl Cx<'_> {
                             ty,
                             range: at,
                         }),
-                        with: with.to_vec(),
+                        with: units.clone(),
                     },
                     ty: Ty::Bool,
                     range: at,
                 });
             }
             // What it carries is reachable in the arm.
-            self.withs.push((id, with.to_vec(), at.end));
+            self.withs.push((id, units, at.end));
         }
         Some(if ty.is_narrowed() {
             Pat::Narrowed(local)
         } else {
             Pat::Bind(local)
         })
+    }
+
+    /// An arm's `with Freezable`, a trait, on the value in local `on` (and its type):
+    /// the arm is taken only where something on it offers the trait, and the thing that
+    /// does is `x.Freezable` in the arm.
+    fn arm_trait(&mut self, at: TextRange, on: (LocalId, Ty), w: String, taken: &mut Taken) {
+        let Some(t) = self.with_trait(&w) else {
+            return;
+        };
+        self.lacks(
+            crate::limits::Lack::FindingByTrait,
+            at,
+            &format!("with {w}"),
+        );
+        let e = |kind, ty| Expr {
+            kind,
+            ty,
+            range: at,
+        };
+        let (thing, may) = (Ty::Thing(t), Ty::opt(Ty::Thing(t)));
+        let asked = self.declare(&format!("#{w}?"), may, false, at, None);
+        let entity = Box::new(e(ExprKind::Local(on.0), on.1));
+        taken.binds.push(Stmt::Let {
+            local: asked,
+            init: e(ExprKind::ThingOn(entity, t), may),
+            range: at,
+        });
+        let hidden = self.declare(&format!("#{w}"), thing, false, at, None);
+        let there = Box::new(e(ExprKind::Local(asked), may));
+        taken.binds.push(Stmt::Let {
+            local: hidden,
+            init: e(ExprKind::There(there.clone()), thing),
+            range: at,
+        });
+        let none = Box::new(e(ExprKind::None, Ty::None));
+        taken
+            .tests
+            .push(e(ExprKind::Binary(BinOp::Ne, there, none), Ty::Bool));
+        self.trait_withs.push((on.0, w, hidden, t));
     }
 
     /// Whether each of `with` is a unit of the mod (reported when not): a
@@ -7082,7 +7328,12 @@ impl Cx<'_> {
             };
         }
         if let Some((_, n)) = self.unit.need(&t.text) {
-            return match self.cx.units.iter().position(|c| c.name == n.unit) {
+            return match self
+                .cx
+                .units
+                .iter()
+                .position(|c| c.is_attached() && c.name == n.unit)
+            {
                 Some(ci) => Expr {
                     kind: ExprKind::Need(ci as u16),
                     ty: Ty::Needed(ci as u16),
@@ -7664,10 +7915,10 @@ impl Cx<'_> {
         // One its mod marks `deprecated("…")`: it works, and goes in the mod's next
         // major version [X6].
         self.deprecated_member(&tr.name.clone(), &f.name, at);
-        let args = self.args(&f.name, &f.params, call.unwrap_or(&[]), range);
-        // On a thing, a failure crosses as its error's value (crossmod-1), and is
-        // handled as a mod's own call's is (P0703).
-        let fails = f.fails.filter(|_| matches!(thing.ty, Ty::Thing(_)));
+        let args = self.args_with(&f.name, &f.params, &f.defaults, call.unwrap_or(&[]), range);
+        // A failure crosses as its error's value (crossmod-1), and is handled as a
+        // mod's own call's is (P0703).
+        let fails = f.fails;
         let e = Expr {
             kind: ExprKind::TraitCall {
                 thing,
@@ -8631,6 +8882,12 @@ impl Cx<'_> {
             .filter(|_| prelude.is_foreign(name) || prelude.publics.contains(name))
     }
 
+    /// The trait `name` is in this file, by its own name or one an `import` gives it.
+    fn trait_said(&self, name: &str) -> Option<u16> {
+        let prelude = self.cx.prelude;
+        prelude.trait_named(prelude.type_name_in(&self.unit.file, name))
+    }
+
     /// What code reads a var of the unit as: its type, or for one that keeps
     /// a unit (`var hill: Zone?`) that unit on the entity it keeps,
     /// carried as the entity is [M1].
@@ -9038,8 +9295,9 @@ impl Cx<'_> {
         };
         self.scopes.push(Vec::new());
         let local = self.declare("?", self.carrier(), false, value.range, None);
-        self.withs
-            .push((local, vec![unit.text.clone()], unit.range.end));
+        // By the name the mod holds it under, which an `import … as` renames.
+        let held = self.cx.units[ci as usize].name.clone();
+        self.withs.push((local, vec![held.clone()], unit.range.end));
         let receiver = remote_of(
             Box::new(Expr {
                 kind: ExprKind::Local(local),
@@ -9060,7 +9318,7 @@ impl Cx<'_> {
         Stmt::IfLet {
             local,
             value,
-            with: vec![unit.text.clone()],
+            with: vec![held],
             then: vec![Stmt::Expr(then)],
             otherwise: Vec::new(),
             range,
@@ -9115,8 +9373,9 @@ impl Cx<'_> {
     ) -> Stmt {
         self.scopes.push(Vec::new());
         let local = self.declare("?", inner, false, value.range, None);
-        self.withs
-            .push((local, vec![unit.text.clone()], unit.range.end));
+        // By the name the mod holds it under, which an `import … as` renames.
+        let held = self.cx.units[ci as usize].name.clone();
+        self.withs.push((local, vec![held.clone()], unit.range.end));
         let receiver = remote_of(
             Box::new(Expr {
                 kind: ExprKind::Local(local),
@@ -9142,7 +9401,7 @@ impl Cx<'_> {
         Stmt::IfLet {
             local,
             value,
-            with: vec![unit.text.clone()],
+            with: vec![held],
             then: vec![Stmt::Expr(then)],
             otherwise: Vec::new(),
             range,
@@ -9339,6 +9598,53 @@ impl Cx<'_> {
         self.list_closure(list, kind, p, body, range)
     }
 
+    /// P0822: a closure whose code (`value`) changes something outside it, which it
+    /// may not: it computes a value and nothing else [T3]. `param` is its first
+    /// local, so one numbered before it is outside. Whether it said so.
+    #[inline(never)]
+    fn closure_changes(&mut self, value: &Expr, param: LocalId) -> bool {
+        let code = [Stmt::Expr(value.clone())];
+        let mut found: Option<(TextRange, String)> = None;
+        crate::thir::walk(&code, &mut |n| {
+            if found.is_some() {
+                return false;
+            }
+            let at = match n {
+                Node::Stmt(s) => s.range(),
+                Node::Expr(e) => e.range,
+            };
+            let what = match (crate::thir::changes(&n), n) {
+                (Some(Place::Var(i)), _) => Some(format!("changes `{}`", self.unit.vars[i].name)),
+                (Some(Place::Local(id)), _) if id.0 < param.0 => {
+                    Some(format!("changes `{}`", self.locals[id.0 as usize].name))
+                }
+                (_, Node::Stmt(Stmt::Emit { name, .. })) => Some(format!("emits `{name}`")),
+                (_, Node::Expr(e)) => match &e.kind {
+                    ExprKind::Start { .. } => Some("starts a task".to_string()),
+                    ExprKind::Random { .. } | ExprKind::RandomIn(_) => {
+                        Some("draws a random number".to_string())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            found = what.map(|w| (at, w));
+            found.is_none()
+        });
+        let Some((at, what)) = found else {
+            return false;
+        };
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0822",
+                at,
+                format!("this {what}, and a closure computes a value and nothing else."),
+            )
+            .help("To do something for every item, use `for`.")
+        }));
+        true
+    }
+
     /// A list function's closure, checked where it is used: `p` is given each item
     /// of `list` in turn, and `body` is what it gives [T3].
     fn list_closure(
@@ -9368,7 +9674,7 @@ impl Cx<'_> {
         self.closure = before;
         let waits = std::mem::replace(&mut self.closure_waits, waited);
         self.scopes.pop();
-        if waits {
+        if waits || self.closure_changes(&value, param) {
             return error_expr(range);
         }
         let ty = match kind {
@@ -9436,7 +9742,8 @@ impl Cx<'_> {
     }
 
     /// A closure a `let` keeps, given to a list function: checked here with the
-    /// names of the place it was written, its mistakes said at its first use only
+    /// names of the place it was written, each mistake said at the first use that
+    /// makes it
     /// [T2; lang-core-1].
     #[inline(never)]
     fn list_fn_kept(
@@ -9473,8 +9780,18 @@ impl Cx<'_> {
             }
         };
         self.scopes = outer;
+        // Each use checks the closure again, with its own items: a mistake an earlier
+        // use made too was said there, and one only these items make is said now.
         if kept.used {
-            self.diags.truncate(mark);
+            for d in self.diags.split_off(mark) {
+                let said = self
+                    .diags
+                    .iter()
+                    .any(|e| (e.code, e.range) == (d.code, d.range));
+                if !said {
+                    self.diags.push(d.label(n.range, "given to this list here"));
+                }
+            }
         }
         out
     }
@@ -9896,11 +10213,16 @@ impl Cx<'_> {
         if receiver.ty.is_a_carrier()
             && !called
             && let ExprKind::Local(id) = receiver.kind
-            && let Some(&(_, _, hidden, t)) = self
-                .trait_withs
-                .iter()
-                .rev()
-                .find(|(e, name, ..)| *e == id && *name == n.text)
+            && let Some(&(_, _, hidden, t)) =
+                self.trait_withs.iter().rev().find(|(e, name, _, t)| {
+                    // As written, as the file names it, or `Cold` of `liba.Cold`.
+                    *e == id
+                        && (*name == n.text
+                            || self.trait_said(&n.text) == Some(*t)
+                            || name
+                                .rsplit_once('.')
+                                .is_some_and(|(_, last)| last == n.text))
+                })
         {
             return MemberOf::TraitWith(hidden, t);
         }
@@ -9940,10 +10262,17 @@ impl Cx<'_> {
             return MemberOf::Conserved;
         }
         // An enum value's case name, as players read it: `winner.name`.
-        if let Ty::Enum(_) = receiver.ty
-            && n.text == "name"
-            && !called
-        {
+        // One whose cases hold values has it too, but for a value that may be in one
+        // place at a time, which reading its name would seem to take.
+        let named = match receiver.ty {
+            Ty::Enum(_) => true,
+            Ty::Payload(_) => {
+                !crate::limits::holds_unique(receiver.ty)
+                    && !self.cx.prelude.hidden_payload(receiver.ty)
+            }
+            _ => false,
+        };
+        if named && n.text == "name" && !called {
             return MemberOf::EnumName;
         }
         let Some(member) = self.host_member_of(receiver.ty, &n.text) else {
@@ -10085,6 +10414,7 @@ impl Cx<'_> {
         at: TextRange,
         range: TextRange,
     ) -> Expr {
+        let args: Vec<Expr> = (args.into_iter()).map(|a| self.keyed_for_host(a)).collect();
         // The host's rules for the call, its arguments checked (Manifold's editor
         // code: a brush's change to the world, a handle's drag that names no
         // setting [E4, E5]).
@@ -10763,6 +11093,22 @@ impl Cx<'_> {
         }
     }
 
+    /// What a call of unit `ci`'s `f` gives each parameter it leaves out, after the first
+    /// `skip`. A trait's default calls the trait's functions, so what it leaves out is as
+    /// the trait says, whoever offers it.
+    fn call_defaults(&self, ci: u16, f: &crate::items::FnSig, skip: usize) -> Vec<Option<Const>> {
+        let promised = self
+            .default_of
+            .filter(|_| ci == self.comp_index)
+            .and_then(|tr| tr.fns.iter().find(|x| x.name == f.name));
+        if let Some(tf) = promised {
+            return tf.defaults.clone();
+        }
+        (f.params.iter().skip(skip))
+            .map(|p| p.default.clone())
+            .collect()
+    }
+
     /// The function `n` of holder `ci` a call names, its `self` left out of its
     /// parameters.
     fn holder_target(
@@ -10808,12 +11154,7 @@ impl Cx<'_> {
                 .map(|p| (p.label().to_string(), p.ty))
                 .collect(),
             withs: f.params.iter().skip(me).map(|p| p.with.clone()).collect(),
-            defaults: f
-                .params
-                .iter()
-                .skip(me)
-                .map(|p| p.default.clone())
-                .collect(),
+            defaults: self.call_defaults(ci as u16, f, me),
             rest: f.rest,
         }))
     }
@@ -10975,16 +11316,7 @@ impl Cx<'_> {
             match slot {
                 Some(e) => fields.push(e),
                 None => match sig.defaults.get(i).cloned().flatten() {
-                    // The default as a value of its own type, then as the field's (a
-                    // default for a `T?` field is there).
-                    Some(d) => {
-                        let want = shape.fields[i].1;
-                        let own = match d {
-                            Const::None => want,
-                            _ => want.inner().unwrap_or(want),
-                        };
-                        fields.push(self.coerce(const_expr(&d, own, range), want));
-                    }
+                    Some(d) => fields.push(const_expr(&d, shape.fields[i].1, range)),
                     // Its default is a mistake, reported where it is written.
                     None if stray || sig.broken.get(i) == Some(&true) => {
                         fields.push(error_expr(range))
@@ -11639,16 +11971,11 @@ impl Cx<'_> {
                 name: self.unit.vars[var].name.clone(),
                 args,
             },
-            _ => {
-                if op == ConservedUse::Burn || op == ConservedUse::Merge {
-                    // `into.merge(other)` keeps `into`; `x.burn()` spends `x`.
-                }
-                ExprKind::ConservedHeld {
-                    op,
-                    target: receiver,
-                    args,
-                }
-            }
+            _ => ExprKind::ConservedHeld {
+                op,
+                target: receiver,
+                args,
+            },
         };
         let e = Expr { kind, ty, range };
         let _ = fails;
@@ -12100,7 +12427,7 @@ impl Cx<'_> {
                 .map(|p| (p.label().to_string(), p.ty))
                 .collect(),
             withs: f.params.iter().map(|p| p.with.clone()).collect(),
-            defaults: f.params.iter().map(|p| p.default.clone()).collect(),
+            defaults: self.call_defaults(ci, f, 0),
             rest: f.rest,
         }))
     }
@@ -12156,6 +12483,25 @@ impl Cx<'_> {
         checked
     }
 
+    /// Argument `a` as a host function is given it: a struct where it takes a trait is
+    /// keyed by the mod that declares it. A motion kind is `<mod>:<struct_in_snake>`, so
+    /// a game starting a dependency's struct starts the dependency's kind
+    /// (`base-player:dash`), not one of its own (K1c; the owner's decisions,
+    /// 2026-12-04). (Checked with no mod, as the IR's own tests are, it is the bare
+    /// name.)
+    fn keyed_for_host(&self, mut a: Expr) -> Expr {
+        if let ExprKind::ToTrait { value, name } = &mut a.kind
+            && let Ty::Struct(s) = value.ty
+        {
+            let bare = crate::items::snake(crate::prelude::HostPrelude::bare(&s.name));
+            *name = match self.cx.prelude.mod_of(&s.name) {
+                "" => bare,
+                m => format!("{m}:{bare}"),
+            };
+        }
+        a
+    }
+
     /// The call of `target` with its checked arguments.
     fn call_of(
         &mut self,
@@ -12165,17 +12511,6 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let t = *target;
-        // A struct passed where the mod's own function takes a trait is named as the
-        // mod declares it: the function's trait calls dispatch on that name
-        // [X3; lang-core-4].
-        let mut checked = checked;
-        for a in &mut checked {
-            if let ExprKind::ToTrait { value, name } = &mut a.kind
-                && let Ty::Struct(s) = value.ty
-            {
-                *name = s.name.clone();
-            }
-        }
         let site = if t.waits && !how.started {
             self.may_wait(range, &format!("`{}` waits", t.fname));
             Some(format!("{}()", t.qualified))
@@ -12551,20 +12886,10 @@ impl Cx<'_> {
             return out.push(error_expr(e.range));
         }
         let range = e.range;
-        // The host keys a struct it is given by the mod that declares it: a motion
-        // kind is `<mod>:<struct_in_snake>`, so a game starting a dependency's
-        // struct starts the dependency's kind (`base-player:dash`), not one of its
-        // own (K1c; the owner's decisions, 2026-12-04). A call to the mod's own
-        // function names the struct as the mod declares it, below [X3].
-        // (Checked with no mod, as the IR's own tests are, it is the bare name.)
+        // Named as the mod holds it, which is what a trait call dispatches on [X3]; a
+        // host function given it names it by the host's key ([`Self::host_call_of`]).
         let name = match e.ty {
-            Ty::Struct(s) => {
-                let bare = crate::prelude::HostPrelude::bare(&s.name);
-                match self.cx.prelude.mod_of(&s.name) {
-                    "" => crate::items::snake(bare),
-                    m => format!("{m}:{}", crate::items::snake(bare)),
-                }
-            }
+            Ty::Struct(s) => s.name.clone(),
             _ => String::new(),
         };
         out.push(Expr {
@@ -12719,9 +13044,7 @@ impl Cx<'_> {
             AK::Field {
                 base: Some(base),
                 name: Some(m),
-            } if matches!(base.kind(), AK::Name(t) if self.cx.conserved.contains(&t.text)) => {
-                Callee::Mint(base, m)
-            }
+            } if self.conserved_expr(base).is_some() => Callee::Mint(base, m),
             // `Step.keep(velocity)`.
             AK::Field {
                 base: Some(base),
@@ -13002,7 +13325,9 @@ impl Cx<'_> {
             t.range,
             format!("there is no function `{}`", t.text),
         );
-        if let Some(c) = closest(&t.text, known.into_iter()) {
+        if let Some(help) = crate::items::other_languages_fn(&t.text) {
+            d = d.help(help);
+        } else if let Some(c) = closest(&t.text, known.into_iter()) {
             d = d.help(format!("did you mean `{c}`?")).fix(
                 format!("change it to `{c}`"),
                 t.range,
@@ -13303,8 +13628,38 @@ impl Cx<'_> {
     fn asked_base(&mut self, base: ast::Expr<'_>) -> Expr {
         match self.asked_shape(base) {
             Some((src, n)) => self.asked_or_member(src, n, base.range()),
-            None => self.expr(base, None),
+            None => match base.kind() {
+                // `x?.Freezable?.freeze()`: asked of the entity when there is one.
+                AK::OptField {
+                    base: Some(src),
+                    name: Some(n),
+                } if self.trait_said(&n.text).is_some() => {
+                    let value = self.asked_base(src);
+                    self.asked_through(value, n, base.range())
+                }
+                _ => self.expr(base, None),
+            },
         }
+    }
+
+    /// `value?.Freezable`, before another `?.`: the thing on the entity `value` may be
+    /// that offers the trait, or none. On anything else, the member.
+    #[inline(never)]
+    fn asked_through(&mut self, value: Expr, n: &SyntaxToken, range: TextRange) -> Expr {
+        let inner = match value.ty {
+            Ty::Opt(t) if t.is_a_carrier() => *t,
+            _ => return self.opt_member_on(value, n, None, range, How::default()),
+        };
+        self.scopes.push(Vec::new());
+        let local = self.declare("?", inner, false, value.range, Some(value.clone()));
+        let on = Expr {
+            kind: ExprKind::Local(local),
+            ty: inner,
+            range: value.range,
+        };
+        let then = self.asked_on(on, n, range);
+        self.scopes.pop();
+        chain_of(value, local, then, range)
     }
 
     /// `x.Name` whose `Name` is a unit (the mod's or a dependency's) or a trait
@@ -13317,8 +13672,7 @@ impl Cx<'_> {
         else {
             return None;
         };
-        let named = self.attached_named(&n.text).is_some()
-            || self.cx.prelude.traits.iter().any(|t| t.name == n.text);
+        let named = self.attached_named(&n.text).is_some() || self.trait_said(&n.text).is_some();
         named.then_some((src, n))
     }
 
@@ -13783,6 +14137,28 @@ impl Cx<'_> {
             }
         }
         let m = self.receiver(base);
+        // A list kept anywhere else (`p.items[0] = 4`, `bank.queue[0] = 4`, a
+        // setting's) is no place to change: said as an assignment to it is.
+        if m.ty.item().is_some() {
+            if let Some((_, _, name)) = self.place(base, None) {
+                let at = m.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0206",
+                        at,
+                        format!(
+                            "setting an item changes a list kept in a `var`, and `{name}` isn't one"
+                        ),
+                    )
+                    .help("keep it in a `var` first: `var parts = …`")
+                }));
+            }
+            self.args_alone(Some(args));
+            if let Some(v) = value {
+                self.expr(v, None);
+            }
+            return None;
+        }
         if let (Some((key_ty, value_ty)), false) = (
             m.ty.map_types(),
             matches!(m.kind, ExprKind::Var(_)) && op.is_none(),
@@ -13790,7 +14166,7 @@ impl Cx<'_> {
             return self.map_set_at(m, key_ty, value_ty, args, op, value, range);
         }
         let Some((var, key_ty, value_ty)) = self.map_of(&m) else {
-            if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) && m.ty.item().is_none() {
+            if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) {
                 let what = self.a(m.ty);
                 let at = m.range;
                 let string = m.ty == Ty::Str;
@@ -13860,45 +14236,17 @@ impl Cx<'_> {
             range: base.range(),
         };
         let index = self.list_index(args, range)?;
-        let bin = match op.map(|o| o.text.as_str()) {
-            None => None,
-            Some("+=") => Some(BinOp::Add),
-            Some("-=") => Some(BinOp::Sub),
-            Some("*=") if item == Ty::Int => Some(BinOp::Mul),
-            Some(_) => {
-                let (at, word, what) = (
-                    op.map_or(range, |o| o.range),
-                    op.map(|o| o.text.clone()).unwrap_or_default(),
-                    self.a(item),
-                );
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0305",
-                        at,
-                        format!("`{word}` doesn't work on an item of `{name}`, which holds {what}"),
-                    )
-                    .help("work the new value out and put it in: `xs[i] = …`")
-                }));
-                return None;
+        let (bin, value) = match op {
+            None => {
+                let value = self.expr(value?, Some(item));
+                self.expect(&value, item, "the item");
+                (None, value)
+            }
+            Some(op) => {
+                let (bin, value) = self.held_change(op, item, &format!("`{name}`"), value?)?;
+                (Some(bin), value)
             }
         };
-        if bin.is_some() && item != Ty::Int && !item.is_floating() && !item.is_error() {
-            let (at, word, what) = (
-                op.map_or(range, |o| o.range),
-                op.map(|o| o.text.clone()).unwrap_or_default(),
-                self.a(item),
-            );
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0305",
-                    at,
-                    format!("`{word}` works on numbers, but `{name}` holds {what}"),
-                )
-            }));
-            return None;
-        }
-        let value = self.expr(value?, Some(item));
-        self.expect(&value, item, "the item");
         Some(Stmt::Assign {
             place,
             op: None,
@@ -13914,6 +14262,60 @@ impl Cx<'_> {
             },
             range,
         })
+    }
+
+    /// `op e` on an item or an entry of type `ty` that `holder` holds: the operator,
+    /// and `e` as it takes it, by the rules of an assignment to a `var` of that type.
+    /// `*=` and `/=` scale a float or a quantity by a plain number; `/=` on an int is
+    /// refused, since it gives a float [C6, B8].
+    fn held_change(
+        &mut self,
+        op: &SyntaxToken,
+        ty: Ty,
+        holder: &str,
+        value: ast::Expr<'_>,
+    ) -> Option<(BinOp, Expr)> {
+        let bin = match op.text.as_str() {
+            "+=" => BinOp::Add,
+            "-=" => BinOp::Sub,
+            "*=" => BinOp::Mul,
+            _ => BinOp::FDiv,
+        };
+        let scales = matches!(bin, BinOp::Mul | BinOp::FDiv) && ty.is_floating();
+        let given = self.expr(value, (!scales).then_some(ty));
+        if ty.is_error() {
+            return None;
+        }
+        if ty != Ty::Int && !ty.is_floating() {
+            let what = self.a(ty);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0305",
+                    op.range,
+                    format!("`{}` works on numbers, and {holder} holds {what}", op.text),
+                )
+            }));
+            return None;
+        }
+        if bin == BinOp::FDiv && !scales {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0304",
+                    op.range,
+                    "`/=` divides exactly, which gives a float, and an int can't hold one",
+                )
+                .help("for whole-number division, work it out with `div` and put it in with `=`")
+            }));
+            return None;
+        }
+        if scales {
+            return Some((bin, *self.scale(Box::new(given), holder, op)));
+        }
+        let mut given = given;
+        if !self.coerce_zero(&mut given, ty) {
+            self.expect(&given, ty, "the value");
+        }
+        Some((bin, given))
     }
 
     /// `xs.insert(v, at: i)` and `xs.remove(at: i)` on a list kept in a `var`
@@ -14047,12 +14449,6 @@ impl Cx<'_> {
                 range,
             }));
         };
-        let bin = match op.text.as_str() {
-            "+=" => BinOp::Add,
-            "-=" => BinOp::Sub,
-            "*=" => BinOp::Mul,
-            _ => BinOp::FDiv,
-        };
         let (key, or) = self.map_key_or(args, key_ty, value_ty, range)?;
         let Some(or) = or else {
             let (at, word) = (op.range, op.text.clone());
@@ -14066,20 +14462,7 @@ impl Cx<'_> {
             }));
             return None;
         };
-        if value_ty != Ty::Int && !value_ty.is_floating() {
-            let (at, word, what) = (op.range, op.text.clone(), self.a(value_ty));
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0305",
-                    at,
-                    format!("`{word}` works on numbers, and this map holds {what}"),
-                )
-            }));
-            return None;
-        }
-        let x = self.expr(value?, Some(value_ty));
-        self.expect(&x, value_ty, "the value");
-        // The key once, in a local no source names.
+        // The key once, in a local no source names, and before the value.
         let at = key.range;
         let held = self.declare("key#", key_ty, false, at, None);
         self.pending.push(Stmt::Let {
@@ -14087,6 +14470,28 @@ impl Cx<'_> {
             init: key,
             range: at,
         });
+        let (bin, x) = self.held_change(op, value_ty, "this map", value?)?;
+        // The value before the entry is read: what working it out did to the map
+        // stays (`x op= e` works `e` out first). A value written out changes nothing.
+        let x = if matches!(
+            x.kind,
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Local(_) | ExprKind::Error
+        ) {
+            x
+        } else {
+            let (at, ty) = (x.range, x.ty);
+            let given = self.declare("value#", ty, false, at, None);
+            self.pending.push(Stmt::Let {
+                local: given,
+                init: x,
+                range: at,
+            });
+            Expr {
+                kind: ExprKind::Local(given),
+                ty,
+                range: at,
+            }
+        };
         let read_key = || Expr {
             kind: ExprKind::Local(held),
             ty: key_ty,
@@ -14212,27 +14617,22 @@ impl Cx<'_> {
     /// `Coins.zero` (or another member) read as a value of a conserved type `t`: an
     /// empty amount is only a var's starting value (P0701), and nothing else of the
     /// type is a value.
-    fn conserved_field(&mut self, t: &SyntaxToken, n: &SyntaxToken, range: TextRange) -> Expr {
+    fn conserved_field(&mut self, b: ast::Expr<'_>, n: &SyntaxToken, range: TextRange) -> Expr {
+        let t = b.0.text().trim().to_string();
         let d = if n.text == "zero" {
             Diagnostic::error(
                 "P0701",
                 range,
                 format!(
-                    "`{}.zero` is only a var's starting value: an amount is made with `mint`",
-                    t.text
+                    "`{t}.zero` is only a var's starting value: an amount is made with `mint`"
                 ),
             )
             .help(format!(
-                "start a var with it (`var balance: {0} = {0}.zero`); in code, `c.split(0)` gives an empty one",
-                t.text
+                "start a var with it (`var balance: {t} = {t}.zero`); in code, `c.split(0)` gives an empty one"
             ))
         } else {
-            Diagnostic::error("P0206", n.range, format!("{} has no `{}`", t.text, n.text)).help(
-                format!(
-                    "{} are made with `{}.mint(n, reason: \"…\")`",
-                    t.text, t.text
-                ),
-            )
+            Diagnostic::error("P0206", n.range, format!("{t} has no `{}`", n.text))
+                .help(format!("{t} are made with `{t}.mint(n, reason: \"…\")`"))
         };
         self.report(diag(|| d));
         error_expr(range)
@@ -14245,26 +14645,16 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Expr {
-        let AK::Name(t) = base.kind() else {
-            unreachable!()
-        };
-        let am = self
-            .cx
-            .conserved
-            .iter()
-            .position(|a| *a == t.text)
-            .unwrap_or(0) as u16;
+        let am = self.conserved_expr(base).unwrap_or(0);
+        let t = base.0.text().trim().to_string();
         if m.text != "mint" {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0206",
                     m.range,
-                    format!("{} has no function `{}`", t.text, m.text),
+                    format!("{t} has no function `{}`", m.text),
                 )
-                .help(format!(
-                    "{} are made with `{}.mint(n, reason: \"…\")`",
-                    t.text, t.text
-                ))
+                .help(format!("{t} are made with `{t}.mint(n, reason: \"…\")`"))
             }));
             return error_expr(range);
         }
@@ -14276,7 +14666,7 @@ impl Cx<'_> {
             &mut self.counting,
             args.first()
                 .and_then(|x| x.value())
-                .map(|v| (v.range(), t.text.to_lowercase(), false)),
+                .map(|v| (v.range(), t.to_lowercase(), false)),
         );
         let mut checked = self.args("mint", &params, args, range);
         self.counting = before;
@@ -14336,6 +14726,42 @@ impl Cx<'_> {
             };
         }
         out
+    }
+
+    /// The conserved amount `e` names, as [`Self::type_expr`] finds a type: `Coins`, or
+    /// `beltworks.Coins`, a dependency's by its mod [O7, X1].
+    fn conserved_expr(&self, e: ast::Expr<'_>) -> Option<u16> {
+        let prelude = self.cx.prelude;
+        let held = match e.kind() {
+            AK::Name(t) if self.lookup(&t.text).is_none() => {
+                prelude.type_name_in(&self.unit.file, &t.text)
+            }
+            AK::Field {
+                base: Some(b),
+                name: Some(n),
+            } => {
+                let AK::Name(q) = b.kind() else {
+                    return None;
+                };
+                let [id] = prelude.mods_written(&q.text)[..] else {
+                    return None;
+                };
+                if self.lookup(&q.text).is_some()
+                    || self.unit.var(&q.text).is_some()
+                    || self.unit.setting(&q.text).is_some()
+                    || self.unit.need(&q.text).is_some()
+                {
+                    return None;
+                }
+                let held = prelude.type_of_mod(id, &n.text);
+                if prelude.mod_of(held) != id {
+                    return None;
+                }
+                held
+            }
+            _ => return None,
+        };
+        prelude.conserved_kind(held)
     }
 
     /// The type expression `e` names, where it names one rather than a value:
@@ -15439,17 +15865,10 @@ impl Cx<'_> {
             }
             || matches!(
                 t,
-                Ty::Int
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Float
-                    | Ty::Angle
-                    | Ty::Time
-                    | Ty::Distance
-                    | Ty::Enum(_)
-                    | Ty::Moment
-                    | Ty::Error
+                Ty::Int | Ty::Bool | Ty::Str | Ty::Enum(_) | Ty::Moment | Ty::Error
             )
+            // A float or a quantity of any kind (`speed == 0`).
+            || t.is_floating()
             // A time of day, and two players, the same player by their lasting ids.
             || t.is_clock()
             || t.is_narrowed()
@@ -16046,9 +16465,18 @@ impl Cx<'_> {
         let (kind, ty, site) = match w.kind() {
             ast::WaitKind::For(e) => {
                 let x = match e {
-                    Some(e) => self.expr(e, Some(Ty::Time)),
+                    Some(e) => {
+                        // `wait f()`: the call as it is without the word, and what it
+                        // gives [M2].
+                        self.statement = statement;
+                        self.handling = handled;
+                        self.expr(e, Some(Ty::Time))
+                    }
                     None => error_expr(range),
                 };
+                if self.call_that_waits(&x) {
+                    return x;
+                }
                 if !x.ty.is_error() && x.ty != Ty::Time {
                     self.report(diag(|| Diagnostic::error(
                             "P0808",
@@ -16076,6 +16504,16 @@ impl Cx<'_> {
             kind: ExprKind::Wait(Box::new(Wait { kind, site })),
             ty,
             range,
+        }
+    }
+
+    /// Whether `x` is a call of a function that waits.
+    fn call_that_waits(&self, x: &Expr) -> bool {
+        match &x.kind {
+            ExprKind::Call { unit, func, .. } | ExprKind::RemoteCall { unit, func, .. } => {
+                self.cx.units[*unit as usize].fns[*func].waits
+            }
+            _ => false,
         }
     }
 
@@ -16313,7 +16751,7 @@ impl Cx<'_> {
                         ))
                     }
                     Some(need) => {
-                        let c = comps.iter().find(|c| c.name == need.unit)?;
+                        let c = (comps.iter()).find(|c| c.is_attached() && c.name == need.unit)?;
                         let ev = c.events.iter().find(|ev| ev.name == n.text)?;
                         let (w, g) = script(c, ev);
                         Some((w, g, Some(c)))
@@ -16323,16 +16761,28 @@ impl Cx<'_> {
                         let AK::Field { name: Some(cn), .. } = b.kind() else {
                             return None;
                         };
-                        let c = comps.iter().find(|c| c.name == cn.text)?;
-                        let ev = c.events.iter().find(|ev| ev.name == n.text)?;
-                        let (mut w, g) = script(c, ev);
+                        // Some unit of that name has the event; which one is meant
+                        // is what the value says (an import's name, or by its mod).
+                        let held = self.held(&cn.text);
+                        let has = |c: &UnitSig| c.events.iter().any(|ev| ev.name == n.text);
+                        let any = comps.iter().any(|c| {
+                            c.is_attached()
+                                && (c.name == held || c.local_name() == cn.text)
+                                && has(c)
+                        });
+                        if !any {
+                            return None;
+                        }
                         let x = self.receiver(b);
                         if x.ty.is_error() {
                             return Some(Err(()));
                         }
-                        if !matches!(x.ty, Ty::Remote(_)) {
+                        let Ty::Remote(ci) = x.ty else {
                             return None;
-                        }
+                        };
+                        let c = &comps[usize::from(ci)];
+                        let ev = c.events.iter().find(|ev| ev.name == n.text)?;
+                        let (mut w, g) = script(c, ev);
                         w.on = Some(*x);
                         Some((w, g, Some(c)))
                     }
@@ -16971,7 +17421,14 @@ fn to_float(e: Box<Expr>) -> Box<Expr> {
 /// The type the left side of `op` is checked against.
 /// Whether `e` is a whole-number literal as written (`7`, `3_600`).
 fn a_literal_int(e: ast::Expr<'_>) -> bool {
-    matches!(e.kind(), AK::Literal(t) if t.kind == SyntaxKind::Int)
+    match e.kind() {
+        AK::Literal(t) => t.kind == SyntaxKind::Int,
+        AK::Prefix {
+            op,
+            operand: Some(x),
+        } => op.text == "-" && matches!(x.kind(), AK::Literal(t) if t.kind == SyntaxKind::Int),
+        _ => false,
+    }
 }
 
 fn left_wants(op: BinOp) -> Option<Ty> {
@@ -17157,8 +17614,20 @@ fn put_first(rest: &mut Vec<Expr>, first: Box<Expr>) {
     rest.insert(0, *first);
 }
 
-/// A constant as an expression: a parameter's default.
+/// A constant as an expression of type `ty`: a parameter's, a field's or a case
+/// value's default. For a `T?` it is there, unless it is `none`.
 fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
+    if let Ty::Opt(inner) = ty
+        && !matches!(c, Const::None)
+    {
+        let value = const_expr(c, *inner, range);
+        let kind = if inner.has_niche() {
+            value.kind
+        } else {
+            ExprKind::Some(Box::new(value))
+        };
+        return Expr { kind, ty, range };
+    }
     let kind = match c {
         Const::Int(n) => ExprKind::Int(*n),
         Const::Bool(b) => ExprKind::Bool(*b),
@@ -17169,7 +17638,7 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
         // A case with its values, each in the case's order [Q45].
         Const::Case(i, values) => ExprKind::CaseValue {
             case: *i,
-            args: match ty.inner().unwrap_or(ty) {
+            args: match ty {
                 Ty::Payload(p) => values
                     .iter()
                     .zip(p.cases.get(usize::from(*i)).map_or(&[][..], |c| &c.1[..]))
@@ -17178,10 +17647,29 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
                 _ => Vec::new(),
             },
         },
-        // (No parameter's default is a map, a list or a struct.)
-        Const::Part(_) | Const::None | Const::Empty | Const::List(_) | Const::Struct(_) => {
-            ExprKind::None
+        Const::Empty if ty.map_types().is_some() => ExprKind::EmptyMap,
+        Const::Empty => ExprKind::EmptyList,
+        Const::List(items) if items.is_empty() => ExprKind::EmptyList,
+        Const::List(items) => {
+            let item = ty.item().unwrap_or(Ty::Error);
+            ExprKind::ListOf(items.iter().map(|v| const_expr(v, item, range)).collect())
         }
+        Const::Struct(values) => {
+            let shape = match ty {
+                Ty::Struct(s) => s.fields.clone(),
+                _ => Vec::new(),
+            };
+            ExprKind::StructLit {
+                fields: values
+                    .iter()
+                    .zip(&shape)
+                    .map(|(v, (_, t))| const_expr(v, *t, range))
+                    .collect(),
+                order: (0..shape.len()).collect(),
+            }
+        }
+        // (No default is a part of a model: only a setting names one.)
+        Const::Part(_) | Const::None => ExprKind::None,
     };
     Expr { kind, ty, range }
 }

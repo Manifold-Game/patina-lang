@@ -1,0 +1,19 @@
+// The right side of `||` may never run, so it can't be the only place a value goes.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn melt(k: Key) -> bool {
+        k.destroy()
+        return true
+    }
+
+    fn go(done: bool) {
+        let k = Key(code: 1)
+        if done || melt(k) {
+            print("done")
+        }
+    }
+}

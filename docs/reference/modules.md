@@ -84,6 +84,10 @@ them: a mod it doesn't list is unknown (P0608).
 - `import beltworks.Conveyor` at the top of a file names a dependency's `pub` type bare in
   that file, and `import beltworks.Conveyor as Belt` names it `Belt` there instead. An
   import holds only in its own file.
+- A name an import gives stands wherever the type's own name does: in an offer
+  (`: Belt`), a `with`, a `match` arm, an `extend`, or a var's starting value.
+- A dependency may give a value of a third mod's type (`pub fn at() -> shapes.Pos`). The
+  third mod is then one this mod lists too (P0608).
 - A `match` on another mod's enum always needs `else` (P0715), so adding a case to a
   `pub enum` is a compatible change.
 
@@ -132,12 +136,10 @@ actor Map {
 **On the generic backend** a mod calls a dependency's units, and through a trait any
 loaded mod's, when its host links calls between mods (`guest.mods`,
 [Calls on a data-only host](../hosts.md#calls-on-a-data-only-host)); the toy does. A
-host that doesn't refuses the call (P0984). A mod hears a dependency's `pub` events, and
-a trait's events raised in any mod, when its host carries events between mods
-(`guest.mods.raise` and `hear`,
-[Events between mods](../hosts.md#events-between-mods)); the toy does. A host that
-doesn't refuses a handler of a dependency's event (P0984), and a handler of a trait's
-event there hears its own mod's offerers alone. Manifold's engine runs calls between
+host that doesn't refuses the call (P0984). A mod hears its own events, a dependency's
+`pub` events, and a trait's events raised in any mod, when its host runs the handlers of
+events (`guest.mods.raise` and `hear`, [Events](../hosts.md#events)); the toy does. A
+host that doesn't refuses every handler of an event (P0984). Manifold's engine runs calls between
 mods (each under its own mod's permissions); its reference says how.
 
 ## Versions

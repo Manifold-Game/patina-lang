@@ -1,0 +1,14 @@
+// A float in text has at most six digits after the point, rounded, and is written in
+// full up to a million million: a large one's digits are its own.
+// run: call Shop.show
+
+actor Shop {
+    var big = 999999999999.0
+
+    fn show() {
+        print("{big} {big - 0.5} {-big}")
+        print("{8156.74209} {60338289763.5} {4503599627.25}")
+        print("{99999.9999995} {0.9999999} {1.0000005} {0.0000004}")
+        print("{big + 1.0} {big * 4.0} {0.0 - 0.25}")
+    }
+}

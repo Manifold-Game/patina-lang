@@ -1,0 +1,9 @@
+// `*=` scales by a plain number: a time by a time is no time.
+
+actor Timer {
+    var left: [string: time] = [:]
+
+    fn go() {
+        left["a", or: 0s] *= 3s
+    }
+}

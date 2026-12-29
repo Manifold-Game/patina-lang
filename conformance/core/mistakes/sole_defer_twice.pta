@@ -1,0 +1,15 @@
+// A `defer` runs last, so what the code after it hands over is gone by then.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn go() {
+        let k = Key(code: 1)
+        defer {
+            k.destroy()
+        }
+        k.destroy()
+    }
+}

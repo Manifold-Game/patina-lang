@@ -230,11 +230,11 @@ pub struct GuestFind {
 ///   `other.Opens?` ask.
 ///
 /// - `raise`, the host's `func(event: u64, handle: u64, payload: list<u8>)`: an
-///   event a mod's unit raised that other mods may hear (a `pub` event of a `pub`
-///   unit), its values in patina-wire 1, told after the run's own handlers heard it;
-/// - `hear`, the world's export of the same shape the host tells a mod another
-///   mod's event through, after the run that raised it: a run of its own, in which
-///   the mod's handlers of the event hear it.
+///   event a run of the mod's raised, its own unit's or one the host fired at it, its
+///   values in patina-wire 1. The module runs no handler of it itself;
+/// - `hear`, the world's export `func(handler: u64, handle: u64, payload:
+///   list<u8>)` the host runs one handler of an event through, the mod's own or
+///   another mod's event, after the run that raised it: a run of its own.
 ///
 /// `call` and `serve` go together, and `things` needs them: a thing is called
 /// through the host. `raise` and `hear` go together.
@@ -462,7 +462,7 @@ fn guest_mods(v: &Json) -> Result<GuestMods, String> {
         call_struct: member("call-struct"),
     };
     if mods.raise.is_some() != mods.hear.is_some() {
-        return Err("host.json: `guest.mods` names `raise` and `hear` together: an event one mod raises comes out of one and into the others"
+        return Err("host.json: `guest.mods` names `raise` and `hear` together: an event a run raises comes out of one, and its handlers are run through the other"
             .into());
     }
     if mods.call.is_some() != mods.serve.is_some() {

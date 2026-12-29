@@ -246,7 +246,7 @@ pub(super) fn carried_rows(
 /// One item (or one entry's key or value) of `old` type, flat as `vals`, as one of
 /// `new` type: by its parts' names with no starting value, so a part with nothing to
 /// carry and no default loses it (none back); a plain value copied.
-fn part(
+pub(super) fn part(
     (old_ty, new_ty): (Ty, Ty),
     vals: &[Val],
     preludes: Preludes<'_>,

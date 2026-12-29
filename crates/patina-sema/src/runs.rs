@@ -97,9 +97,10 @@ fn run_of<'t>(k: ast::KindItem<'t>, words: Words<'_>) -> Option<Runs<'t>> {
 /// longer declares it.
 pub fn members_of<'a>(
     sf: ast::SourceFile<'a>,
-    words: Words<'_>,
+    prelude: &crate::prelude::HostPrelude,
     comp: &crate::items::UnitSig,
 ) -> Option<Vec<Member<'a>>> {
+    let words = prelude.words();
     let named = |n: Option<&SyntaxToken>| n.is_some_and(|n| n.text == comp.name);
     if let Some(kind) = comp.kind() {
         let mut items = words.items_of(sf, kind);
@@ -117,11 +118,29 @@ pub fn members_of<'a>(
         crate::items::Holder::Struct(_) => {
             sf.structs().find(|s| named(s.name()))?.members().collect()
         }
-        // Every `extend` block of the type in the file, in order: the checker holds
-        // them as one.
-        crate::items::Holder::Extend(_) => sf
+        // A glue mod's, for the unit of the mod its blocks name: its holder has the
+        // name the mod holds that unit under, which may not be the one written [X1].
+        crate::items::Holder::Extend(_) if comp.glue_for.is_some() => {
+            let glue = comp.glue_for.as_ref()?;
+            sf.extends()
+                .filter(|e| {
+                    let path = e.path();
+                    let module = (path.len() > 1).then(|| path[0].text.as_str());
+                    path.last().is_some_and(|n| n.text == glue.name)
+                        && module == glue.module.as_deref()
+                })
+                .flat_map(|e| e.members())
+                .collect()
+        }
+        // Every `extend` block of the type in the file, in order, whichever of its
+        // names each writes: the checker holds them as one.
+        crate::items::Holder::Extend(ty) => sf
             .extends()
-            .filter(|e| named(e.path().last().copied()))
+            .filter(|e| {
+                prelude
+                    .extended_type(&comp.file, &e.path())
+                    .is_some_and(|(_, t)| t == ty)
+            })
             .flat_map(|e| e.members())
             .collect(),
         // The functions at the top of the file [D4].
@@ -138,7 +157,7 @@ pub fn members_of<'a>(
 pub fn fn_syntax<'a>(
     comp: &crate::items::UnitSig,
     fi: usize,
-    words: Words<'_>,
+    prelude: &crate::prelude::HostPrelude,
     file: impl Fn(&str) -> Option<ast::SourceFile<'a>>,
 ) -> Option<crate::check::BodySyntax<'a>> {
     use crate::check::BodySyntax;
@@ -154,7 +173,7 @@ pub fn fn_syntax<'a>(
             .find(|x| x.name().is_some_and(|n| n.text == d.function))?;
         return Some(BodySyntax::Fn(fi, fs));
     }
-    let members = members_of(file(&comp.file)?, words, comp)?;
+    let members = members_of(file(&comp.file)?, prelude, comp)?;
     match (f.of_handler, members.get(f.member_index).copied()?) {
         (Some(hi), _) => match members.get(comp.handlers.get(hi)?.member_index).copied()? {
             Member::Handler(hs) => Some(BodySyntax::HandlerFn(fi, hs)),

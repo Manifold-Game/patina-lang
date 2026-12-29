@@ -131,7 +131,7 @@ fall: `PATINA_REGEN_GAME_WORDS=1` lowers the file after a change removes some.
 
 ## Licence
 
-Not chosen yet.
+MIT: see [LICENSE](LICENSE).
 
 ## Unit tests live under `tests/src`
 

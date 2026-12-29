@@ -377,6 +377,22 @@ impl Dialect for DataOnlyDialect {
     fn profile(&self) -> &HostProfile {
         &DATA_ONLY
     }
+
+    /// A timer's interval is one the core works out: such a host is told how long it
+    /// is, and has no code of its own to ask it with [T5].
+    fn item(&self, cx: &mut ItemApi<'_, '_>, step: ItemStep<'_, '_>) -> bool {
+        if let ItemStep::Timer { handler, sig } = &step
+            && sig.interval.is_none()
+            && let Some(how_often) = handler.interval()
+        {
+            let written = how_often.0.text();
+            cx.report(crate::diag::common::no_interval(
+                how_often.range(),
+                written.trim(),
+            ));
+        }
+        true
+    }
 }
 
 /// The data-only dialect, for a front end with no host's rules.

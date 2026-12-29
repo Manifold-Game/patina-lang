@@ -143,6 +143,9 @@ pub struct Names {
     /// the frame its part is read into [D3]. Every unit's, in a mod with
     /// client code.
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
+    /// Whether any unit keeps a map in a var: the frames are shared before they are
+    /// saved ([`crate::SHARE_FRAMES`]).
+    pub map_vars: bool,
     /// Of those units' vars, the ones only the entity's owner's machine has
     /// (`sync(owner)`), by unit and var: a read asks first whether this
     /// machine has them ([`crate::OWNERS_PART`]).
@@ -381,6 +384,9 @@ impl Names {
                 .all_members()
                 .map(|m| (m.id, m.name.clone()))
                 .collect(),
+            map_vars: units
+                .iter()
+                .any(|c| c.vars.iter().any(|v| matches!(v.ty, Ty::Map(_)))),
             need_layouts: if units.iter().any(|c| c.local_side.is_some()) {
                 units
                     .iter()
@@ -676,7 +682,9 @@ fn ceil_div(n: i128, d: i128) -> i128 {
 
 /// A `T?` that is there, from `T`'s values.
 fn some_of(inner: Ty, vals: Vec<Operand>) -> Vec<Operand> {
-    if inner.has_niche() {
+    // `T??` is `T?` ([`Ty::opt`]): an item of a `[int?]` that is there already says
+    // whether it holds a value.
+    if inner.has_niche() || matches!(inner, Ty::Opt(_)) {
         return vals;
     }
     let mut v = vec![Operand::I32(1)];
@@ -692,6 +700,10 @@ fn zero_of(t: ValTy) -> Operand {
         ValTy::F32 => Operand::F32(0),
     }
 }
+
+/// The bit that tells a look at an amount in a map from a held value's handle: a
+/// host's ledger gives handles from 1, and a run's memory ends at two gigabytes.
+const LOOK: i32 = i32::MIN;
 
 /// The parameters every handler and function takes before its own: the frame table,
 /// the entity's handle and its durable id.
@@ -1440,9 +1452,11 @@ impl Lw<'_> {
         true
     }
 
-    /// A value's flat values from the cells at `at + offset`, eight bytes each.
+    /// A value's flat values from the cells at `at + offset`, eight bytes each. A map
+    /// kept in the row is held twice from here on, by the row and by who reads it
+    /// ([`Self::share_map`]).
     fn load_row(&mut self, ty: Ty, at: Operand, offset: u32) -> Vec<Operand> {
-        flat(ty)
+        let vals: Vec<Operand> = flat(ty)
             .into_iter()
             .enumerate()
             .map(|(k, t)| {
@@ -1456,7 +1470,9 @@ impl Lw<'_> {
                     },
                 )
             })
-            .collect()
+            .collect();
+        self.share_map(ty, &vals);
+        vals
     }
 
     /// A value's flat values into the cells at `at + offset`.
@@ -1607,6 +1623,82 @@ impl Lw<'_> {
         }
         let t = self.text_of(pieces);
         (t[0].clone(), t[1].clone())
+    }
+
+    /// The amounts among `vals`, the entry of `key` in map var `var` that code looks at
+    /// and doesn't take: each a look at what its cell holds now, which only `.value`
+    /// reads (P0720 refuses the rest). A look is the place in the run's memory the
+    /// amount is written at, with [`LOOK`] set, where a held value is a handle.
+    fn look_at_conserved(&mut self, var: usize, ty: Ty, key: Operand, vals: &mut [Operand]) {
+        let parts = unique_parts(ty);
+        let own_cells = parts.len() > 1;
+        for (off, leaf, field) in parts {
+            if !matches!(leaf, Ty::Conserved(_)) {
+                continue;
+            }
+            let field = field.as_deref().filter(|_| own_cells);
+            let (p, len) = self.entry_cell(var, key.clone(), field);
+            let holds = self.temp(ValTy::I64);
+            self.emit(Inst::Conserved {
+                op: ConservedOp::ValueOfAt {
+                    unit: self.unit.to_string(),
+                },
+                args: vec![Operand::Local(SELF_ID), p, len],
+                results: vec![holds],
+            });
+            let at = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::runtime::ALLOC.into()),
+                args: vec![Operand::I32(8), Operand::I32(8)],
+                results: vec![at],
+            });
+            self.emit(Inst::Store {
+                ty: MemTy::I64,
+                addr: Operand::Local(at),
+                offset: 0,
+                value: Operand::Local(holds),
+            });
+            vals[off] = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Or,
+                    ValTy::I32,
+                    Operand::Local(at),
+                    Operand::I32(LOOK),
+                ),
+            );
+        }
+    }
+
+    /// How much the held value `held` is, or a look at one ([`Self::look_at_conserved`]),
+    /// which a struct's function may be given in the struct.
+    fn held_value(&mut self, held: Operand) -> Operand {
+        let v = self.temp(ValTy::I64);
+        let read = Inst::Conserved {
+            op: ConservedOp::HeldValue,
+            args: vec![held.clone()],
+            results: vec![v],
+        };
+        let look = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I32, held.clone(), Operand::I32(0)),
+        );
+        self.out.push(Vec::new());
+        let at = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::And, ValTy::I32, held, Operand::I32(!LOOK)),
+        );
+        self.emit(Inst::Set(
+            v,
+            Expr::Load {
+                ty: MemTy::I64,
+                addr: at,
+                offset: 0,
+            },
+        ));
+        let looked = self.out.pop().expect("the branch");
+        self.emit_if(look, looked, vec![read]);
+        Operand::Local(v)
     }
 
     fn map_put(
@@ -1780,8 +1872,12 @@ impl Lw<'_> {
         );
         self.emit(Inst::BrIf(done, 1));
         let k = self.load_row(key_ty, Operand::Local(at), 0);
+        let k_value = k.first().cloned();
         self.bind(*key, k);
-        let vals = self.load_row(ty, Operand::Local(at), key_width(key_ty));
+        let mut vals = self.load_row(ty, Operand::Local(at), key_width(key_ty));
+        if let Some(k) = k_value {
+            self.look_at_conserved(*var, ty, k, &mut vals);
+        }
         self.bind(*value, vals);
         self.loop_body(body, labels);
         self.emit(Inst::Set(
@@ -1888,6 +1984,7 @@ impl Lw<'_> {
         let parts = if *op == MapOp::Remove {
             unique_parts(ty)
         } else {
+            self.look_at_conserved(*var, ty, k.clone(), &mut vals);
             Vec::new()
         };
         let own_cells = parts.len() > 1;
@@ -2932,6 +3029,7 @@ impl Lw<'_> {
         match &e.kind {
             TK::OldField(..) => self.expr_old_field(e),
             TK::Some(..) => self.expr_some(e),
+            TK::There(..) => self.expr_there(e),
             TK::OptOr { .. } => self.expr_opt_or(e),
             TK::OptExit { .. } => self.expr_opt_exit(e),
             // An int as the float of the same value (`total / among`) [B8].
@@ -3516,9 +3614,7 @@ impl Lw<'_> {
             e.range,
         );
         let row = self.row_at(v[0].clone(), at, list_stride(item));
-        let out = self.load_row(item, row, 0);
-        self.share_map(item, &out);
-        out
+        self.load_row(item, row, 0)
     }
 
     /// What a list is asked [T3], written where it is asked: a loop over the list's
@@ -3736,9 +3832,7 @@ impl Lw<'_> {
                 }
                 let then = self.out.pop().expect("the branch");
                 self.emit_if(some.clone(), then, vec![]);
-                let mut r = vec![some];
-                r.extend(out.into_iter().map(Operand::Local));
-                r
+                self.found_or_none(item, some, out)
             }
             ListFn::Contains => {
                 // The value once, then each item against it with `==`: the first
@@ -4204,11 +4298,7 @@ impl Lw<'_> {
                         Expr::Un(UnOp::ExtendU, ValTy::I32, Operand::Local(found)),
                     )],
                     ListFn::Filter => vec![Operand::Local(kept), Operand::Local(found)],
-                    _ => {
-                        let mut r = vec![Operand::Local(found)];
-                        r.extend(best.into_iter().map(Operand::Local));
-                        r
-                    }
+                    _ => self.found_or_none(item, Operand::Local(found), best),
                 }
             }
         }
@@ -4415,11 +4505,16 @@ impl Lw<'_> {
             method,
             args,
             forward,
+            fails,
             ..
         } = &e.kind
         else {
             unreachable!("`expr_trait_value_call` lowers a trait call")
         };
+        // A struct's function changes nothing a failed call would undo; what its
+        // arguments did is undone with it, as a remote call's are [A2; crossmod-1].
+        let opened = (fails.is_some() && (self.works(thing) || args.iter().any(|a| self.works(a))))
+            .then(|| self.open_nested(true));
         let v = self.expr(thing);
         let held: Vec<Local> = v
             .into_iter()
@@ -4438,7 +4533,10 @@ impl Lw<'_> {
                 arg_vals.push(Operand::Local(l));
             }
         }
-        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let outs: Vec<Local> = flat_result(e.ty, *fails)
+            .into_iter()
+            .map(|t| self.temp(t))
+            .collect();
         // Its struct's place among the trait's offering structs, and that struct's
         // cells: a value a kept data row holds is decoded already (its length cell
         // `-(offer + 1)`, its bytes cell the cells); one in bytes is worked out once
@@ -4537,7 +4635,16 @@ impl Lw<'_> {
         });
         let elsewhere = self.out.pop().expect("the branch");
         self.emit_if(missing, elsewhere, vec![]);
-        outs.into_iter().map(Operand::Local).collect()
+        let outs: Vec<Operand> = outs.into_iter().map(Operand::Local).collect();
+        if let Some(saved) = opened {
+            let ok = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I32, outs[0].clone(), Operand::I32(-1)),
+            );
+            self.emit(Inst::RunEnd { ok });
+            self.restore_if_failed(&outs, saved);
+        }
+        outs
     }
 
     /// What a `match` chooses its arm by, and the values its arms may take, from
@@ -4770,6 +4877,14 @@ impl Lw<'_> {
         let mut v = vec![Operand::I32(1)];
         v.extend(self.expr(x));
         v
+    }
+
+    fn expr_there(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::There(x) = &e.kind else {
+            unreachable!("`expr_there` lowers its own kind")
+        };
+        let v = self.expr(x);
+        self.unwrap_opt(x.ty, v)
     }
 
     fn expr_opt_or(&mut self, e: &TE) -> Vec<Operand> {
@@ -5279,6 +5394,26 @@ impl Lw<'_> {
         v
     }
 
+    /// `vals`, a value of type `ty`, kept eight bytes apart in memory of the run's own:
+    /// where they are.
+    fn cells_of(&mut self, ty: Ty, vals: &[Operand]) -> Operand {
+        let cells = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![Operand::I32(8 * vals.len().max(1) as i32), Operand::I32(8)],
+            results: vec![cells],
+        });
+        for (k, (v, t)) in vals.iter().zip(flat(ty)).enumerate() {
+            self.emit(Inst::Store {
+                ty: cell_of(t).0,
+                addr: Operand::Local(cells),
+                offset: 8 * k as u32,
+                value: v.clone(),
+            });
+        }
+        Operand::Local(cells)
+    }
+
     fn expr_to_trait(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ToTrait { value, name } = &e.kind else {
             unreachable!("`expr_to_trait` lowers its own kind")
@@ -5288,6 +5423,26 @@ impl Lw<'_> {
         let vals = self.expr(value);
         let len = name.len() as i32;
         let d = self.data(name.as_bytes().to_vec());
+        // A value a trait's call reads is as data is, a time its text; one a host's
+        // function reads (keyed for it, no struct's name) is as the host's values are.
+        if let Ty::Struct(s) = value.ty
+            && s.name == *name
+            && !written_inline(value.ty)
+        {
+            let cells = self.cells_of(value.ty, &vals);
+            let (buf, n) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+            self.emit(Inst::Call {
+                callee: Callee::Func(format!("{}{}", crate::DATA_ENCODE, s.name)),
+                args: vec![cells],
+                results: vec![buf, n],
+            });
+            return vec![
+                Operand::Data(d),
+                Operand::I32(len),
+                Operand::Local(buf),
+                Operand::Local(n),
+            ];
+        }
         let size = postcard_size(value.ty);
         let buf = self.temp(ValTy::I32);
         self.emit(Inst::Call {
@@ -5480,28 +5635,19 @@ impl Lw<'_> {
             self.share_map(e.ty, &v);
             return v;
         }
-        if matches!(e.ty, Ty::Map(_)) {
-            let v: Vec<Operand> = slots
-                .into_iter()
-                .map(|l| {
-                    let t = self.f.ty_of(l);
-                    self.set(t, Expr::Op(Operand::Local(l)))
-                })
-                .collect();
-            self.share_map(e.ty, &v);
-            return v;
-        }
         // A `var` can be assigned by what is worked out next (a later
         // operand, a later argument, the statement's own assignment), so
         // its value is copied now: a value is what it was when it was
         // worked out (call A).
-        slots
+        let v: Vec<Operand> = slots
             .into_iter()
             .map(|l| {
                 let t = self.f.ty_of(l);
                 self.set(t, Expr::Op(Operand::Local(l)))
             })
-            .collect()
+            .collect();
+        self.share_map(e.ty, &v);
+        v
     }
 
     /// A needed unit's synced var, read by client code [P6; rung 14]: from that
@@ -5969,48 +6115,31 @@ impl Lw<'_> {
         vec![]
     }
 
-    /// `out.add(q)`: a list one row longer, the old rows copied and `q` written
-    /// after them, kept in `out`'s slots. Each add copies the list: a list a run
-    /// builds is short (a chapter's quests) [rung 13].
+    /// `out.add(q)`: a list one row longer, `q` written after the old rows, kept in
+    /// `out`'s slots. The rows stay where they are when they end the heap
+    /// ([`crate::lists::PUSH`]), and are copied otherwise.
     #[inline(never)]
     fn expr_list_add(&mut self, local: LocalId, item: &TE) -> Vec<Operand> {
         let vals = self.expr(item);
         let slots = self.slots[local.0 as usize].clone();
         let (ptr, n) = (slots[0], slots[1]);
-        let stride = list_stride(item.ty) as i32;
+        let stride = list_stride(item.ty);
+        let new = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::lists::PUSH.into()),
+            args: vec![
+                Operand::Local(ptr),
+                Operand::Local(n),
+                Operand::I32(stride as i32),
+            ],
+            results: vec![new],
+        });
+        let at = self.row_at(Operand::Local(new), Operand::Local(n), stride);
+        self.store_row(item.ty, at, 0, vals);
         let more = self.set(
             ValTy::I32,
             Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(n), Operand::I32(1)),
         );
-        let bytes = self.set(
-            ValTy::I32,
-            Expr::Bin(BinOp::Mul, ValTy::I32, more.clone(), Operand::I32(stride)),
-        );
-        let new = self.temp(ValTy::I32);
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::runtime::ALLOC.into()),
-            args: vec![bytes, Operand::I32(8)],
-            results: vec![new],
-        });
-        let old = self.set(
-            ValTy::I32,
-            Expr::Bin(
-                BinOp::Mul,
-                ValTy::I32,
-                Operand::Local(n),
-                Operand::I32(stride),
-            ),
-        );
-        self.emit(Inst::Copy {
-            dst: Operand::Local(new),
-            src: Operand::Local(ptr),
-            len: old.clone(),
-        });
-        let at = self.set(
-            ValTy::I32,
-            Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(new), old),
-        );
-        self.store_row(item.ty, at, 0, vals);
         self.emit(Inst::Set(ptr, Expr::Op(Operand::Local(new))));
         self.emit(Inst::Set(n, Expr::Op(more)));
         vec![]
@@ -6064,6 +6193,25 @@ impl Lw<'_> {
         for (o, v) in out.iter().zip(some_of(item, vals)) {
             self.emit(Inst::Set(*o, Expr::Op(v)));
         }
+    }
+
+    /// The `T?` of an item a list was looked through for: `vals`, when `found`. A type
+    /// whose `none` is a value of its own (an enum's, an optional's) has no word before
+    /// its values to say so in.
+    fn found_or_none(&mut self, item: Ty, found: Operand, vals: Vec<Local>) -> Vec<Operand> {
+        if item.has_niche() || matches!(item, Ty::Opt(_)) {
+            let out = self.opt_temps(item);
+            let there = out
+                .iter()
+                .zip(&vals)
+                .map(|(o, v)| Inst::Set(*o, Expr::Op(Operand::Local(*v))))
+                .collect();
+            self.emit_if(found, there, vec![]);
+            return out.into_iter().map(Operand::Local).collect();
+        }
+        let mut out = vec![found];
+        out.extend(vals.into_iter().map(Operand::Local));
+        out
     }
 
     /// Whether `index` (an int) is a place in a list of `n` items, and the place as
@@ -6126,9 +6274,7 @@ impl Lw<'_> {
         }
         let at = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, i[0].clone()));
         let row = self.row_at(v[0].clone(), at, list_stride(item));
-        let out = self.load_row(item, row, 0);
-        self.share_map(item, &out);
-        out
+        self.load_row(item, row, 0)
     }
 
     /// `xs[i] = v`: new rows, the old ones copied and row `i` written; a place
@@ -6145,9 +6291,11 @@ impl Lw<'_> {
         };
         let item = list.ty.item().unwrap_or(Ty::Error);
         let stride = list_stride(item);
-        let v = self.expr(list);
+        // The list is read last: the index and the value may change it, and what
+        // they did stays (`xs[0] = xs.remove(at: last) ?? 0`).
         let i = self.expr(index);
         let x = self.expr(value);
+        let v = self.expr(list);
         if v.len() < 2 || i.is_empty() {
             return v;
         }
@@ -7397,15 +7545,7 @@ impl Lw<'_> {
                 });
                 vec![]
             }
-            ConservedUse::Value => {
-                let v = self.temp(ValTy::I64);
-                self.emit(Inst::Conserved {
-                    op: ConservedOp::HeldValue,
-                    args: vec![t[0].clone()],
-                    results: vec![v],
-                });
-                vec![Operand::Local(v)]
-            }
+            ConservedUse::Value => vec![self.held_value(t[0].clone())],
         }
     }
 
@@ -7809,15 +7949,15 @@ impl Lw<'_> {
             unreachable!("`expr_enum_name` lowers its own kind")
         };
         let v = self.expr(x);
-        let Ty::Enum(en) = x.ty else {
-            return vec![Operand::I32(0), Operand::I32(0)];
+        let names: Vec<String> = match x.ty {
+            Ty::Enum(en) => {
+                let e = self.names.enums.get(en as usize);
+                e.map(|(_, cases)| cases.clone()).unwrap_or_default()
+            }
+            // Its case is its first cell, as a plain enum's value is ([`TK::CaseIs`]).
+            Ty::Payload(p) => p.cases.iter().map(|(c, _)| c.clone()).collect(),
+            _ => return vec![Operand::I32(0), Operand::I32(0)],
         };
-        let names = self
-            .names
-            .enums
-            .get(en as usize)
-            .map(|(_, cases)| cases.clone())
-            .unwrap_or_default();
         let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
         self.emit(Inst::Set(ptr, Expr::Op(Operand::I32(0))));
         self.emit(Inst::Set(len, Expr::Op(Operand::I32(0))));
@@ -8072,17 +8212,18 @@ impl Lw<'_> {
     /// The run's frames saved into `saved`, for a failed call to put back
     /// ([`crate::SAVE_FRAMES`]). A frame holds where each of its maps' rows are,
     /// and a change to a map is made in its rows when no one else reads them
-    /// ([`crate::maps::ROOM`]): so the maps of the unit's vars are marked as read
-    /// first, and a change the call makes is made in new rows, leaving the rows the
+    /// ([`crate::maps::ROOM`]): so the maps of every unit's vars are marked as read
+    /// first ([`crate::SHARE_FRAMES`]), and a change the call makes, to this unit's
+    /// map or to one of a unit it needs, is made in new rows, leaving the rows the
     /// saved frame names as they were. A value put in place of a key's, an entry
     /// taken out and one added are all undone with the frame [A2, A5].
     fn save_frames(&mut self, saved: Local) {
-        for i in 0..self.layout.vars {
-            let slot = self.layout.var(i);
-            if matches!(slot.ty, Ty::Map(_)) {
-                let vals = self.load_slot(slot);
-                self.share_map(slot.ty, &vals);
-            }
+        if self.names.map_vars {
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::SHARE_FRAMES.into()),
+                args: vec![Operand::Local(CTX)],
+                results: vec![],
+            });
         }
         self.emit(Inst::Call {
             callee: Callee::Func(crate::SAVE_FRAMES.into()),
@@ -8810,6 +8951,24 @@ impl Lw<'_> {
 /// takes (P0851).
 fn postcard_size(ty: Ty) -> u32 {
     ty.postcard_size()
+}
+
+/// Whether [`Lw::postcard_out`] writes a value of type `ty` as data has it: one whose
+/// bytes have a most, and whose slots are its bytes. Text, a list, a map, an entity, a
+/// task, and a time, which data has as its text, are written by the backend's encoder
+/// ([`crate::DATA_ENCODE`]).
+fn written_inline(ty: Ty) -> bool {
+    match ty {
+        Ty::Time => false,
+        Ty::Int | Ty::Bool | Ty::Enum(_) => true,
+        Ty::Host(h) if h.repr.layout().is_some_and(|l| l.plain) => true,
+        Ty::Opt(t) => written_inline(*t),
+        Ty::Struct(s) => s.fields.iter().all(|(_, t)| written_inline(*t)),
+        Ty::Payload(p) => {
+            (p.cases.iter()).all(|(_, fs)| fs.iter().all(|(_, t)| written_inline(*t)))
+        }
+        t => t.is_floating(),
+    }
 }
 
 /// A place (`Vec3`): three floats.
@@ -11595,26 +11754,27 @@ impl Lw<'_> {
 
     /// `wait first { … }`: the first arm to happen wins; a losing call is
     /// cancelled, so its `defer`s run [O4]. A call has happened only when it
-    /// returns, so time and `until` arms are checked before the call, at the start
-    /// as at each resume: an arm that already holds when the race starts wins
-    /// before the call's first line runs, and costs no tick. Among arms that have
-    /// happened, the first written wins.
+    /// returns: an arm that already holds when the race starts wins before the call's
+    /// first line runs, and costs no tick. Among arms that have happened, the first
+    /// written wins.
     fn race(&mut self, e: &TE, arms: &[patina_sema::thir::RaceArm]) -> Vec<Operand> {
         // The arms' bodies are lowered from a small frame of their own: they nest.
         let (win, outs) = self.race_wait(e, arms);
         self.race_arms(arms, win, outs)
     }
 
-    /// A race of two calls or more [O4], up to a winner (`win`) and the race's
-    /// value. The calls start in written order; one that returns at once has
-    /// happened, and the later ones don't start. Paused, each call's frames sit
-    /// on the task's stack after the race's own, in the reverse of the order they
-    /// paused in: a pass handles the calls in the order their frames sit (kept
-    /// in `RaceCallPos`, counted in `RaceCallFrames`), resuming a call that is
-    /// due, keeping the frames of one that is not (`keep_next`), and resuming one
-    /// that lost to be cancelled, so its `defer`s run. One that paused again in a
-    /// pass and then lost is rewound (`rewind`) to be cancelled. Among calls that
-    /// returned in one pass, the first written wins.
+    /// A race with a call written before another arm ([`patina_sema::thir::race_of_calls`])
+    /// [O4], up to a winner (`win`) and the race's value. The calls start in written
+    /// order; one that returns at once has happened, and the later ones don't start.
+    /// Paused, each call's frames sit on the task's stack after the race's own (its
+    /// place kept in `RaceCallPos`, its frames counted in `RaceCallFrames`), in the
+    /// reverse of the order they paused in, which is the written order: a pass puts
+    /// them in the written order, then handles each call in turn, resuming one that is
+    /// due, keeping the frames of one that is not (`keep_next`), and resuming one that
+    /// lost to an arm before it to be cancelled, so its `defer`s run. One that a later
+    /// arm beats is resumed first when it is due, as it wins a tie; one that paused
+    /// again, or was kept, and then lost is rewound (`rewind`) to be cancelled. So
+    /// among the arms that happened in one pass, the first written wins.
     fn race_wait_calls(
         &mut self,
         e: &TE,
@@ -11710,14 +11870,32 @@ impl Lw<'_> {
                 results,
             });
         };
+        // Whether call `j` was paused when the race last was.
+        let paused = |s: &mut Self, slot: &Slot| {
+            s.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::GeS,
+                    ValTy::I64,
+                    Operand::Local(slot.pos),
+                    Operand::I64(0),
+                ),
+            )
+        };
+        let frames = |s: &mut Self, slot: &Slot| {
+            s.set(
+                ValTy::I32,
+                Expr::Un(UnOp::Wrap, ValTy::I64, Operand::Local(slot.frames)),
+            )
+        };
         // Resume call `j` to be cancelled: it unwinds where it waits.
         let cancel = |s: &mut Self, slot: &Slot| {
             rt(s, task_rt::SET_CANCELLING, vec![Operand::I32(1)], vec![]);
             call(s, slot, 1, slot.zeros.clone());
             rt(s, task_rt::SET_CANCELLING, vec![Operand::I32(0)], vec![]);
         };
-        // After calling `j` (frames pushed from `mark`): it returned, and won if
-        // nothing has; or it paused, and is counted in this pass's order.
+        // After calling `j` (frames pushed from `mark`): it returned, and won over any
+        // arm after it; or it paused, and is counted in this pass's order.
         let after = |s: &mut Self, slot: &Slot, mark: Local| {
             let returned = s.set(
                 ValTy::I32,
@@ -11761,17 +11939,7 @@ impl Lw<'_> {
             s.emit(Inst::Set(slot.at, Expr::Op(Operand::Local(a))));
             s.emit(Inst::Set(slot.every, Expr::Op(Operand::Local(ev))));
             let paused = s.out.pop().expect("the pause");
-            // A call that returned after another arm won this pass ran to its end:
-            // the first written stays the winner.
-            let free = s.set(
-                ValTy::I32,
-                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
-            );
-            let first = s.set(
-                ValTy::I32,
-                Expr::Bin(BinOp::And, ValTy::I32, returned.clone(), free),
-            );
-            s.emit_if(first, won, vec![]);
+            s.emit_if(returned.clone(), won, vec![]);
             let again = s.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, returned));
             s.emit_if(again, paused, vec![]);
         };
@@ -11790,10 +11958,7 @@ impl Lw<'_> {
                         ),
                     );
                     s.out.push(Vec::new());
-                    let frames = s.set(
-                        ValTy::I32,
-                        Expr::Un(UnOp::Wrap, ValTy::I64, Operand::Local(slot.frames)),
-                    );
+                    let frames = frames(s, slot);
                     rt(s, task_rt::REWIND, vec![frames], vec![]);
                     cancel(s, slot);
                     let then = s.out.pop().expect("the unwind");
@@ -11939,22 +12104,12 @@ impl Lw<'_> {
             let c = self.temp(ValTy::I32);
             rt(self, task_rt::CANCELLING, vec![], vec![c]);
             self.out.push(Vec::new());
-            for p in 0..n {
-                for slot in &slots {
-                    let here = self.set(
-                        ValTy::I32,
-                        Expr::Bin(
-                            BinOp::Eq,
-                            ValTy::I64,
-                            Operand::Local(slot.pos),
-                            Operand::I64(p),
-                        ),
-                    );
-                    self.out.push(Vec::new());
-                    call(self, slot, 1, slot.zeros.clone());
-                    let then = self.out.pop().expect("the unwind");
-                    self.emit_if(here, then, vec![]);
-                }
+            for slot in slots.iter().rev() {
+                let here = paused(self, slot);
+                self.out.push(Vec::new());
+                call(self, slot, 1, slot.zeros.clone());
+                let then = self.out.pop().expect("the unwind");
+                self.emit_if(here, then, vec![]);
             }
             self.run_all_defers();
             self.leave(2);
@@ -11967,91 +12122,106 @@ impl Lw<'_> {
         for slot in &slots {
             self.emit(Inst::Set(slot.order, Expr::Op(Operand::I32(-1))));
         }
-        for p in 0..n {
-            for slot in &slots {
-                let here = self.set(
+        // The paused calls' frames put in the order the calls are written, the last
+        // written's first as they sit: each call's kept, then all of them rewound.
+        let all = self.temp(ValTy::I32);
+        self.emit(Inst::Set(all, Expr::Op(Operand::I32(0))));
+        for slot in slots.iter().rev() {
+            let here = paused(self, slot);
+            self.out.push(Vec::new());
+            let its = frames(self, slot);
+            rt(self, task_rt::KEEP_NEXT, vec![its.clone()], vec![]);
+            self.emit(Inst::Set(
+                all,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(all), its),
+            ));
+            let then = self.out.pop().expect("the keep");
+            self.emit_if(here, then, vec![]);
+        }
+        rt(self, task_rt::REWIND, vec![Operand::Local(all)], vec![]);
+        for slot in &slots {
+            let here = paused(self, slot);
+            self.out.push(Vec::new());
+            {
+                // An arm before it won.
+                let some = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+                );
+                let before = self.set(
                     ValTy::I32,
                     Expr::Bin(
-                        BinOp::Eq,
-                        ValTy::I64,
-                        Operand::Local(slot.pos),
-                        Operand::I64(p),
+                        BinOp::LtS,
+                        ValTy::I32,
+                        Operand::Local(win),
+                        Operand::I32(slot.arm as i32),
                     ),
                 );
+                let lost = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, some, before));
                 self.out.push(Vec::new());
-                {
-                    let lost = self.set(
+                cancel(self, slot);
+                let lose = self.out.pop().expect("the loss");
+                // Due: its time has come, or it waits on more than time.
+                self.out.push(Vec::new());
+                let set = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::GeS,
+                        ValTy::I64,
+                        Operand::Local(slot.at),
+                        Operand::I64(0),
+                    ),
+                );
+                let come = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(slot.at)),
+                );
+                let timed = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, set, come));
+                let due = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Or, ValTy::I32, timed, Operand::Local(slot.every)),
+                );
+                // A call paused with no time and not every tick waits on a
+                // signal (another mod's call that waits, `call-waiting`): the
+                // signal wakes the task, not the call, so the call is resumed
+                // whenever the race is, and takes its answer or pauses again
+                // [X4, M3; lists-seams S5].
+                let untimed = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::LtS,
+                        ValTy::I64,
+                        Operand::Local(slot.at),
+                        Operand::I64(0),
+                    ),
+                );
+                let due = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, due, untimed));
+                self.out.push(Vec::new());
+                let mark = self.temp(ValTy::I32);
+                rt(self, task_rt::PUSHED, vec![], vec![mark]);
+                call(self, slot, 1, slot.zeros.clone());
+                after(self, slot, mark);
+                let resume = self.out.pop().expect("the resume");
+                self.out.push(Vec::new());
+                let frames = frames(self, slot);
+                rt(self, task_rt::KEEP_NEXT, vec![frames], vec![]);
+                self.emit(Inst::Set(slot.order, Expr::Op(Operand::Local(pcount))));
+                self.emit(Inst::Set(
+                    pcount,
+                    Expr::Bin(
+                        BinOp::Add,
                         ValTy::I32,
-                        Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
-                    );
-                    self.out.push(Vec::new());
-                    cancel(self, slot);
-                    let lose = self.out.pop().expect("the loss");
-                    // Due: its time has come, or it waits on more than time.
-                    self.out.push(Vec::new());
-                    let set = self.set(
-                        ValTy::I32,
-                        Expr::Bin(
-                            BinOp::GeS,
-                            ValTy::I64,
-                            Operand::Local(slot.at),
-                            Operand::I64(0),
-                        ),
-                    );
-                    let come = self.set(
-                        ValTy::I32,
-                        Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(slot.at)),
-                    );
-                    let timed = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, set, come));
-                    let due = self.set(
-                        ValTy::I32,
-                        Expr::Bin(BinOp::Or, ValTy::I32, timed, Operand::Local(slot.every)),
-                    );
-                    // A call paused with no time and not every tick waits on a
-                    // signal (another mod's call that waits, `call-waiting`): the
-                    // signal wakes the task, not the call, so the call is resumed
-                    // whenever the race is, and takes its answer or pauses again
-                    // [X4, M3; lists-seams S5].
-                    let untimed = self.set(
-                        ValTy::I32,
-                        Expr::Bin(
-                            BinOp::LtS,
-                            ValTy::I64,
-                            Operand::Local(slot.at),
-                            Operand::I64(0),
-                        ),
-                    );
-                    let due = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, due, untimed));
-                    self.out.push(Vec::new());
-                    let mark = self.temp(ValTy::I32);
-                    rt(self, task_rt::PUSHED, vec![], vec![mark]);
-                    call(self, slot, 1, slot.zeros.clone());
-                    after(self, slot, mark);
-                    let resume = self.out.pop().expect("the resume");
-                    self.out.push(Vec::new());
-                    let frames = self.set(
-                        ValTy::I32,
-                        Expr::Un(UnOp::Wrap, ValTy::I64, Operand::Local(slot.frames)),
-                    );
-                    rt(self, task_rt::KEEP_NEXT, vec![frames], vec![]);
-                    self.emit(Inst::Set(slot.order, Expr::Op(Operand::Local(pcount))));
-                    self.emit(Inst::Set(
-                        pcount,
-                        Expr::Bin(
-                            BinOp::Add,
-                            ValTy::I32,
-                            Operand::Local(pcount),
-                            Operand::I32(1),
-                        ),
-                    ));
-                    let keep = self.out.pop().expect("the keep");
-                    self.emit_if(due, resume, keep);
-                    let go_on = self.out.pop().expect("the pass");
-                    self.emit_if(lost, lose, go_on);
-                }
-                let then = self.out.pop().expect("the place");
-                self.emit_if(here, then, vec![]);
+                        Operand::Local(pcount),
+                        Operand::I32(1),
+                    ),
+                ));
+                let keep = self.out.pop().expect("the keep");
+                self.emit_if(due, resume, keep);
+                let go_on = self.out.pop().expect("the pass");
+                self.emit_if(lost, lose, go_on);
             }
+            let then = self.out.pop().expect("the place");
+            self.emit_if(here, then, vec![]);
         }
         let won = self.set(
             ValTy::I32,
@@ -12142,7 +12312,7 @@ impl Lw<'_> {
             .filter(|(_, a)| matches!(a.trigger, Trigger::Call(_)))
             .map(|(i, _)| i)
             .collect();
-        if calls.len() > 1 {
+        if patina_sema::thir::race_of_calls(arms) {
             return self.race_wait_calls(e, arms, &calls);
         }
         let k = self.site_at(e);

@@ -1,0 +1,7 @@
+a's bank: 1
+b's bank: 100
+= 100
+store a::Bank--version = 1
+store a::Bank.total = 1
+store b::Bank--version = 1
+store b::Bank.total = 100

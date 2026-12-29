@@ -903,3 +903,41 @@ fn a_block_that_ends_by_leaving_itself_is_spliced() {
         ]
     );
 }
+
+/// `opt::share_locals`: locals whose uses don't overlap get one number, a value read
+/// after another was set keeps its own, and one set on two paths and read after them
+/// keeps one of its own.
+#[test]
+fn locals_in_use_apart_share_a_number() {
+    let add = |a: u32, b: u32| Expr::Bin(BinOp::Add, ValTy::I64, l(a), l(b));
+    // Two parameters; 2 and 3 in use one after the other, 4 across both, 5 set in
+    // each branch and read after them.
+    let mut f = Function::new("t", vec![ValTy::I64; 2], vec![ValTy::I64]);
+    for _ in 0..4 {
+        f.local(ValTy::I64);
+    }
+    f.body = vec![
+        Inst::Set(Local(4), add(0, 1)),
+        Inst::Set(Local(2), add(0, 0)),
+        Inst::Set(Local(0), add(2, 2)),
+        Inst::Set(Local(3), add(1, 1)),
+        Inst::Set(Local(1), add(3, 3)),
+        Inst::Set(Local(0), add(0, 4)),
+        Inst::If {
+            cond: Operand::I32(1),
+            then: vec![Inst::Set(Local(5), add(0, 0))],
+            otherwise: vec![Inst::Set(Local(5), add(1, 1))],
+        },
+        Inst::Return(vec![l(5)]),
+    ];
+    opt::share_locals(&mut f);
+    verify::verify_function(&f, false).unwrap();
+    // The parameters, 5's, 4's, and the one 2 and 3 share.
+    assert_eq!(f.locals.len(), 5, "{}", patina_ir::print::function(&f));
+    let set = |k: usize| match &f.body[k] {
+        Inst::Set(l, _) => *l,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(set(1), set(3), "2 and 3 share");
+    assert_ne!(set(0), set(1), "4 is in use across both");
+}

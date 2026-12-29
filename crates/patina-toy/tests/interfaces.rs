@@ -301,7 +301,7 @@ fn a_call_of_another_toolchains_waiting_function_is_the_hosts_to_allow() {
     );
     let found = dependent(belts, door);
     assert!(found.is_empty(), "{found:?}");
-    let limited = support::toy::toy_without(support::toy::SIGNAL_LINES);
+    let limited = support::toy::toy_without(&[support::toy::SIGNAL_LINES]);
     let found = dependent_on(limited, belts, door);
     assert!(
         found.len() == 1 && found[0].starts_with("P0980"),
@@ -335,7 +335,10 @@ fn a_wait_for_another_mods_event_is_the_hosts_to_allow() {
     );
     let found = dependent(belts, door);
     assert!(found.is_empty(), "{found:?}");
-    for lines in [support::toy::SIGNAL_LINES, support::toy::EVENT_LINES] {
+    for lines in [
+        &[support::toy::SIGNAL_LINES][..],
+        &[support::toy::EVENT_LINES, support::toy::FIRED_LINES],
+    ] {
         let found = dependent_on(support::toy::toy_without(lines), belts, door);
         assert!(
             found.len() == 2 && found.iter().all(|f| f.starts_with("P0981")),
@@ -679,4 +682,177 @@ pub struct Speed: Fast {
         typed,
         ["P0503 `Fast.sped`'s thing is a thing offering `Fast`, so it can't be a value of `Fast`"]
     );
+}
+
+#[test]
+fn another_toolchains_interface_is_told_all_that_is_wrong_in_it() {
+    // What Patina's own build refuses, no build refused here.
+    let said = |body: &str, code: &str, what: &str| {
+        let found = foreign(body);
+        assert!(
+            matches!(&found[..], [one] if one.starts_with(code) && one.contains(what)),
+            "{body}: {found:?}"
+        );
+    };
+    said(
+        "pub enum E {\n    a\n}\n\npub enum E {\n    b\n}\n",
+        "P0404",
+        "`E` is declared twice",
+    );
+    said(
+        "pub enum E {\n    a\n}\n\npub struct E {\n    x: int\n}\n",
+        "P0404",
+        "`E` is declared twice",
+    );
+    said(
+        "pub actor E {}\n\npub actor E {}\n",
+        "P0404",
+        "`E` is declared twice",
+    );
+    said(
+        "pub struct S {\n    x: int\n    x: int\n}\n",
+        "P0402",
+        "`x`",
+    );
+    said("pub struct R {\n    r: R?\n}\n", "P0201", "hold itself");
+    said("pub type A = B\npub type B = A\n", "P0201", "names itself");
+    said("pub type S = Nope\n", "P0201", "`Nope`");
+    said("pub struct S {\n    h: Nope\n}\n", "P0201", "`Nope`");
+    said("pub trait S {\n    fn f(h: Nope)\n}\n", "P0201", "`Nope`");
+    said("pub struct S: Nope {\n    x: int\n}\n", "P0421", "`Nope`");
+}
+
+#[test]
+fn a_public_declaration_names_no_private_type_wherever_it_names_one() {
+    let kept = "enum Mood {\n    glad\n}\n\n";
+    for public in [
+        "pub struct S {\n    m: Mood\n}\n",
+        "pub enum S {\n    s(m: Mood)\n}\n",
+        "pub type S = Mood\n",
+        "pub trait S {\n    fn f() -> Mood\n}\n",
+        "pub trait S {\n    fn f() -> int fails Mood\n}\n",
+        "pub trait S {\n    event rang(m: Mood)\n}\n",
+    ] {
+        let text = format!("{kept}{public}");
+        let refused = |found: &[String]| matches!(found, [one] if one.starts_with("P0417") && one.contains("`Mood`"));
+        // Another toolchain's, and a mod of Patina's own.
+        assert!(refused(&foreign(&text)), "{public}: {:?}", foreign(&text));
+        let own = dependent("", &text);
+        assert!(refused(&own), "{public}: {own:?}");
+    }
+}
+
+#[test]
+fn an_optional_mods_names_are_there_only_inside_if_mod() {
+    let errors = |script: &str| {
+        let data = format!("{FOREIGN}pub struct Plate {{\n    size: int\n}}\n");
+        let mut db = Db::new(backend());
+        db.set_interfaces(vec![
+            Interface::read_section("belts", data.as_bytes()).unwrap(),
+        ]);
+        db.set_optional_deps(["belts".to_string()].into());
+        db.set_file("scripts/door.pta", script.to_string());
+        let checked = db.check("door", &ShapeLedger::default());
+        let found = checked.diagnostics.iter().filter(|d| d.is_error());
+        found.map(|d| d.code.to_string()).collect::<Vec<_>>()
+    };
+    let used = |import: &str, name: &str, test: &str| {
+        format!(
+            "{import}\nactor Door {{\n    on start {{\n        if {test} {{\n            let p = {name}(size: 1)\n            print(\"{{p.size}}\")\n        }}\n    }}\n}}\n"
+        )
+    };
+    // Named by its own name, by an import's, and by what an `extend` adds to.
+    assert_eq!(errors(&used("", "Plate", "mod belts")), [""; 0]);
+    assert_eq!(errors(&used("", "Plate", "true")), ["P0621"]);
+    let import = "import belts.Plate as Slab";
+    assert_eq!(errors(&used(import, "Slab", "mod belts")), [""; 0]);
+    assert_eq!(errors(&used(import, "Slab", "true")), ["P0621"]);
+    assert_eq!(errors(&used(import, "Plate", "true")), ["P0621"]);
+    let extend = "extend Plate {\n    fn twice() -> int => self.size * 2\n}\n";
+    assert_eq!(errors(extend), ["P0621"]);
+    assert_eq!(
+        errors(&format!("{extend}{}", used("", "Plate", "true"))),
+        ["P0621", "P0621"]
+    );
+}
+
+#[test]
+fn a_mods_id_is_a_name() {
+    // Its files are named by it, so it can't be a path.
+    assert!(patina_toy::mods::parse("// mod base-lamps_2\n").is_ok());
+    for id in ["../lamps", "a/b", "C:x", "a.b"] {
+        let e = patina_toy::mods::parse(&format!("// mod {id}\n")).unwrap_err();
+        assert!(e.contains("can't be a mod's id"), "{id}: {e}");
+    }
+}
+
+/// The interface mod `mid` writes, which gives a type of `base` under a name of its own.
+fn over_base() -> (Interface, Interface) {
+    let base = written(
+        "base",
+        &[("scripts/a.pta", "pub struct P {\n    x: int\n}\n")],
+    );
+    let mut db = Db::new(backend());
+    db.set_interfaces(vec![base.clone()]);
+    let mid = "import base.P as Q
+
+pub struct Pair {
+    of: [Q]
+}
+
+pub actor Mid {
+    pub fn mk() -> Q => Q(x: 4)
+}
+";
+    db.set_file("scripts/a.pta", mid.to_string());
+    (base, db.interface("mid"))
+}
+
+/// The errors a mod with one actor gets that depends on `deps`.
+fn errors_over(deps: Vec<Interface>) -> Vec<String> {
+    let mut db = Db::new(backend());
+    db.set_interfaces(deps);
+    let app = "actor App {
+    needs m: Mid
+
+    fn go() -> int => 3
+}
+";
+    db.set_file("scripts/a.pta", app.to_string());
+    (db.check("app", &ShapeLedger::default()).diagnostics.iter())
+        .filter(|d| d.is_error())
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect()
+}
+
+#[test]
+fn an_interface_names_another_mods_type_by_its_mod() {
+    let (_, mid) = over_base();
+    assert!(mid.text.contains("of: [base.P]"), "{}", mid.text);
+    assert!(mid.text.contains("pub fn mk() -> base.P"), "{}", mid.text);
+}
+
+#[test]
+fn a_type_of_a_mod_the_dependent_doesnt_list_is_said_once() {
+    let (base, mid) = over_base();
+    assert_eq!(errors_over(vec![base, mid.clone()]), Vec::<String>::new());
+    assert_eq!(
+        errors_over(vec![mid]),
+        ["P0608 `mid`'s `Pair` names a type of `base`, and this mod doesn't depend on `base`"]
+    );
+}
+
+#[test]
+fn an_interface_that_doesnt_read_is_said_in_its_file() {
+    let data = "patina-interface 4 producer=cargo-mod/0.3.1 edition=2026 ns=chimes\npub actor Bell {\n    @computes_only pub fn ring() ->[[[[[[1]]]]]] int\n}\n";
+    let mut db = Db::new(backend());
+    db.set_interfaces(vec![
+        Interface::read_section("chimes", data.as_bytes()).unwrap(),
+    ]);
+    let script = "actor Yard {\n    needs bell: chimes.Bell\n    on start {\n        print(\"{bell.ring().count}\")\n    }\n}\n";
+    db.set_file("scripts/yard.pta", script.to_string());
+    let built = db.build("yard", &ShapeLedger::default());
+    let first = built.diagnostics.iter().find(|d| d.is_error()).unwrap();
+    assert_eq!(first.code, "P0101", "{first:?}");
+    assert_eq!(first.file, "deps/chimes.pta");
 }

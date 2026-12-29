@@ -1,0 +1,45 @@
+// A call that fails takes back everything it did, a task it cancelled too: the task
+// goes on as if it was never cancelled. A call inside it that kept its own work goes
+// with it, and a cancel made before the call stays.
+// run: ticks 6
+
+enum Trouble { bad }
+
+actor Shop {
+    var oven: Task? = none
+    var till: Task? = none
+    var sign: Task? = none
+
+    fn work(name: string) {
+        defer { print("{name} over at {clock.now()}") }
+        wait 0.3s
+        print("{name} done at {clock.now()}")
+    }
+
+    fn stop_oven(ok: bool) fails Trouble {
+        oven?.cancel()
+        if !ok { fail .bad }
+    }
+
+    fn close() fails Trouble {
+        try stop_oven(ok: true)
+        fail .bad
+    }
+
+    on start {
+        oven = start work("oven")
+        till = start work("till")
+        sign = start work("sign")
+    }
+
+    on tick {
+        if clock.now() == 1 {
+            till?.cancel()
+            stop_oven(ok: false) ?? print("not stopped")
+            close() ?? print("not closed")
+        }
+        if clock.now() == 2 {
+            print("two")
+        }
+    }
+}

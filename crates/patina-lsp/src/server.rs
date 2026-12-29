@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use patina_db::Analysis;
 use patina_sema::Diagnostic;
@@ -68,6 +68,9 @@ struct ModState {
     /// A check has answered since the mod was last refused: [`Self::diagnostics`]
     /// is what the files on disk give.
     checked: bool,
+    /// When the last check began to read the files: one changed on disk since is not
+    /// what it read.
+    read_at: Option<SystemTime>,
     /// The last check was the front end's: the full check follows when the editor
     /// is idle.
     trailing: bool,
@@ -333,6 +336,9 @@ impl Server {
                     Some(Err(why)) => return Err((code::INVALID_REQUEST, why)),
                     None => return Ok(Value::Null),
                 };
+                if let Err(why) = self.rename_keeps_meaning(&root, &renamed, &new) {
+                    return Err((code::INVALID_REQUEST, why));
+                }
                 let mut changes = serde_json::Map::new();
                 for (file, edits) in &renamed.edits {
                     let path = root.join(file);
@@ -555,7 +561,15 @@ impl Server {
                 let current = root
                     .as_ref()
                     .and_then(|r| self.roots.get(r))
-                    .is_some_and(|m| m.checked && m.owed.is_none());
+                    .is_some_and(|m| {
+                        // A file made or changed on disk since that check, which no
+                        // event told of, is not what it read.
+                        let changed = path
+                            .as_deref()
+                            .and_then(|p| p.metadata().ok()?.modified().ok())
+                            .is_some_and(|at| m.read_at.is_none_or(|read| at >= read));
+                        m.checked && m.owed.is_none() && !changed
+                    });
                 match (root, path) {
                     (Some(root), Some(path)) if current && on_disk.as_deref() == Some(text) => {
                         self.publish_file(&root, &path, out);
@@ -662,6 +676,9 @@ impl Server {
         };
         let full = owed == Owed::Full;
         let started = Instant::now();
+        if let Some(m) = self.roots.get_mut(root) {
+            m.read_at = Some(SystemTime::now());
+        }
         let checked = catch(|| self.mods.check(root, full));
         self.timings.checks.push((full, started.elapsed()));
         match checked {
@@ -836,6 +853,65 @@ impl Server {
         self.refresh(&root, out);
         let analysis = self.roots.get(&root)?.analysis.clone()?;
         catch(|| f(self, &analysis, &root, &rel)).ok().flatten()
+    }
+
+    /// Whether the mod in `root` still builds as it did, and means the same, with
+    /// `renamed`'s edits made: it is checked with them in the buffers, which are then
+    /// put back.
+    fn rename_keeps_meaning(
+        &mut self,
+        root: &Path,
+        renamed: &rename::Renamed,
+        new: &str,
+    ) -> Result<(), String> {
+        let Some(before) = self.roots.get(root).and_then(|m| m.analysis.clone()) else {
+            return Ok(());
+        };
+        let errors = |c: &Checked| -> Vec<Diagnostic> {
+            (c.diagnostics.iter().filter(|d| d.is_error()).cloned()).collect()
+        };
+        let Ok(was) = self.mods.check(root, false) else {
+            return Ok(());
+        };
+        let mut held = Vec::new();
+        for (file, edits) in &renamed.edits {
+            let path = root.join(file);
+            let Some(text) = self.text_of(&path) else {
+                continue;
+            };
+            let open = self
+                .docs
+                .values()
+                .any(|d| d.path.as_deref() == Some(&path))
+                .then(|| text.clone());
+            self.mods
+                .set_buffer(&path, Some(rename::edited(&text, edits)));
+            held.push((path, open));
+        }
+        let now = catch(|| self.mods.check(root, false));
+        for (path, text) in held {
+            self.mods.set_buffer(&path, text);
+        }
+        // What the mods hold of it is the edited text: the next question checks again.
+        if let Some(m) = self.roots.get_mut(root) {
+            m.stale = true;
+        }
+        let Ok(Ok(now)) = now else {
+            return Ok(());
+        };
+        // Meaning first: it says which name is taken, where an error says what follows.
+        if let Some(after) = &now.analysis {
+            rename::same_meaning(&before, after, &renamed.edits, new)?;
+        }
+        if errors(&was).is_empty()
+            && let Some(d) = errors(&now).first()
+        {
+            return Err(format!(
+                "renamed to `{new}`, the program would no longer build: {}",
+                d.message
+            ));
+        }
+        Ok(())
     }
 
     /// A location in `path`, whose text is the open document's or the disk's.
@@ -1084,6 +1160,7 @@ impl Server {
             .map(|d| d.text.clone())
             .unwrap_or_default();
         let lines = Lines::new(&text);
+        let analysis = self.roots.get(root).and_then(|m| m.analysis.clone());
         for d in diags.iter().filter(|d| !d.fixes.is_empty()) {
             let touches = d.range.start <= want.end && want.start <= d.range.end;
             if !touches {
@@ -1100,6 +1177,16 @@ impl Server {
             };
             let lsp = convert::diagnostic(d, &lines, enc, uri, &mut text_for);
             for fix in &d.fixes {
+                let fix = match (&analysis, d.code) {
+                    (Some(a), code) if patina_sema::items::respells(code) => {
+                        match rename::everywhere(a, &d.file, fix) {
+                            Some(whole) => whole,
+                            None => continue,
+                        }
+                    }
+                    _ => fix.clone(),
+                };
+                let fix = &fix;
                 if let Some(edit) = convert::workspace_edit(fix, uri, &text, enc, &mut text_for) {
                     actions.push(json!({
                         "title": fix.title,

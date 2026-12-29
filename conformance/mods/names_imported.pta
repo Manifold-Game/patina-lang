@@ -1,0 +1,39 @@
+// A name an `import … as` gives stands wherever the dependency's own name does: in a
+// var's starting value, a field's default, a trait's offer, an `extend`, `world.all`
+// and a stock's `mint`.
+// run: call app::App.go
+// mod one
+pub trait Named { fn name() -> string }
+pub value trait Shape { fn area() -> int }
+pub enum Speed { slow, fast }
+pub struct Pos { x: int }
+pub actor Bell { pub fn ring() -> int => 4 }
+pub stock Coins
+// mod app uses one
+import one.Named as Nm
+import one.Shape as Sh
+import one.Speed as Sp
+import one.Pos as Ps
+import one.Bell as Bl
+import one.Coins as Cn
+struct Go { at: Sp = Sp.fast }
+struct Q: Sh { fn area() -> int => 2 }
+extend Ps { fn twice() -> int => self.x * 2 }
+extend one.Pos { fn thrice() -> int => self.x * 3 }
+actor A1: Nm { fn name() -> string => "a1" }
+actor App {
+    needs b: Bl
+    var pace = Sp.fast
+    var c: Cn = Cn.zero
+
+    fn area(of: Sh) -> int => of.area()
+
+    fn go() -> int {
+        c.merge(Cn.mint(2, reason: "x"))
+        for x in world.all(Nm) { print(x.name()) }
+        print("{pace} {Go().at} {b.ring()} {world.all(Bl).count} {c.value} {area(Q())}")
+        pace = .slow
+        print("{pace} {Ps(x: 4).twice()} {Ps(x: 4).thrice()}")
+        return 0
+    }
+}

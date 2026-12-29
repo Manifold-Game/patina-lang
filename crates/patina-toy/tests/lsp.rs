@@ -100,12 +100,51 @@ impl Client {
 
     /// Send a request and wait for its answer: its `result`.
     fn request(&mut self, method: &str, params: Value) -> Value {
+        let answer = self.ask(method, params);
+        assert!(answer.get("error").is_none(), "{method}: {answer}");
+        answer["result"].clone()
+    }
+
+    /// Send a request and wait for its answer, an error too.
+    fn ask(&mut self, method: &str, params: Value) -> Value {
         self.next_id += 1;
         let id = self.next_id;
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        let answer = self.wait_for(|m| m["id"] == id && m.get("method").is_none());
-        assert!(answer.get("error").is_none(), "{method}: {answer}");
-        answer["result"].clone()
+        self.wait_for(|m| m["id"] == id && m.get("method").is_none())
+    }
+
+    /// Say hello to the server for the project at `dir`.
+    fn initialize(&mut self, dir: &Path) {
+        let params = json!({"processId": null, "rootUri": uri(dir), "capabilities": {}});
+        self.request("initialize", params);
+        self.notify("initialized", json!({}));
+    }
+
+    /// Open `file` as `text`, and what is then wrong with it: the codes.
+    fn open(&mut self, file: &str, text: &str) -> Vec<String> {
+        self.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": file, "languageId": "patina", "version": 1, "text": text}}),
+        );
+        let end = file.rsplit('/').next().unwrap().to_string();
+        let said = self.wait_for(|m| {
+            m["method"] == "textDocument/publishDiagnostics"
+                && m["params"]["uri"]
+                    .as_str()
+                    .is_some_and(|u| u.ends_with(&end))
+        });
+        let found = said["params"]["diagnostics"].as_array().unwrap();
+        found
+            .iter()
+            .map(|d| d["code"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// Tell the server to stop, and wait until it has.
+    fn stop(mut self) {
+        self.request("shutdown", Value::Null);
+        self.notify("exit", Value::Null);
+        assert_eq!(self.child.wait().unwrap().code(), Some(0));
     }
 
     /// The first message that `pick` takes, skipping the rest.
@@ -145,9 +184,14 @@ fn read_frame(input: &mut impl BufRead) -> Option<Value> {
 
 /// The line and UTF-16 column of the first `word` in [`SCRIPT`].
 fn position(word: &str) -> Value {
-    let at = SCRIPT.find(word).expect("the word is in the script");
-    let line = SCRIPT[..at].matches('\n').count();
-    let col = at - SCRIPT[..at].rfind('\n').map_or(0, |n| n + 1);
+    position_in(SCRIPT, word)
+}
+
+/// The line and UTF-16 column of the first `word` in `text`.
+fn position_in(text: &str, word: &str) -> Value {
+    let at = text.find(word).expect("the word is in the script");
+    let line = text[..at].matches('\n').count();
+    let col = at - text[..at].rfind('\n').map_or(0, |n| n + 1);
     json!({"line": line, "character": col})
 }
 
@@ -231,4 +275,85 @@ fn lsp_refuses_an_argument_it_does_not_know() {
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("`lsp` doesn't take `--engine`"), "{err}");
+}
+
+/// A script whose names a rename could take the meaning of.
+const NAMES: &str = "let top = 100
+
+fn helper(n: int) -> int => n + 1
+
+actor Tally {
+    var seen: [int] = []
+    var held: [string: int] = [:]
+    var turn = 1
+
+    fn next(n: int) -> int => helper(n)
+
+    on start {
+        let near = 5
+        seen.add(near)
+        held[\"a\"] = next(turn)
+        print(\"{turn + top + near} {seen.count} {held.count}\")
+    }
+}
+";
+
+#[test]
+fn a_rename_changes_every_use_and_never_what_the_program_means() {
+    let dir = project("rename");
+    std::fs::remove_file(dir.join("scripts/hello.pta")).unwrap();
+    let path = dir.join("scripts/names.pta");
+    std::fs::write(&path, NAMES).unwrap();
+    let file = uri(&path);
+    let mut c = Client::start();
+    c.initialize(&dir);
+    assert_eq!(c.open(&file, NAMES), [""; 0]);
+    let mut rename = |word: &str, to: &str| {
+        c.ask(
+            "textDocument/rename",
+            json!({"textDocument": {"uri": file}, "position": position_in(NAMES, word), "newName": to}),
+        )
+    };
+    // A list's and a map's changes are uses of it too.
+    for (word, uses) in [("seen", 3), ("held", 3), ("turn", 3)] {
+        let answer = rename(word, "kept");
+        let edits = answer["result"]["changes"].as_object().expect("edits");
+        let edits = edits.values().flat_map(|e| e.as_array().unwrap());
+        // Beside the uses, its declaration gains ` was <word>`.
+        let n = edits.filter(|e| e["newText"] == "kept").count();
+        assert_eq!(n, uses, "{word}: {answer}");
+    }
+    // A name something in reach already has would change what a line means.
+    for (word, to) in [
+        ("turn", "top"),
+        ("turn", "near"),
+        ("next", "helper"),
+        ("turn", "true"),
+        ("Tally", "Task"),
+    ] {
+        let answer = rename(word, to);
+        assert!(answer.get("error").is_some(), "{word} to {to}: {answer}");
+    }
+    c.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_changed_on_disk_is_read_again_when_it_is_opened() {
+    let dir = project("reopened");
+    let other = dir.join("scripts/other.pta");
+    let good = "actor Other {\n    on start {\n        print(\"x\")\n    }\n}\n";
+    let bad = good.replace("print", "prnt");
+    std::fs::write(&other, good).unwrap();
+    let mut c = Client::start();
+    c.initialize(&dir);
+    assert_eq!(
+        c.open(&uri(&dir.join("scripts/hello.pta")), SCRIPT),
+        ["P0208"]
+    );
+    // Another program writes the file, and this client watches no files.
+    std::fs::write(&other, &bad).unwrap();
+    assert_eq!(c.open(&uri(&other), &bad), ["P0208"]);
+    c.stop();
+    let _ = std::fs::remove_dir_all(&dir);
 }

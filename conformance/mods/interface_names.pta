@@ -1,0 +1,27 @@
+// A mod's interface names another mod's types by their mod, whatever the mod's own file
+// calls them: `mid` gives `base`'s `P`, which it writes `Q`, and the reader has a `P` and
+// a `Q` of its own.
+// run: call app::App.go
+// mod base
+pub struct P { x: int }
+pub enum E { a, b }
+// mod mid uses base
+import base.P as Q
+import base.E as F
+pub struct S { p: Q, f: F = .b }
+pub actor Mid {
+    pub fn mk() -> Q => Q(x: 4)
+    pub fn s() -> S => S(p: Q(x: 5))
+    pub fn all(of: [Q]) -> int => of.count
+}
+// mod app uses mid, base
+struct P { z: int }
+struct Q { z: int }
+actor App {
+    needs m: Mid
+
+    fn go() -> int {
+        print("{m.mk().x} {m.s().p.x} {m.s().f} {Q(z: 1).z}")
+        return m.all([m.mk(), base.P(x: 1)])
+    }
+}

@@ -1,0 +1,39 @@
+// run: call wicks::Wall.go
+// A glue mod gives its trait to two dependencies' actors of one name, and has an
+// actor of that name itself: each offers its own.
+
+// mod candles
+pub actor Candle {
+    pub fn wax() -> int => 3
+}
+// mod lamps
+pub actor Candle {
+    pub fn oil() -> int => 30
+}
+// mod wicks uses lamps, candles
+trait Lit {
+    fn level() -> int
+}
+
+extend candles.Candle: Lit {
+    fn level() -> int => 1
+}
+
+extend lamps.Candle: Lit {
+    fn level() -> int => 2
+}
+
+actor Candle: Lit {
+    fn level() -> int => 300
+}
+
+actor Wall {
+    fn go() -> int {
+        var sum = 0
+        for lit in world.all(Lit) {
+            print("{lit.level()}")
+            sum += lit.level()
+        }
+        return sum
+    }
+}

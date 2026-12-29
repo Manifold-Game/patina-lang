@@ -1,0 +1,9 @@
+// `/=` gives a float, which an int map's entry can't hold.
+
+actor Tally {
+    var counts: [string: int] = [:]
+
+    fn go() {
+        counts["a", or: 1] /= 2
+    }
+}

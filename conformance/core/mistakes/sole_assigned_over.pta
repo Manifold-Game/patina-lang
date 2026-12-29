@@ -1,0 +1,16 @@
+// A value that may still be held can't be assigned over.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn go(melted: bool) {
+        var k = Key(code: 1)
+        if melted {
+            k.destroy()
+        }
+        k = Key(code: 2)
+        k.destroy()
+    }
+}

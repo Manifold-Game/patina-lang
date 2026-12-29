@@ -1,0 +1,41 @@
+// A release keeps what a stock's vars hold: the ledger's cells outlive it, and so do
+// the keys of a map whose values are stocks, or structs that keep one, with no
+// `saved` written.
+// run: ticks 1, release 1, call Bank.pay
+
+stock Coins
+sole struct Box {
+    label: string
+    coins: Coins
+}
+
+actor Bank {
+    var vault: Coins = Coins.zero
+    var owed: [int: Coins] = [:]
+    var boxes: [int: Box] = [:]
+    on start {
+        vault.merge(Coins.mint(10, reason: "opening"))
+        owed[4] = vault.split(3) ?? return
+        boxes[1] = Box(label: "a red box", coins: vault.split(2) ?? return)
+    }
+}
+// next version
+stock Coins
+sole struct Box {
+    label: string
+    coins: Coins
+}
+
+actor Bank {
+    var vault: Coins = Coins.zero
+    var owed: [int: Coins] = [:]
+    var boxes: [int: Box] = [:]
+    fn pay() -> int {
+        print("vault {vault.value}, owed {owed.count}, boxes {boxes.count}")
+        vault.merge(owed.remove(4) ?? return -1)
+        let box = boxes.remove(1) ?? return -2
+        print("{box.label}")
+        vault.merge(box.coins)
+        return vault.value
+    }
+}

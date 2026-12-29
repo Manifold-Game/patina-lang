@@ -273,11 +273,14 @@ impl Interface {
                 // motion itself, a struct offering the host's `Motion` (K1c; the
                 // owner's decisions, 2026-12-04). Its functions are code, which
                 // stays with its mod.
-                let offers: Vec<&str> = s
-                    .traits()
+                let offers: Vec<String> = s
+                    .traits_qualified()
                     .into_iter()
-                    .map(|t| t.text.as_str())
-                    .filter(|t| !private_traits.contains(*t))
+                    .filter(|(q, t)| q.is_some() || !private_traits.contains(&t.text))
+                    .map(|(q, t)| match q {
+                        Some(q) => format!("{}.{}", q.text, t.text),
+                        None => t.text.clone(),
+                    })
                     .collect();
                 let offers = if offers.is_empty() {
                     String::new()
@@ -589,6 +592,52 @@ fn fill_marks(
     }
     out.push_str(rest);
     out
+}
+
+/// The text of file `path` with each dependency's type, trait and unit it names bare, by
+/// the mod it is from or by an import's name, named by its mod (`beltworks.Speed`): what
+/// its interface is written from. None when it names none [X6].
+pub fn named_by_mod(
+    prelude: &crate::prelude::HostPrelude,
+    path: &str,
+    src: &str,
+    tree: &SyntaxNode,
+) -> Option<String> {
+    use patina_syntax::SyntaxKind as K;
+    fn walk(n: &SyntaxNode, named: &mut Vec<patina_syntax::TextRange>) {
+        match n.kind {
+            K::TypeRef | K::NameRef => named.extend(n.token_kind(K::Ident).map(|t| t.range)),
+            K::WithClause => named.extend(
+                (n.nodes().filter(|x| x.kind == K::Name))
+                    .filter_map(|x| x.token_kind(K::Ident))
+                    .map(|t| t.range),
+            ),
+            _ => {}
+        }
+        for c in n.nodes() {
+            walk(c, named);
+        }
+    }
+    let mut named = Vec::new();
+    walk(tree, &mut named);
+    let sf = ast::SourceFile::cast(tree)?;
+    for s in sf.structs() {
+        named.extend(s.traits_qualified().iter().map(|(_, t)| t.range));
+    }
+    named.sort_by_key(|r| r.start);
+    let (mut out, mut at) = (String::new(), 0);
+    for r in named {
+        let (from, to) = (r.start as usize, r.end as usize);
+        if src[..from].trim_end().ends_with('.') {
+            continue;
+        }
+        if let Some(full) = prelude.by_its_mod(path, &src[from..to]) {
+            out.push_str(&src[at..from]);
+            out.push_str(&full);
+            at = to;
+        }
+    }
+    (at > 0).then(|| out + &src[at..])
 }
 
 /// A `pub` trait as its surface writes it: as written, but each function with a

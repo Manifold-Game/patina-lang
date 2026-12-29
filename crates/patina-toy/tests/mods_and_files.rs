@@ -38,12 +38,12 @@ fn bank() -> Interface {
     db.interface("bank")
 }
 
-/// The toy, or the toy less the members it carries events between mods with
+/// The toy, or the toy less the members it carries events to their handlers with
 /// (`guest.mods.raise` and `hear`) when not `events`.
 fn toy(events: bool) -> Arc<dyn HostBackend> {
     match events {
         true => ToyHost.backend(),
-        false => support::toy::toy_without(support::toy::EVENT_LINES),
+        false => support::toy::toy_without(&[support::toy::EVENT_LINES, support::toy::FIRED_LINES]),
     }
 }
 
@@ -78,7 +78,7 @@ fn hearing(handler: &str, events: bool) -> Vec<String> {
 /// `audited`), and another mod finds it only when it is a `pub event`: across mods
 /// only `pub` things exist (X4). The toy carries events between mods, so a handler
 /// of the `pub event` builds, while the private one isn't there at all; a host
-/// that tells a mod only the events its own code raises (no `guest.mods.raise`)
+/// that runs no handlers of events (no `guest.mods.raise`)
 /// refuses the handler as its limit (P0984).
 #[test]
 fn another_mod_finds_a_pub_event_and_not_a_private_one() {
@@ -91,8 +91,8 @@ fn another_mod_finds_a_pub_event_and_not_a_private_one() {
     );
     let limited = hearing("on vault.stored(coins: int)", false);
     assert!(
-        limited.len() == 1 && limited[0].starts_with("P0984 `Bank.stored` is another mod's event"),
-        "a host that carries no events between mods refuses it: {limited:?}"
+        limited.len() == 1 && limited[0].starts_with("P0984 this host runs no handlers of events"),
+        "a host that carries no events to handlers refuses it: {limited:?}"
     );
 }
 
@@ -145,7 +145,7 @@ fn another_mods_waiting_function_is_called_where_answers_are_carried() {
     };
     let carried = door(ToyHost.backend());
     assert!(carried.is_empty(), "{carried:?}");
-    let limited = door(support::toy::toy_without(support::toy::SIGNAL_LINES));
+    let limited = door(support::toy::toy_without(&[support::toy::SIGNAL_LINES]));
     assert!(
         limited.len() == 1 && limited[0].starts_with("P0980 `settle` is `belts`'s and waits"),
         "{limited:?}"

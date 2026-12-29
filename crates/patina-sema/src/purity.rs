@@ -30,9 +30,7 @@ use patina_syntax::{LineIndex, TextRange};
 use crate::diag::{Diagnostic, file_name};
 use crate::items::UnitSig;
 use crate::prelude::{HostPrelude, MemberKind};
-use crate::thir::{
-    ConservedUse, ExprKind, MapOp, Node, Place, Stmt, Trigger, TypedBody, WaitKind, walk,
-};
+use crate::thir::{ConservedUse, ExprKind, Node, Place, Stmt, Trigger, TypedBody, WaitKind, walk};
 
 /// What a call on another entity is to a score [H3; creatures-1 item 9]: the
 /// dependencies' functions, with whether each computes only, and whether the
@@ -168,11 +166,6 @@ fn events(
                     ExprKind::Var(i) if e.ty.is_unique() => {
                         Some(Act::Change(format!("takes `{}`", comp.vars[*i].name)))
                     }
-                    ExprKind::MapKey {
-                        op: MapOp::Remove,
-                        var,
-                        ..
-                    } => Some(Act::Change(format!("changes `{}`", comp.vars[*var].name))),
                     ExprKind::HostCall { binding, .. } => {
                         prelude.binding(*binding).filter(|m| !m.reads).map(|m| {
                             name = Some(m.name.clone());
@@ -268,7 +261,7 @@ fn events(
                     {
                         Some(Act::Change("moves an amount".into()))
                     }
-                    ExprKind::Random { .. } => Some(Act::Random),
+                    ExprKind::Random { .. } | ExprKind::RandomIn(_) => Some(Act::Random),
                     ExprKind::Wait(w) => Some(match &w.kind {
                         WaitKind::Event(_) | WaitKind::Job(_) => Act::WaitEvent,
                         WaitKind::First(arms)
@@ -292,7 +285,14 @@ fn events(
                         name = c.fns.get(*func).map(|f| f.name.clone());
                         Some(Act::Call(*unit as usize, *func))
                     }
-                    _ => None,
+                    // A list, a map or an amount changed in its var: `xs.add(1)`,
+                    // `m.remove(k)`.
+                    _ => match crate::thir::changes(&n) {
+                        Some(Place::Var(i)) => {
+                            Some(Act::Change(format!("changes `{}`", comp.vars[i].name)))
+                        }
+                        _ => None,
+                    },
                 };
                 if let Some(act) = act {
                     out.push(Event {

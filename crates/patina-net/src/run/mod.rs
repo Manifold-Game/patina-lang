@@ -34,9 +34,9 @@
 //! node whose run is in progress is refused, and traps its caller. A paused call on
 //! one node may wait for a function that waits on another, or for another node's
 //! event: the answer crosses between the nodes' runs as the host carries it
-//! (`tasks.send`, `deliver`). An event a mod raises about a node is heard by the
-//! other mods' parts on that node (`mods.raise`, `hear`), each mod in a run of its
-//! own, after the run that raised it.
+//! (`tasks.send`, `deliver`). An event a mod raises about a node is heard by that
+//! node's parts, its own mod's first (`mods.raise`, `hear`), each handler in a run of
+//! its own, after the run that raised it.
 //!
 //! The run is the same on each tier: [`interp`] (the PIR interpreter over the front
 //! end's output, one world for each mod on each node) and [`wasm`] (the built
@@ -271,7 +271,8 @@ pub trait NodeTier {
     /// The mod's next version released: its build taken up over the copies the host
     /// keeps, then the module's `upgrade(handle)` called for each node in turn. When
     /// one faults, the release is refused: every copy is as it was, the version
-    /// running runs on, and the next release takes up the version after. The
+    /// running runs on, and the next release takes up the version after. When none
+    /// does, what the upgrades raised is handed on. The
     /// refusal gives the node whose upgrade faulted (where and why in
     /// [`NodeTier::take_fault`]).
     fn release(&mut self) -> Result<(), (u64, Stop)>;
@@ -284,6 +285,10 @@ pub trait NodeTier {
     /// Where and why the last run that faulted did, as the module said it through
     /// `log.fault` (`scripts/main.pta:9: …`), if it said.
     fn take_fault(&mut self) -> Option<String>;
+    /// The handlers that faulted, of what the runs since the last call raised, each
+    /// where and why. Each undid its own run alone: the run that raised the event is
+    /// kept, and its other handlers ran.
+    fn take_faulted(&mut self) -> Vec<String>;
 }
 
 /// Drive `tier` through `plan`, running each body when the schedule of the version
@@ -336,14 +341,21 @@ pub fn drive(
                 Ok(()) => {
                     t.lines.extend(tier.take_lines());
                     t.lines.push("~ released".into());
+                    t.faults.extend(tier.take_faulted());
+                    if !t.faults.is_empty() {
+                        return Ok(t);
+                    }
                     running = next;
                 }
                 Err((node, Stop::Fault)) => {
                     // What the refused release's upgrades logged is undone with it.
-                    let undone = tier
-                        .take_lines()
-                        .into_iter()
-                        .map(|l| format!("undone: {l}"));
+                    let undone =
+                        tier.take_lines()
+                            .into_iter()
+                            .map(|l| match l.starts_with("undone: ") {
+                                true => l,
+                                false => format!("undone: {l}"),
+                            });
                     t.lines.extend(undone);
                     let why = tier.take_fault().unwrap_or_default();
                     t.lines.push(format!(
@@ -372,17 +384,15 @@ pub fn drive(
     }
     if let Some((node, entry)) = &plan.call {
         let r = tier.run(*node, entry);
-        let answer = r.as_ref().ok().copied();
-        if keep(tier, &mut t, r.map(|_| ()), || {
+        t.answer = r.as_ref().ok().copied();
+        keep(tier, &mut t, r.map(|_| ()), || {
             format!("{entry} on node {node}")
-        })? {
-            t.answer = answer;
-        }
+        })?;
     }
     Ok(t)
 }
 
-/// What one run logged kept: false when it faulted (the transcript says where).
+/// What one run and the handlers of what it raised logged kept: false when one faulted (the transcript says where).
 fn keep(
     tier: &mut dyn NodeTier,
     t: &mut Transcript,
@@ -390,10 +400,11 @@ fn keep(
     at: impl FnOnce() -> String,
 ) -> Result<bool, String> {
     t.lines.extend(tier.take_lines());
+    t.faults.extend(tier.take_faulted());
     match r {
-        Ok(()) => Ok(true),
+        Ok(()) => Ok(t.faults.is_empty()),
         Err(Stop::Fault) => {
-            t.fault = Some(match tier.take_fault() {
+            t.faults.push(match tier.take_fault() {
                 Some(why) => format!("{}: {why}", at()),
                 None => at(),
             });

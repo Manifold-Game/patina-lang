@@ -65,6 +65,24 @@ fn carried(
             }))
         }
         (Carry::Optional, other) => Err(format!("`{other}` is no optional")),
+        (Carry::Inside(_), Ty::List(_) | Ty::Map(_)) => {
+            rows::carried_rows((old_ty, new_ty), vals, preludes, (old, new)).map(Some)
+        }
+        // What an optional holds, or a value made one, widened too.
+        (Carry::Inside(_), Ty::Opt(inner)) => {
+            let (saved, vals) = match old_ty {
+                Ty::Opt(t) if vals[0].i32() == 0 && !t.has_niche() => {
+                    let mut none = vec![Val::I32(0)];
+                    none.extend(zeros(*inner));
+                    return Ok(Some(none));
+                }
+                Ty::Opt(t) if !t.has_niche() => (*t, &vals[1..]),
+                t => (t, vals),
+            };
+            let v = rows::part((saved, *inner), vals, preludes, (old, new))?;
+            Ok(v.map(|v| std::iter::once(Val::I32(1)).chain(v).collect()))
+        }
+        (Carry::Inside(from), other) => Err(format!("`{from}` is not widened to `{other}`")),
     }
 }
 

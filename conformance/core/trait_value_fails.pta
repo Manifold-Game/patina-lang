@@ -1,0 +1,50 @@
+// A trait value's function that can fail: its success and its failure both come back
+// through the value, and what a failed call's arguments did is undone with it.
+// run: call Shop.go
+
+enum No { sold_out, too_dear(price: int) }
+
+value trait Offer {
+    fn price(have: int) -> int fails No
+}
+
+struct Sword: Offer {
+    cost: int
+    fn price(have: int) -> int fails No {
+        if have < cost {
+            fail .too_dear(price: cost)
+        }
+        return cost
+    }
+}
+
+struct Ghost: Offer {
+    note: string
+    fn price(have: int) -> int fails No {
+        fail .sold_out
+    }
+}
+
+actor Shop {
+    var purse = 10
+
+    fn spend(n: int) -> int {
+        purse -= n
+        return n
+    }
+
+    fn ask(o: Offer, n: int) {
+        match o.price(have: spend(n)) {
+            p: int => print("costs {p}, purse {purse}")
+            .sold_out => print("sold out, purse {purse}")
+            .too_dear(price) => print("needs {price}, purse {purse}")
+        }
+    }
+
+    fn go() -> int {
+        ask(Sword(cost: 4), n: 5)
+        ask(Sword(cost: 4), n: 3)
+        ask(Ghost(note: "gone"), n: 1)
+        return purse
+    }
+}

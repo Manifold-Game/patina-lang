@@ -1,0 +1,84 @@
+// Where a `sole` value may go: out of an enum's case, through a `defer` on each way
+// out of a block, into a name of its own again turn after turn, and down a `?.`.
+// run: call Vault.go
+
+sole struct Key {
+    code: int
+}
+
+sole struct Pair {
+    left: Key
+    right: Key
+}
+
+enum Drop {
+    key(k: Key, worth: int)
+    nothing
+}
+
+actor Vault {
+    var kept: [int: Key] = [:]
+
+    fn find(code: int) -> Drop {
+        if code > 0 {
+            return .key(Key(code: code), worth: code * 2)
+        }
+        return .nothing
+    }
+
+    fn recut(k: Key) -> Key {
+        let code = k.code
+        k.destroy()
+        return Key(code: code + 1)
+    }
+
+    fn store(code: int) -> int {
+        let k = Key(code: code)
+        defer {
+            kept[k.code] = k
+        }
+        if code > 30 {
+            return kept.count
+        }
+        print("small {k.code}")
+        return -1
+    }
+
+    fn file(code: int) {
+        match find(code) {
+            .key(k, worth) where worth > 10 => {
+                print("fine {k.code}")
+                kept[1] = k
+            }
+            .key(k, worth) => {
+                print("plain {k.code} {worth}")
+                kept[2] = k
+            }
+            .nothing => print("nothing")
+        }
+    }
+
+    fn go() {
+        file(9)
+        file(4)
+        file(0)
+        let drop = find(5)
+        match drop {
+            .key(k, _) => k.destroy()
+            .nothing => print("nothing")
+        }
+        print("{store(31)} {store(8)} {kept.count}")
+        var k = Key(code: 1)
+        for i in 1..3 {
+            k = recut(k)
+        }
+        print("recut {k.code}")
+        k.destroy()
+        let spare: Key? = Key(code: 5)
+        spare?.destroy()
+        let pair = Pair(left: Key(code: 6), right: Key(code: 7))
+        pair.left.destroy()
+        kept[pair.right.code] = pair.right
+        print("{kept.count}")
+    }
+}

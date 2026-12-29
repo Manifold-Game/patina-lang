@@ -76,7 +76,7 @@ own failure) says why instead, under **No toy example**.
 | [P0234](p02b.md#p0234-a-mark-is-written-in-a-script) | error | A mark is written in a script | `patina-sema/marks.rs` |
 | [P0238](p02b.md#p0238-an-interface-writes-a-mark-no-one-declares) | error | An interface writes a mark no one declares | `patina-sema/foreign.rs` |
 | [P0239](p02b.md#p0239-an-interface-cant-be-read-or-holds-code) | error | An interface can't be read, or holds code | `patina-db/interface_check.rs`, `patina-sema/foreign.rs` |
-| [P0301](p03a.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
+| [P0301](p03a.md#p0301-the-value-is-not-the-type-wanted) | error | The value is not the type wanted | `patina-sema/check.rs`, `patina-sema/diag.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0302](p03a.md#p0302-a-number-or-time-of-day-is-out-of-range) | error | A number or time of day is out of range | `patina-sema/check.rs`, `patina-sema/items.rs` |
 | [P0303](p03a.md#p0303-a-let-keeps-a-call-that-gives-nothing) | error | A `let` keeps a call that gives nothing | `patina-sema/check.rs` |
 | [P0304](p03a.md#p0304--gives-a-float-where-an-int-is-wanted) | error | `/` gives a float where an int is wanted | `patina-sema/check.rs` |
@@ -177,7 +177,7 @@ own failure) says why instead, under **No toy example**.
 | [P0602](p06.md#p0602-a-screen-names-a-var-the-unit-doesnt-have) | error | A screen names a var the unit doesn't have | `patina-sema/items.rs` |
 | [P0604](p06.md#p0604-an-asset-key-is-two-kinds-and-nothing-says-which) | error | An asset key is two kinds, and nothing says which | `patina-sema/items.rs` |
 | [P0606](p06.md#p0606-an-asset-is-declared-only-by-a-mod-this-one-doesnt-depend-on) | error | An asset is declared only by a mod this one doesn't depend on | `patina-sema/items.rs` |
-| [P0608](p06.md#p0608-a-type-is-named-from-a-mod-this-one-doesnt-depend-on) | error | A type is named from a mod this one doesn't depend on | `patina-sema/items.rs` |
+| [P0608](p06.md#p0608-a-type-is-named-from-a-mod-this-one-doesnt-depend-on) | error | A type is named from a mod this one doesn't depend on | `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0609](p06.md#p0609-two-dependencies-both-have-a-type-by-that-name) | error | Two dependencies both have a type by that name | `patina-sema/check.rs`, `patina-sema/items.rs`, `patina-sema/prelude.rs` |
 | [P0610](p06.md#p0610-a-data-file-cant-be-read) | error | A data file can't be read | `patina-sema/data.rs` |
 | [P0611](p06.md#p0611-a-data-files-value-is-not-of-the-fields-type) | error | A data file's value is not of the field's type | `patina-sema/data.rs` |
@@ -242,7 +242,7 @@ own failure) says why instead, under **No toy example**.
 | [P0819](p08.md#p0819-a-loop-over-units-or-a-map-waits-inside-it) | error | A loop over units or a map waits inside it | `patina-sema/check.rs` |
 | [P0820](p08.md#p0820-a-wait-for-an-event-this-compiler-doesnt-wait-for) | error | A wait for an event this compiler doesn't wait for | `patina-sema/check.rs` |
 | [P0821](p08.md#p0821-a-loop-never-waits-and-never-ends) | error | A loop never waits and never ends | `patina-sema/check.rs` |
-| [P0822](p08.md#p0822-a-closure-waits) | error | A closure waits | `patina-sema/check.rs` |
+| [P0822](p08.md#p0822-a-closure-waits-or-changes-something) | error | A closure waits or changes something | `patina-sema/check.rs` |
 | [P0823](p08.md#p0823-the-hosts-prelude-says-a-call-needs-a-permission-when-a-parameter-it-lacks-is-given) | error | The host's prelude says a call needs a permission when a parameter it lacks is given | `patina-sema/prelude.rs` |
 | [P0825](p08.md#p0825-a-loop-that-waits-never-changes-what-its-condition-reads) | warning | A loop that waits never changes what its condition reads | `patina-sema/endless.rs` |
 | [P0830](p08.md#p0830-only-some-handlers-can-be-predicted) | error | Only some handlers can be predicted | `patina-sema/diag.rs` |

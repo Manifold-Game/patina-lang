@@ -1,0 +1,5 @@
+open 1 at 2
+~ `Door.every 2t#body` changed around a wait: a call paused in it is dropped
+open 2 at 4
+shut at 7
+open 3 at 8

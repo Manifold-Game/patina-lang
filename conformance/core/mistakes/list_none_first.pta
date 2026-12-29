@@ -1,0 +1,8 @@
+// A list with a `none` in it is one of optionals only when its type says so.
+
+actor Rows {
+    fn go() -> int {
+        let xs = [none, 3]
+        return xs.count
+    }
+}

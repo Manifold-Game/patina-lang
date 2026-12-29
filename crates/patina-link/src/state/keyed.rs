@@ -86,6 +86,26 @@ fn is_case(
     is
 }
 
+/// The case of enum `i` whose key is at `p`, as [`encode`] writes it: `to`'s first is
+/// set when the enum has the case, and its second is the case.
+pub fn read_case(
+    b: &mut FnBuilder,
+    i: u16,
+    prelude: &HostPrelude,
+    p: Local,
+    (matched, case): (Local, Local),
+) {
+    let name = b.load(MemTy::I64, l(p), 0);
+    let enum_name = (prelude.enums.get(usize::from(i))).map_or("", |e| e.name.as_str());
+    for (ci, c) in cases(i, prelude).iter().enumerate() {
+        let is = is_case(b, name, prelude, enum_name, c);
+        b.if_(l(is), |b| {
+            b.assign(case, patina_ir::Expr::Op(i32c(ci as i32)));
+            b.assign(matched, patina_ir::Expr::Op(i32c(1)));
+        });
+    }
+}
+
 /// The cells the fields take.
 fn width(fields: &[(String, Ty)]) -> u32 {
     fields
@@ -328,22 +348,13 @@ pub fn decode(
             )
         }
         Ty::Enum(i) => {
-            let name = b.load(MemTy::I64, l(p), 0);
+            let matched = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+            let case = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+            read_case(b, i, prelude, p, (matched, case));
             let len = b.load(MemTy::I32, l(p), 8);
             advance(b, p, i32c(12));
             advance(b, p, l(len));
-            let enum_name = prelude
-                .enums
-                .get(usize::from(i))
-                .map_or(String::new(), |e| e.name.clone());
-            let matched = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
-            for (ci, case) in cases(i, prelude).iter().enumerate() {
-                let is = is_case(b, name, prelude, &enum_name, case);
-                b.if_(l(is), |b| {
-                    b.store(MemTy::I32, l(f), at(*k), i32c(ci as i32));
-                    b.assign(matched, patina_ir::Expr::Op(i32c(1)));
-                });
-            }
+            b.if_(l(matched), |b| b.store(MemTy::I32, l(f), at(*k), l(case)));
             lose_unless(b, lost, matched);
             *k += 1;
         }
@@ -400,7 +411,7 @@ pub fn decode(
                 },
             );
         }
-        Ty::List(_) | Ty::Map(_) => rows::decode_cells(b, ty, prelude, (p, f), at(*k), k),
+        Ty::List(_) | Ty::Map(_) => rows::decode_cells(b, (ty, ty), prelude, (p, f), at(*k), k),
         other => unreachable!("`{other}` is not kept by its parts' names"),
     }
 }
@@ -430,6 +441,80 @@ fn decode_part(
         decode(b, ty, prelude, (p, f), (offset, k), lost);
     } else {
         decode_cells(b, ty, p, f, offset, k);
+    }
+}
+
+/// A part saved as `from` read at `p` into one of type `to`, which it is or is widened
+/// to ([`Carry::Inside`]): an `int` into a `float`, a `T` into a `T?`, and what a list,
+/// a map or an optional holds the same way.
+fn decode_from(
+    b: &mut FnBuilder,
+    (from, to): (Ty, Ty),
+    prelude: &HostPrelude,
+    (p, f): (Local, Local),
+    (offset, k): (u32, &mut u32),
+    lost: Option<Local>,
+) {
+    let at = |k: u32| offset + SLOT * k;
+    match (from, to) {
+        (from, to) if from == to => decode_part(b, to, prelude, (p, f), (offset, k), lost),
+        (Ty::Int, Ty::Float) => {
+            let u = read_varint(b, p);
+            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+            let low = b.bin64(BinOp::And, l(u), i64c(1));
+            let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+            let v = b.bin64(BinOp::Xor, l(half), l(neg));
+            let x = b.un(UnOp::I64ToF64, ValTy::I64, l(v));
+            b.store(MemTy::F64, l(f), at(*k), l(x));
+            *k += 1;
+        }
+        (from, Ty::Opt(inner)) => {
+            let start = *k;
+            *k += patina_ir::lower::flat(to).len() as u32;
+            let tag = tagged(*inner);
+            // The inner's cells hold nothing until it is read: zero, as `none`'s are.
+            for (j, v) in patina_ir::lower::none_of(to).into_iter().enumerate() {
+                let t = patina_ir::lower::flat(to)[j];
+                b.store(crate::codec::cell_mem(t), l(f), at(start + j as u32), v);
+            }
+            let saved = match from {
+                Ty::Opt(t) => *t,
+                t => t,
+            };
+            let there = |b: &mut FnBuilder| {
+                let mut at_inner = start;
+                if tag {
+                    b.store(MemTy::I32, l(f), at(start), i32c(1));
+                    at_inner += 1;
+                }
+                decode_from(
+                    b,
+                    (saved, *inner),
+                    prelude,
+                    (p, f),
+                    (offset, &mut at_inner),
+                    lost,
+                );
+                // An entity that is gone reads as `none`.
+                if tag && (inner.is_carrier() || matches!(*inner, Ty::Thing(_))) {
+                    let handle = b.load(MemTy::I64, l(f), at(start + 1));
+                    let gone = patina_ir::lower::task_rt::GONE;
+                    let gone = b.bin64(BinOp::Eq, l(handle), i64c(gone));
+                    b.if_(l(gone), |b| b.store(MemTy::I32, l(f), at(start), i32c(0)));
+                }
+            };
+            if matches!(from, Ty::Opt(_)) {
+                let some = b.load(MemTy::U8, l(p), 0);
+                advance(b, p, i32c(1));
+                b.if_(l(some), there);
+            } else {
+                there(b);
+            }
+        }
+        (Ty::List(_), Ty::List(_)) | (Ty::Map(_), Ty::Map(_)) => {
+            rows::decode_cells(b, (from, to), prelude, (p, f), at(*k), k)
+        }
+        (from, to) => unreachable!("a `{from}` is never widened to a `{to}`"),
     }
 }
 
@@ -543,14 +628,13 @@ pub fn carry_cells(
     let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
     match (how, ty) {
         (Carry::Same, t) => decode_part(b, t, prelude, (p, f), (offset, &mut k.clone()), lost),
-        (Carry::IntToFloat, _) => {
-            let u = read_varint(b, p);
-            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
-            let low = b.bin64(BinOp::And, l(u), i64c(1));
-            let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
-            let v = b.bin64(BinOp::Xor, l(half), l(neg));
-            let x = b.un(UnOp::I64ToF64, ValTy::I64, l(v));
-            b.store(MemTy::F64, l(f), offset + SLOT * k, l(x));
+        (Carry::IntToFloat, t) => {
+            let widened = (Ty::Int, t);
+            decode_from(b, widened, prelude, (p, f), (offset, &mut k.clone()), lost)
+        }
+        (Carry::Inside(from), t) => {
+            let widened = (from, t);
+            decode_from(b, widened, prelude, (p, f), (offset, &mut k.clone()), lost)
         }
         // A struct or an enum made optional: there, then the value as it was kept.
         (Carry::Optional, Ty::Opt(inner)) if keyed(*inner) => {

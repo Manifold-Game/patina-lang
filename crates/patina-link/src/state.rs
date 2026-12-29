@@ -357,7 +357,11 @@ fn carry_var(
         }
         (Carry::Same, t @ (Ty::List(_) | Ty::Map(_))) => {
             let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
-            keyed::decode_var(b, t, prelude, (p, f), offset);
+            keyed::decode_var(b, (t, t), prelude, (p, f), offset);
+        }
+        (Carry::Inside(from), Ty::List(_) | Ty::Map(_)) => {
+            let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(q)));
+            keyed::decode_var(b, (from, ty), prelude, (p, f), offset);
         }
         _ => keyed::carry_cells(b, (ty, how), prelude, [q, rest], f, (offset, 0), None),
     }

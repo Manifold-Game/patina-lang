@@ -26,6 +26,10 @@ pub struct HostTypeSig {
     pub asset_kind: Option<String>,
 }
 
+/// What follows an enum's name in the type an `upgrade(old)` reads an older release's
+/// value of it as, when that release's cases weren't today's (`Weather as saved`).
+pub const AS_SAVED: &str = " as saved";
+
 /// An enum of the prelude.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumSig {
@@ -190,6 +194,8 @@ impl StructSig {
 pub struct TraitFn {
     pub name: String,
     pub params: Vec<(String, Ty)>,
+    /// Each parameter's default, for a call through the trait that leaves it out.
+    pub defaults: Vec<Option<crate::items::Const>>,
     pub ret: Ty,
     /// What it fails with, when the trait says it may [X3].
     pub fails: Option<Ty>,
@@ -291,6 +297,9 @@ pub struct HostPrelude {
     /// none), each with the host's help on why and how to rebuild it
     /// ([`crate::Interface::missing`]): a use of one's names is P0233.
     pub no_interface: std::collections::BTreeMap<String, String>,
+    /// Those of `deps` whose interface another toolchain wrote: a mistake in one is
+    /// told as a mistake in the mod's own files is, since no Patina build refused it.
+    pub other_toolchain: std::collections::BTreeSet<String>,
     /// Those of `deps` its `mod.toml` marks `optional = true`: their names exist only
     /// inside `if mod` [X5; crossmod-1 O].
     pub optional: std::collections::BTreeSet<String>,
@@ -793,14 +802,14 @@ impl HostPrelude {
     /// The units a written type says its value carries, an alias it names
     /// spelled out first (`Critter with Stone`: `Stats`, `Brain`, `Stone`), each
     /// where it is written: an alias's at the alias's name [F12, F16]. Each once.
-    pub fn with_of(&self, t: ast::TypeRef<'_>) -> Vec<(String, TextRange)> {
+    pub fn with_of(&self, file: &str, t: ast::TypeRef<'_>) -> Vec<(String, TextRange)> {
         let mut out: Vec<(String, TextRange)> = Vec::new();
         if let Some(n) = t.name()
-            && let Some(a) = self.alias(&n.text)
+            && let Some(a) = self.alias_written(file, t)
         {
             out.extend(a.with.iter().map(|w| (w.clone(), n.range)));
         }
-        for (name, range) in self.with_held(t) {
+        for (name, range) in self.with_held(file, t) {
             if !out.iter().any(|(x, _)| *x == name) {
                 out.push((name, range));
             }
@@ -811,29 +820,43 @@ impl HostPrelude {
     /// The units a written type's own `with` list names, by the name the mod
     /// holds each under: a qualified one (`with beltworks.Conveyor`) by its mod's
     /// [X1].
-    pub fn with_held(&self, t: ast::TypeRef<'_>) -> Vec<(String, TextRange)> {
+    pub fn with_held(&self, file: &str, t: ast::TypeRef<'_>) -> Vec<(String, TextRange)> {
+        let held = |module: &str, name: &str| {
+            let module = self.mod_id(module);
+            let ty = self.type_of_mod(module, name);
+            // A trait of the mod's, held as its types are.
+            match self.trait_named(ty) {
+                Some(_) if self.mod_of(ty) == module => ty.to_string(),
+                _ => self.unit_name("", Some(module), name),
+            }
+        };
         t.with_qualified()
             .into_iter()
-            .map(|(module, w)| match module {
-                Some(m) => (self.unit_name("", Some(&m.text), &w.text), w.range),
-                None => (w.text.clone(), w.range),
+            .map(|(module, w)| match (module, self.imported(file, &w.text)) {
+                (Some(m), _) => (held(&m.text, &w.text), w.range),
+                (None, Some(i)) => (held(&i.module, &i.name), w.range),
+                (None, None) => (w.text.clone(), w.range),
             })
             .collect()
     }
 
+    /// The type alias that type `t` names, as file `file` writes it.
+    pub fn alias_written(&self, file: &str, t: ast::TypeRef<'_>) -> Option<&AliasSig> {
+        self.alias(self.type_written(file, t)?)
+    }
+
     /// Whether `name`, among a written type's units at `at`, came from an alias
     /// the type names: the alias's own declaration is where a wrong one is said.
-    pub fn with_from_alias(&self, t: ast::TypeRef<'_>, name: &str) -> bool {
-        t.name()
-            .and_then(|n| self.alias(&n.text))
+    pub fn with_from_alias(&self, file: &str, t: ast::TypeRef<'_>, name: &str) -> bool {
+        self.alias_written(file, t)
             .is_some_and(|a| a.with.iter().any(|w| w == name))
-            && !self.with_held(t).iter().any(|(w, _)| w == name)
+            && !self.with_held(file, t).iter().any(|(w, _)| w == name)
     }
 
     /// A written type's own name, an alias spelled out: `Entity` for `Critter`.
-    pub fn written_name(&self, t: ast::TypeRef<'_>) -> Option<String> {
+    pub fn written_name(&self, file: &str, t: ast::TypeRef<'_>) -> Option<String> {
         let n = t.name()?;
-        Some(match self.alias(&n.text) {
+        Some(match self.alias_written(file, t) {
             Some(a) => a.base.clone(),
             None => n.text.clone(),
         })
@@ -1017,6 +1040,24 @@ impl HostPrelude {
             .find(|i| i.file == file && i.called == called)
     }
 
+    /// A dependency's type, trait or unit file `file` writes `written`, named by its mod
+    /// (`beltworks.Speed`): how a mod's interface names it, whose reader has none of the
+    /// file's imports [X6]. None for the mod's own and the host's.
+    pub fn by_its_mod(&self, file: &str, written: &str) -> Option<String> {
+        let (module, name) = match self.imported(file, written) {
+            Some(i) => (i.module.as_str(), i.name.as_str()),
+            None => match self.origins.get(self.type_name_in(file, written)) {
+                Some(m) => (m.as_str(), written),
+                None => self
+                    .dep_units
+                    .iter()
+                    .find(|(.., held)| held == written)
+                    .map(|(m, n, _)| (m.as_str(), n.as_str()))?,
+            },
+        };
+        Some(format!("{}.{name}", module.replace('-', "_")))
+    }
+
     /// The name the mod holds a unit under, as file `file` writes it: `written`
     /// itself, a dependency's unit the file imports under that name, or one
     /// qualified by its mod (`beltworks.Conveyor`) [X1]. A name two dependencies
@@ -1077,6 +1118,51 @@ impl HostPrelude {
         })
     }
 
+    /// The type an `extend` names in file `file` (`Pos`, `one.Pos`, or what an `import`
+    /// calls it), and the name the mod holds it under. None for a dependency's unit, and
+    /// for a name that is no type.
+    pub fn extended_type<'a>(
+        &'a self,
+        file: &str,
+        path: &[&'a patina_syntax::SyntaxToken],
+    ) -> Option<(&'a str, Ty)> {
+        let (name, before) = path.split_last()?;
+        let Some(q) = before.first() else {
+            let held = self.type_name_in(file, &name.text);
+            return Some((held, self.ty(held)?));
+        };
+        if q.text == self.host_qualifier() && self.mods_written(&q.text).is_empty() {
+            return Some((&name.text, self.host_ty(&name.text)?));
+        }
+        let module = self.mod_id(&q.text);
+        let held = self.type_of_mod(module, &name.text);
+        (self.mod_of(held) == module).then_some(())?;
+        Some((held, self.ty(held)?))
+    }
+
+    /// The trait an offer names in file `file`: `named`, after the word that qualifies it
+    /// (`beltworks.Motion`; `engine.Motion`, the host's, which the mod's own of the name
+    /// hides), or as the file names it bare ([`Self::type_name_in`]) [X1, X3].
+    pub fn trait_written(
+        &self,
+        file: &str,
+        qualifier: Option<&patina_syntax::SyntaxToken>,
+        named: &str,
+    ) -> Option<u16> {
+        match qualifier {
+            Some(q) if q.text == self.host_qualifier() && self.mods_written(&q.text).is_empty() => {
+                self.host_trait(named)
+            }
+            Some(q) => {
+                let module = self.mod_id(&q.text);
+                let held = self.type_of_mod(module, named);
+                self.trait_named(held)
+                    .filter(|_| self.mod_of(held) == module)
+            }
+            None => self.trait_named(self.type_name_in(file, named)),
+        }
+    }
+
     /// Why no unit is called `name`, when two dependencies both have one [X1].
     pub fn unit_clash(&self, name: &str) -> Option<(&str, &str)> {
         let mut of = self
@@ -1087,6 +1173,15 @@ impl HostPrelude {
         let a = of.next()?;
         let b = of.next()?;
         Some((a, b))
+    }
+
+    /// The conserved amount the mod holds under `held` (`Coins`, or `beltworks.Coins`
+    /// when the bare name is another's too): its place in [`Self::conserved_names`].
+    pub fn conserved_kind(&self, held: &str) -> Option<u16> {
+        self.conserved_names
+            .iter()
+            .position(|a| a == held)
+            .map(|i| i as u16)
     }
 
     /// Why no type is called `name`, when two dependencies both have one [X1].
@@ -1600,7 +1695,7 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
                     | Ty::Speed
                     | Ty::Acceleration
                     | Ty::Spin,
-                ) => field_default(d, &pn.text, ty, &p, &mut diags),
+                ) => field_default(d, &pn.text, ty, &p, "", &mut diags),
                 _ => None,
             });
             params.push(ParamSig {
@@ -1855,6 +1950,115 @@ fn was_twice(old: &patina_syntax::SyntaxToken) -> Diagnostic {
     .help("a value saved under an old name becomes one thing: keep the `was` where it belongs")
 }
 
+/// The mod's type table [X1; the owner's decision, 2026-12-04]: a dependency's type,
+/// or its conserved amount, whose bare name another dependency or the mod itself also
+/// declares is held under its mod's name (`beltworks.Speed`)
+/// ([`HostPrelude::held_types`]). The mod's code names it qualified or through an
+/// `import`, and its own surface names it bare. One the host's name keeps out stays out,
+/// as before. Gives the names the mod's own files declare, and each dependency's, with
+/// its mod.
+pub fn hold_types<'a>(
+    prelude: &mut HostPrelude,
+    all: &[TypeFile<'a>],
+) -> (Vec<String>, Vec<(&'a str, String)>) {
+    // The host's words, apart from the prelude this fills in.
+    let surface = prelude.surface.clone();
+    let host = Words(&surface);
+    // The names the mod's own files declare: a dependency's type of the same name
+    // is left out, without a word.
+    let own_names: Vec<String> = all
+        .iter()
+        .filter(|f| f.origin.is_none())
+        .filter_map(|f| ast::SourceFile::cast(f.tree))
+        .flat_map(|sf| {
+            sf.enums()
+                .filter_map(|e| e.name())
+                .chain(sf.structs().filter_map(|s| s.name()))
+                .chain(sf.traits().filter_map(|t| t.name()))
+                // A type alias's name is the mod's own too [F12].
+                .chain(sf.type_aliases().filter_map(|a| a.name()))
+                .chain(
+                    host.items(sf, crate::surface::KindClass::Conserved)
+                        .filter_map(|a| a.name()),
+                )
+                .map(|n| n.text.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut dep_types: Vec<(&str, String)> = Vec::new();
+    for f in all {
+        let (Some(origin), Some(sf)) = (f.origin, ast::SourceFile::cast(f.tree)) else {
+            continue;
+        };
+        prelude
+            .type_files
+            .insert(f.path.to_string(), origin.to_string());
+        for n in sf
+            .enums()
+            .filter_map(|e| e.name())
+            .chain(sf.structs().filter_map(|s| s.name()))
+            .chain(sf.traits().filter_map(|t| t.name()))
+            .chain((sf.type_aliases().filter(|a| a.is_pub())).filter_map(|a| a.name()))
+            .chain(
+                host.items(sf, crate::surface::KindClass::Conserved)
+                    .filter_map(|a| a.name()),
+            )
+        {
+            if !dep_types.iter().any(|(o, x)| *o == origin && *x == n.text) {
+                dep_types.push((origin, n.text.clone()));
+            }
+        }
+    }
+    // The units of the mod's own and of its dependencies: a type of a dependency's by
+    // one's name is no matter to code that names the unit.
+    let units: Vec<(Option<&str>, String)> = all
+        .iter()
+        .filter_map(|f| Some((f.origin, ast::SourceFile::cast(f.tree)?)))
+        .flat_map(|(origin, sf)| {
+            use crate::surface::KindClass;
+            [
+                KindClass::Attached,
+                KindClass::PerHandle,
+                KindClass::PerHandleWithState,
+            ]
+            .into_iter()
+            .flat_map(|class| host.items(sf, class).filter_map(|c| c.name()))
+            .map(|n| (origin, n.text.clone()))
+            .collect::<Vec<_>>()
+        })
+        .collect();
+    for (origin, name) in &dep_types {
+        let unit = |o: &Option<&str>| *o != Some(*origin);
+        let other_unit = (units.iter())
+            .filter(|(o, x)| x == name && unit(o))
+            .find_map(|(o, x)| Some(((*o)?, x.clone())));
+        let others = dep_types.iter().filter(|(o, x)| x == name && o != origin);
+        let mut others = others.cloned().chain(other_unit);
+        let own = own_names.contains(name) || units.iter().any(|(o, x)| o.is_none() && x == name);
+        let other = others.next();
+        if (own || other.is_some()) && prelude.ty(name).is_none() {
+            prelude.held_types.insert(
+                (origin.to_string(), name.clone()),
+                format!("{origin}.{name}"),
+            );
+            // Two dependencies with the name, and the bare name is neither's.
+            if let (Some((o, _)), false) = (&other, own)
+                && prelude.clash(name).is_none()
+            {
+                prelude
+                    .clashes
+                    .push((name.clone(), origin.to_string(), o.to_string()));
+            }
+        }
+        // Whose it is, before it is declared: an `import` of it names it by this.
+        let held = prelude.type_of_mod(origin, name).to_string();
+        if prelude.ty(&held).is_none() {
+            (prelude.origins.entry(held)).or_insert_with(|| origin.to_string());
+        }
+    }
+    (own_names, dep_types)
+}
+
 /// [`declare_types`], with the surfaces of the mod's dependencies among the files
 /// [X1]. A dependency's types are in scope by their bare names. The mod's own
 /// names win, so adding a dependency never changes existing code; a name two
@@ -1875,23 +2079,6 @@ pub fn declare_types_from(
         all.iter().map(|f| (f.path, f.tree)).collect();
     let files = &files[..];
     let origin_of = |file: &str| all.iter().find(|f| f.path == file).and_then(|f| f.origin);
-    // The names the mod's own files declare: a dependency's type of the same name
-    // is left out, without a word.
-    let own_names: Vec<String> = all
-        .iter()
-        .filter(|f| f.origin.is_none())
-        .filter_map(|f| ast::SourceFile::cast(f.tree))
-        .flat_map(|sf| {
-            sf.enums()
-                .filter_map(|e| e.name())
-                .chain(sf.structs().filter_map(|s| s.name()))
-                .chain(sf.traits().filter_map(|t| t.name()))
-                // A type alias's name is the mod's own too [F12].
-                .chain(sf.type_aliases().filter_map(|a| a.name()))
-                .map(|n| n.text.clone())
-                .collect::<Vec<_>>()
-        })
-        .collect();
     // The mod's own structs: an old name can't be one of these [Q7]. A dependency's
     // struct of the name is no matter: the mod's own names win [X1].
     let own_structs: Vec<String> = all
@@ -1905,40 +2092,7 @@ pub fn declare_types_from(
                 .collect::<Vec<_>>()
         })
         .collect();
-    // The mod's type table [X1; the owner's decision, 2026-12-04]: a dependency's
-    // type whose bare name another dependency or the mod itself also declares is held
-    // under its mod's name (`beltworks.Speed`). The mod's code names it qualified or
-    // through an `import`, and its own surface names it bare. One the host's name
-    // keeps out stays out, as before.
-    let mut dep_types: Vec<(&str, String)> = Vec::new();
-    for f in all {
-        let (Some(origin), Some(sf)) = (f.origin, ast::SourceFile::cast(f.tree)) else {
-            continue;
-        };
-        prelude
-            .type_files
-            .insert(f.path.to_string(), origin.to_string());
-        for n in sf
-            .enums()
-            .filter_map(|e| e.name())
-            .chain(sf.structs().filter_map(|s| s.name()))
-            .chain(sf.traits().filter_map(|t| t.name()))
-        {
-            if !dep_types.iter().any(|(o, x)| *o == origin && *x == n.text) {
-                dep_types.push((origin, n.text.clone()));
-            }
-        }
-    }
-    for (origin, name) in &dep_types {
-        let shared =
-            own_names.contains(name) || dep_types.iter().any(|(o, x)| x == name && o != origin);
-        if shared && prelude.ty(name).is_none() {
-            prelude.held_types.insert(
-                (origin.to_string(), name.clone()),
-                format!("{origin}.{name}"),
-            );
-        }
-    }
+    let (own_names, _) = hold_types(prelude, all);
     let held_types = prelude.held_types.clone();
     // The name a file's type is declared under: held, or its own.
     let declared_as = |file: &str, name: &str| -> String {
@@ -1971,17 +2125,7 @@ pub fn declare_types_from(
                     .find(|(t, _, _)| *t == n.text.as_str())
                     .map(|(_, f, r)| (*f, *r));
                 if held_types.contains_key(&(origin.to_string(), n.text.clone())) {
-                    // Held under its mod's name; two dependencies with the name, and
-                    // the bare name is neither's.
-                    let mut of = dep_types.iter().filter(|(_, x)| *x == n.text);
-                    if let (Some((a, _)), Some((b, _))) = (of.next(), of.next())
-                        && !own_names.contains(&n.text)
-                        && prelude.clash(&n.text).is_none()
-                    {
-                        prelude
-                            .clashes
-                            .push((n.text.clone(), a.to_string(), b.to_string()));
-                    }
+                    // Held under its mod's name ([`hold_types`]).
                 } else if own_names.contains(&n.text) || prelude.ty(&n.text).is_some() {
                     left_out.push((file, n.range));
                 } else if let Some((first_file, first)) = earlier {
@@ -1996,6 +2140,15 @@ pub fn declare_types_from(
                                 origin.to_string(),
                             ));
                         }
+                    } else if prelude.other_toolchain.contains(origin) {
+                        diags.push((
+                            file.to_string(),
+                            Diagnostic::error(
+                                "P0404",
+                                n.range,
+                                format!("`{}` is declared twice", n.text),
+                            ),
+                        ));
                     }
                 } else {
                     taken.push((n.text.as_str(), file, n.range));
@@ -2059,7 +2212,7 @@ pub fn declare_types_from(
     let alias_decls = kept_aliases(prelude, all, &taken, &mut diags);
     let alias_types: AliasTypes<'_> = alias_decls
         .iter()
-        .filter_map(|(file, _, a)| Some((a.name()?.text.clone(), (*file, a.ty()?))))
+        .filter_map(|d| Some((d.held.clone(), (d.file, d.item.ty()?))))
         .collect();
     // One name, one case or field: the second is an error and is left out.
     let twice = |n: &patina_syntax::SyntaxToken, owner: &str| {
@@ -2129,6 +2282,23 @@ pub fn declare_types_from(
     enum Pending<'a> {
         Struct(&'a str, ast::StructItem<'a>),
         Payload(&'a str, ast::EnumItem<'a>),
+    }
+    /// The name of `item`, and the types it writes.
+    fn parts_of<'a>(
+        item: &Pending<'a>,
+    ) -> (
+        Option<&'a patina_syntax::SyntaxToken>,
+        Vec<Option<ast::TypeRef<'a>>>,
+    ) {
+        match *item {
+            Pending::Struct(_, s) => (s.name(), s.fields().map(|f| f.ty()).collect()),
+            Pending::Payload(_, e) => (
+                e.name(),
+                e.cases()
+                    .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>())
+                    .collect(),
+            ),
+        }
     }
     let mut pending: Vec<Pending<'_>> = Vec::new();
     // The structs written with `was`, checked once every struct is known.
@@ -2213,7 +2383,7 @@ pub fn declare_types_from(
         }
         // A type alias, spelled out [F12, F16]; one that names itself, through
         // others or not, never is.
-        if let Some((at_file, at)) = alias_named(p, aliases, t) {
+        if let Some((at_file, at)) = alias_named(p, aliases, file, t) {
             if depth >= aliases.len() {
                 return None;
             }
@@ -2237,14 +2407,14 @@ pub fn declare_types_from(
         }
         // A conserved amount (`price: Coins`): a struct holding one is unique
         // [A6; lang-core-4].
-        if p.ty(&n.text).is_none()
-            && let Some(i) = p.conserved_names.iter().position(|a| *a == n.text)
-        {
-            return Some((wrap(Ty::Conserved(i as u16)), None, false));
-        }
         // The type as the mod holds it: by its mod when qualified, a dependency's
         // own in its surface [X1].
         let named = p.type_written(file, t)?;
+        if p.ty(named).is_none()
+            && let Some(i) = p.conserved_kind(named)
+        {
+            return Some((wrap(Ty::Conserved(i)), None, false));
+        }
         match p.ty(named)? {
             // A thing found in the world, kept by its lasting form [lang-core-4].
             Ty::Trait(i) if !offered.contains(named) => Some((wrap(Ty::Thing(i)), None, false)),
@@ -2263,7 +2433,7 @@ pub fn declare_types_from(
         let t = t?;
         let n = t.name()?;
         // A type alias, spelled out [F12, F16].
-        if let Some((at_file, at)) = alias_named(p, aliases, t) {
+        if let Some((at_file, at)) = alias_named(p, aliases, file, t) {
             if depth >= aliases.len() {
                 return None;
             }
@@ -2281,6 +2451,7 @@ pub fn declare_types_from(
             ty => Some(ty),
         }
     }
+    let mut forgiving = false;
     loop {
         let before = pending.len();
         let mut left = Vec::new();
@@ -2318,7 +2489,7 @@ pub fn declare_types_from(
                             match resolve(prelude, file, &alias_types, 0, prm.ty()) {
                                 Some(ty) => {
                                     given.push(prm.default().and_then(|d| {
-                                        field_default(d, &pn.text, ty, prelude, &mut found)
+                                        field_default(d, &pn.text, ty, prelude, file, &mut found)
                                     }));
                                     if host
                                         .modifier(prm.modifiers(), ModifierClass::TickSum)
@@ -2337,7 +2508,11 @@ pub fn declare_types_from(
                                     }
                                     fields.push((pn.text.clone(), ty));
                                 }
-                                None => ok = false,
+                                None => {
+                                    ok = forgiving;
+                                    given.push(None);
+                                    fields.push((pn.text.clone(), Ty::Error));
+                                }
                             }
                         }
                         if let Some(n) = c.name() {
@@ -2398,8 +2573,20 @@ pub fn declare_types_from(
                         // `level: 1..10` is refused at the range, and the struct is
                         // declared all the same, the field of no type: what uses it
                         // says nothing more of it (P0933).
-                        if let Some(r) = range_in(f.ty()) {
-                            found.push(crate::items::range_is_no_type(r));
+                        let range = range_in(f.ty());
+                        let unread = forgiving
+                            && resolve_field(
+                                prelude,
+                                file,
+                                &struct_offered,
+                                script_builtin,
+                                &alias_types,
+                                0,
+                                f.ty(),
+                            )
+                            .is_none();
+                        if range.is_some() || unread {
+                            found.extend(range.map(crate::items::range_is_no_type));
                             broken.push(false);
                             defaults.push(None);
                             field_ranges.push(f.ty().map_or(fname.range, |t| t.range()));
@@ -2420,7 +2607,7 @@ pub fn declare_types_from(
                         ) {
                             Some((ty, r, sc)) => {
                                 let default = f.default().and_then(|d| {
-                                    field_default(d, &fname.text, ty, prelude, &mut found)
+                                    field_default(d, &fname.text, ty, prelude, file, &mut found)
                                 });
                                 broken.push(f.default().is_some() && default.is_none());
                                 defaults.push(default);
@@ -2493,9 +2680,199 @@ pub fn declare_types_from(
             }
         }
         pending = left;
-        if pending.is_empty() || pending.len() == before {
+        if pending.is_empty() || forgiving {
             break;
         }
+        if pending.len() < before {
+            continue;
+        }
+        // What is left names a type that doesn't exist, a trait, or itself.
+        let names_of = |item: &Pending<'_>| -> (String, Vec<String>) {
+            let (name, types) = parts_of(item);
+            let named = types.into_iter().flatten().filter_map(|mut t| {
+                while let Some(inner) = t.is_list().then(|| t.item()).flatten() {
+                    t = inner;
+                }
+                t.name().map(|n| n.text.clone())
+            });
+            let named = named.collect();
+            (name.map(|n| n.text.clone()).unwrap_or_default(), named)
+        };
+        let left: std::collections::BTreeMap<String, Vec<String>> =
+            pending.iter().map(names_of).collect();
+        // Whether `from`, which is left too, holds `to` by what it holds.
+        let holds = |from: &str, to: &str| {
+            let mut seen: Vec<&str> = vec![from];
+            let mut at = 0;
+            while let Some(n) = seen.get(at).copied() {
+                at += 1;
+                for next in left.get(n).into_iter().flatten() {
+                    if next == to {
+                        return true;
+                    }
+                    if left.contains_key(next) && !seen.contains(&next.as_str()) {
+                        seen.push(next);
+                    }
+                }
+            }
+            false
+        };
+        'items: for item in &pending {
+            let file = match *item {
+                Pending::Struct(file, _) | Pending::Payload(file, _) => file,
+            };
+            let (name, types) = parts_of(item);
+            let owner = name.map(|n| n.text.clone()).unwrap_or_default();
+            let is_struct = matches!(item, Pending::Struct(..));
+            let told = diags.len();
+            // Whether this compiler holds what `t` writes, once what it names is known.
+            let held = |t: Option<ast::TypeRef<'_>>| {
+                if is_struct {
+                    resolve_field(
+                        prelude,
+                        file,
+                        &struct_offered,
+                        script_builtin,
+                        &alias_types,
+                        0,
+                        t,
+                    )
+                    .is_some()
+                } else {
+                    resolve(prelude, file, &alias_types, 0, t).is_some()
+                }
+            };
+            for t in types.iter().copied() {
+                let whole = t;
+                // What a list holds is what is looked for: `[Quest]` waits on `Quest`.
+                let mut t = t;
+                let mut lists = 0;
+                while let Some(inner) = t.filter(|t| t.is_list()).and_then(|t| t.item()) {
+                    t = Some(inner);
+                    lists += 1;
+                }
+                // A map a struct's field holds, where it is what can't be held.
+                if let Some(m) = t.filter(|t| t.is_map() && is_struct && !held(whole)) {
+                    diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0201",
+                        m.range(),
+                        format!(
+                            "a struct's field can be a map whose keys are {} and whose values hold nothing unique",
+                            crate::items::map_keys_said(prelude)
+                        ),
+                    ),
+                ));
+                    break;
+                }
+                if is_struct
+                    && lists > 1
+                    && let Some(t) = t
+                {
+                    {
+                        diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0201",
+                            t.range(),
+                            "a struct's field can be a list, but not a list of lists, in this compiler",
+                        ),
+                    ));
+                        break;
+                    }
+                }
+                if is_struct && t.is_some_and(|t| t.is_ref()) {
+                    continue;
+                }
+                let Some(n) = t.and_then(|t| t.name()) else {
+                    continue;
+                };
+                // A type alias: where what it names is wrong, that is said at the alias;
+                // where it isn't, this can't hold what the alias spells out.
+                if let Some(at) = t.and_then(|t| alias_named(prelude, &alias_types, file, t)) {
+                    if alias_broken(prelude, &alias_types, at, 0) {
+                        continue;
+                    }
+                    let (at_range, shown) = match whole {
+                        Some(w) => (w.range(), w.syntax().text().trim().to_string()),
+                        None => (n.range, n.text.clone()),
+                    };
+                    diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0201",
+                            at_range,
+                            format!(
+                                "{} can't be `{shown}` in this compiler: `{}` is `{}`",
+                                if is_struct {
+                                    "a struct's field"
+                                } else {
+                                    "a case's value"
+                                },
+                                n.text,
+                                at.1.syntax().text().trim(),
+                            ),
+                        ),
+                    ));
+                    break;
+                }
+                let msg = match prelude.ty(&n.text) {
+                    Some(Ty::Trait(_)) if is_struct => format!(
+                        "a field that may be missing can't be a trait in this compiler: `{}` names any struct that offers it",
+                        n.text
+                    ),
+                    Some(Ty::Trait(_)) => format!(
+                        "a field can't be a trait in this compiler yet: name a struct that offers `{}`",
+                        n.text
+                    ),
+                    Some(_) if n.text != owner => continue,
+                    _ if n.text == owner => format!("`{owner}` can't hold itself"),
+                    _ if holds(&n.text, &owner) => {
+                        format!(
+                            "`{owner}` can't hold itself, and the `{}` in it holds one",
+                            n.text
+                        )
+                    }
+                    // Declared, and left for a mistake of its own, which is said there.
+                    _ if left.contains_key(&n.text) => continue 'items,
+                    _ => format!("there is no type `{}`", n.text),
+                };
+                diags.push((file.to_string(), Diagnostic::error("P0201", n.range, msg)));
+                break;
+            }
+            // Nothing above is the reason: say it at the first field this compiler can't
+            // hold, so no struct or enum is ever left out unsaid. A field of no type is a
+            // syntax error, said already.
+            if diags.len() == told {
+                if types.iter().any(Option::is_none) {
+                    continue;
+                }
+                let at = types.iter().flatten().find(|t| !held(Some(**t)));
+                let (range, msg) = match at {
+                    Some(t) => (
+                        t.range(),
+                        format!(
+                            "{} can't be `{}` in this compiler",
+                            if is_struct {
+                                "a struct's field"
+                            } else {
+                                "a case's value"
+                            },
+                            t.syntax().text().trim()
+                        ),
+                    ),
+                    None => (
+                        name.map_or_else(TextRange::default, |n| n.range),
+                        format!("`{owner}` can't be declared in this compiler"),
+                    ),
+                };
+                diags.push((file.to_string(), Diagnostic::error("P0201", range, msg)));
+            }
+        }
+        // Each is declared all the same, what couldn't be read of no type: its uses are
+        // no mistakes of their own.
+        forgiving = true;
     }
     // A struct's old names [Q7; versioning-1]: none a struct has now, none twice.
     let mut taken: Vec<String> = Vec::new();
@@ -2524,162 +2901,6 @@ pub fn declare_types_from(
             prelude.struct_were.push((name, kept));
         }
     }
-    // What is left names a type that doesn't exist, a trait, or itself.
-    for item in &pending {
-        let (file, name, types): (
-            &str,
-            Option<&patina_syntax::SyntaxToken>,
-            Vec<Option<ast::TypeRef<'_>>>,
-        ) = match *item {
-            Pending::Struct(file, s) => (file, s.name(), s.fields().map(|f| f.ty()).collect()),
-            Pending::Payload(file, e) => (
-                file,
-                e.name(),
-                e.cases()
-                    .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>())
-                    .collect(),
-            ),
-        };
-        let owner = name.map(|n| n.text.clone()).unwrap_or_default();
-        let is_struct = matches!(item, Pending::Struct(..));
-        let told = diags.len();
-        // Whether this compiler holds what `t` writes, once what it names is known.
-        let held = |t: Option<ast::TypeRef<'_>>| {
-            if is_struct {
-                resolve_field(
-                    prelude,
-                    file,
-                    &struct_offered,
-                    script_builtin,
-                    &alias_types,
-                    0,
-                    t,
-                )
-                .is_some()
-            } else {
-                resolve(prelude, file, &alias_types, 0, t).is_some()
-            }
-        };
-        for t in types.iter().copied() {
-            let whole = t;
-            // What a list holds is what is looked for: `[Quest]` waits on `Quest`.
-            let mut t = t;
-            let mut lists = 0;
-            while let Some(inner) = t.filter(|t| t.is_list()).and_then(|t| t.item()) {
-                t = Some(inner);
-                lists += 1;
-            }
-            // A map a struct's field holds, where it is what can't be held.
-            if let Some(m) = t.filter(|t| t.is_map() && is_struct && !held(whole)) {
-                diags.push((
-                    file.to_string(),
-                    Diagnostic::error(
-                        "P0201",
-                        m.range(),
-                        format!(
-                            "a struct's field can be a map whose keys are {} and whose values hold nothing unique",
-                            crate::items::map_keys_said(prelude)
-                        ),
-                    ),
-                ));
-                break;
-            }
-            if is_struct
-                && lists > 1
-                && let Some(t) = t
-            {
-                {
-                    diags.push((
-                        file.to_string(),
-                        Diagnostic::error(
-                            "P0201",
-                            t.range(),
-                            "a struct's field can be a list, but not a list of lists, in this compiler",
-                        ),
-                    ));
-                    break;
-                }
-            }
-            if is_struct && t.is_some_and(|t| t.is_ref()) {
-                continue;
-            }
-            let Some(n) = t.and_then(|t| t.name()) else {
-                continue;
-            };
-            // A type alias: where what it names is wrong, that is said at the alias;
-            // where it isn't, this can't hold what the alias spells out.
-            if let Some(at) = t.and_then(|t| alias_named(prelude, &alias_types, t)) {
-                if alias_broken(prelude, &alias_types, at, 0) {
-                    continue;
-                }
-                let (at_range, shown) = match whole {
-                    Some(w) => (w.range(), w.syntax().text().trim().to_string()),
-                    None => (n.range, n.text.clone()),
-                };
-                diags.push((
-                    file.to_string(),
-                    Diagnostic::error(
-                        "P0201",
-                        at_range,
-                        format!(
-                            "{} can't be `{shown}` in this compiler: `{}` is `{}`",
-                            if is_struct {
-                                "a struct's field"
-                            } else {
-                                "a case's value"
-                            },
-                            n.text,
-                            at.1.syntax().text().trim(),
-                        ),
-                    ),
-                ));
-                break;
-            }
-            let msg = match prelude.ty(&n.text) {
-                Some(Ty::Trait(_)) if is_struct => format!(
-                    "a field that may be missing can't be a trait in this compiler: `{}` names any struct that offers it",
-                    n.text
-                ),
-                Some(Ty::Trait(_)) => format!(
-                    "a field can't be a trait in this compiler yet: name a struct that offers `{}`",
-                    n.text
-                ),
-                Some(_) if n.text != owner => continue,
-                _ if n.text == owner => format!("`{owner}` can't hold itself"),
-                _ => format!("there is no type `{}`", n.text),
-            };
-            diags.push((file.to_string(), Diagnostic::error("P0201", n.range, msg)));
-            break;
-        }
-        // Nothing above is the reason: say it at the first field this compiler can't
-        // hold, so no struct or enum is ever left out unsaid. A field of no type is a
-        // syntax error, said already.
-        if diags.len() == told {
-            if types.iter().any(Option::is_none) {
-                continue;
-            }
-            let at = types.iter().flatten().find(|t| !held(Some(**t)));
-            let (range, msg) = match at {
-                Some(t) => (
-                    t.range(),
-                    format!(
-                        "{} can't be `{}` in this compiler",
-                        if is_struct {
-                            "a struct's field"
-                        } else {
-                            "a case's value"
-                        },
-                        t.syntax().text().trim()
-                    ),
-                ),
-                None => (
-                    name.map_or_else(TextRange::default, |n| n.range),
-                    format!("`{owner}` can't be declared in this compiler"),
-                ),
-            };
-            diags.push((file.to_string(), Diagnostic::error("P0201", range, msg)));
-        }
-    }
     // What each struct offers, before the traits' signatures [X3]. A dependency's
     // struct offering a trait of things is told at its declaration in the surface,
     // whoever wrote it, as [`private_on_surfaces`] tells what a surface can't hold.
@@ -2695,17 +2916,7 @@ pub fn declare_types_from(
             }
             let mut offered = Vec::new();
             for (q, t) in s.traits_qualified() {
-                let named = prelude.type_name_in(file, &t.text);
-                // `engine.Motion`: the engine's, which the mod's own of the name hides.
-                let found = match q {
-                    Some(q)
-                        if q.text == prelude.host_qualifier()
-                            && prelude.mods_written(&q.text).is_empty() =>
-                    {
-                        prelude.host_trait(&t.text)
-                    }
-                    _ => prelude.trait_named(named),
-                };
+                let found = prelude.trait_written(file, q, &t.text);
                 match found {
                     // Only a value trait is a struct's to offer: a trait of things
                     // holds things wherever it is held, so a struct's value would
@@ -2726,7 +2937,8 @@ pub fn declare_types_from(
                     Some(i) => offered.push(i),
                     // A dependency's struct offering a trait of a mod this one doesn't
                     // depend on: it offers nothing this mod can name (K1c).
-                    None if origin_of(file).is_some() => {}
+                    None if origin_of(file)
+                        .is_some_and(|m| !prelude.other_toolchain.contains(m)) => {}
                     None => diags.push((
                         file.to_string(),
                         Diagnostic::error(
@@ -2773,13 +2985,22 @@ pub fn declare_types_from(
                     }
                     continue;
                 }
-                let params = f
+                let params: Vec<(String, Ty)> = f
                     .params()
                     .filter_map(|prm| {
                         let pn = prm.name()?;
                         Some((pn.text.clone(), sig_type(prm.ty())))
                     })
                     .collect();
+                let mut said = Vec::new();
+                let defaults = (f.params().filter(|prm| prm.name().is_some()))
+                    .zip(&params)
+                    .map(|(prm, (_, ty))| {
+                        let d = prm.default().filter(|_| !ty.is_error())?;
+                        crate::items::param_default(d, *ty, prelude, file, &mut said)
+                    })
+                    .collect();
+                diags.extend(said.into_iter().map(|d| (file.to_string(), d)));
                 let ret = match f.ret() {
                     None => Ty::Unit,
                     Some(r) => sig_type(Some(r)),
@@ -2790,6 +3011,7 @@ pub fn declare_types_from(
                 fns.push(TraitFn {
                     name: name.text.clone(),
                     params,
+                    defaults,
                     ret,
                     fails: f
                         .fails()
@@ -2821,8 +3043,9 @@ pub fn declare_types_from(
                 .collect();
             diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
             if let Some(tname) = t.name() {
+                let types = value_types(prelude, file, files);
                 for f in t.fns() {
-                    default_uses(t, f, &tname.text, file, &mut diags);
+                    default_uses(t, f, &tname.text, file, &types, &mut diags);
                 }
             }
             if let Some(sig) = prelude.traits.get_mut(k) {
@@ -2902,6 +3125,7 @@ pub fn declare_types_from(
             |owner: &str, what: &str, names: Vec<&patina_syntax::SyntaxToken>| {
                 for n in names {
                     let private = (own_names.contains(&n.text)
+                        && prelude.conserved_kind(&n.text).is_none()
                         && !prelude.publics.contains(&n.text))
                         || private_kinds.contains(&n.text);
                     if private {
@@ -2950,10 +3174,19 @@ pub fn declare_types_from(
                 let fname = f.name().map(|n| n.text.clone()).unwrap_or_default();
                 let mut types: Vec<Option<ast::TypeRef<'_>>> = f.params().map(|p| p.ty()).collect();
                 types.push(f.ret());
+                types.push(f.fails());
                 private_named(
                     &name.text,
                     &format!("`{fname}` takes and gives"),
                     names_of(types),
+                );
+            }
+            for e in t.events() {
+                let ename = e.name().map(|n| n.text.clone()).unwrap_or_default();
+                private_named(
+                    &name.text,
+                    &format!("`{ename}` carries"),
+                    names_of(e.params().map(|p| p.ty())),
                 );
             }
         }
@@ -3092,15 +3325,17 @@ pub fn declare_types_from(
     diags.extend(crate::data_traits::things_in_data(prelude));
     // The structs and enums never declared, by what their fields and values name: an
     // alias naming one may name itself through it.
-    let stuck: Vec<(String, Vec<ast::TypeRef<'_>>)> = pending
+    let stuck: Vec<Stuck<'_>> = pending
         .iter()
         .filter_map(|item| match *item {
-            Pending::Struct(_, s) => Some((
-                s.name()?.text.clone(),
+            Pending::Struct(file, s) => Some((
+                file,
+                declared_as(file, &s.name()?.text),
                 s.fields().filter_map(|f| f.ty()).collect(),
             )),
-            Pending::Payload(_, e) => Some((
-                e.name()?.text.clone(),
+            Pending::Payload(file, e) => Some((
+                file,
+                declared_as(file, &e.name()?.text),
                 e.cases()
                     .flat_map(|c| c.params().filter_map(|p| p.ty()).collect::<Vec<_>>())
                     .collect(),
@@ -3108,13 +3343,13 @@ pub fn declare_types_from(
         })
         .collect();
     declare_aliases(prelude, &alias_decls, &stuck, &mut diags);
-    diags.retain(|(file, _)| origin_of(file).is_none());
+    diags.retain(|(file, _)| origin_of(file).is_none_or(|m| prelude.other_toolchain.contains(m)));
     diags.extend(private_on_surfaces(prelude, files, origin_of));
     diags.extend(surface_offers);
     diags
 }
 
-/// A dependency's surface whose `pub` unit names a type it doesn't make `pub`
+/// A dependency's surface where what is `pub` names a type it doesn't make `pub`
 /// (a dependency that doesn't compile as it is): refused, where the dependent would
 /// otherwise take the call's value as nothing [X4]. Kept apart from the
 /// dependency's other mistakes, which are its own and left out.
@@ -3149,6 +3384,45 @@ fn private_on_surfaces<'a>(
             )
             .map(|n| n.text.clone())
             .collect();
+        // What each `pub` declaration names: whose it is (`S`, `S.f`), and the types.
+        type Named<'t> = (String, Vec<Option<ast::TypeRef<'t>>>);
+        let mut named: Vec<Named<'_>> = Vec::new();
+        let text = |n: Option<&patina_syntax::SyntaxToken>| n.map(|n| n.text.clone());
+        for s in sf.structs().filter(|s| s.is_pub()) {
+            named.push((
+                text(s.name()).unwrap_or_default(),
+                s.fields().map(|f| f.ty()).collect(),
+            ));
+        }
+        for e in sf.enums().filter(|e| e.is_pub()) {
+            let carried = e
+                .cases()
+                .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>());
+            named.push((text(e.name()).unwrap_or_default(), carried.collect()));
+        }
+        for a in sf.type_aliases().filter(|a| a.is_pub()) {
+            // What it names is said where it is declared, but whether that is `pub`.
+            if names_of([a.ty()]).iter().any(|n| private.contains(&n.text)) {
+                named.push((text(a.name()).unwrap_or_default(), vec![a.ty()]));
+            }
+        }
+        for t in sf.traits().filter(|t| t.is_pub()) {
+            let owner = text(t.name()).unwrap_or_default();
+            for f in t.fns() {
+                let mut types: Vec<_> = f.params().map(|p| p.ty()).collect();
+                types.extend([f.ret(), f.fails()]);
+                named.push((
+                    format!("{owner}.{}", text(f.name()).unwrap_or_default()),
+                    types,
+                ));
+            }
+            for e in t.events() {
+                named.push((
+                    format!("{owner}.{}", text(e.name()).unwrap_or_default()),
+                    e.params().map(|p| p.ty()).collect(),
+                ));
+            }
+        }
         for c in prelude
             .words()
             .items(sf, KindClass::Attached)
@@ -3159,7 +3433,7 @@ fn private_on_surfaces<'a>(
                 let (member, types): (_, Vec<Option<ast::TypeRef<'_>>>) = match m {
                     ast::Member::Fn(f) if f.is_pub() => {
                         let mut types: Vec<_> = f.params().map(|p| p.ty()).collect();
-                        types.push(f.ret());
+                        types.extend([f.ret(), f.fails()]);
                         (f.name(), types)
                     }
                     ast::Member::Event(e) if e.is_pub() => {
@@ -3169,29 +3443,66 @@ fn private_on_surfaces<'a>(
                     _ => continue,
                 };
                 let member = member.map(|n| n.text.as_str()).unwrap_or_default();
-                for t in types.into_iter().flatten() {
-                    let names_private = names_of([Some(t)])
-                        .iter()
-                        .any(|n| private.contains(&n.text));
-                    if !names_private && !signature_type(prelude, file, Some(t)).is_error() {
-                        continue;
-                    }
-                    let written = t.syntax().text().trim().to_string();
-                    surface_diags.push((
-                        file.to_string(),
-                        Diagnostic::error(
-                            "P0417",
-                            t.range(),
-                            format!(
-                                "`{module}`'s `{}.{member}` is `pub`, and `{written}` isn't `pub` in `{module}`: this mod couldn't say what it is",
-                                cname.text
-                            ),
-                        )
-                        .help(format!(
-                            "`{module}` doesn't compile as it is: what is public is public all the way down, so it makes `{written}` `pub` too"
-                        )),
-                    ));
+                named.push((format!("{}.{member}", cname.text), types));
+            }
+        }
+        // A mod another's `pub` declarations name types of is one this mod depends on
+        // too. Said once for each; a type that is unknown for it is that one mistake.
+        let mut unlisted: Vec<&str> = Vec::new();
+        for (owner, types) in &named {
+            for q in types.iter().flatten().flat_map(|t| qualifiers(t.syntax())) {
+                if q.text == prelude.host_qualifier()
+                    || !prelude.mods_written(&q.text).is_empty()
+                    || unlisted.contains(&q.text.as_str())
+                {
+                    continue;
                 }
+                unlisted.push(&q.text);
+                surface_diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0608",
+                        q.range,
+                        format!(
+                            "`{module}`'s `{owner}` names a type of `{0}`, and this mod doesn't depend on `{0}`",
+                            q.text
+                        ),
+                    )
+                    .help(format!(
+                        "what `{module}` gives may hold it: add `{}` under `[deps]` in mod.toml",
+                        q.text
+                    )),
+                ));
+            }
+        }
+        for (owner, types) in named {
+            for t in types.into_iter().flatten() {
+                let names_private = names_of([Some(t)])
+                    .iter()
+                    .any(|n| private.contains(&n.text));
+                // A name another toolchain's surface gives no type for is said as one
+                // of the mod's own files' is.
+                if !names_private
+                    && (!unlisted.is_empty()
+                        || prelude.other_toolchain.contains(module)
+                        || !signature_type(prelude, file, Some(t)).is_error())
+                {
+                    continue;
+                }
+                let written = t.syntax().text().trim().to_string();
+                surface_diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0417",
+                        t.range(),
+                        format!(
+                            "`{module}`'s `{owner}` is `pub`, and `{written}` isn't `pub` in `{module}`: this mod couldn't say what it is"
+                        ),
+                    )
+                    .help(format!(
+                        "`{module}` doesn't compile as it is: what is public is public all the way down, so it makes `{written}` `pub` too"
+                    )),
+                ));
             }
         }
     }
@@ -3200,7 +3511,29 @@ fn private_on_surfaces<'a>(
 
 /// A type alias's declaration: its file, the dependency it is from (none for the
 /// mod's own), and its syntax.
-type AliasDecl<'a> = (&'a str, Option<&'a str>, ast::TypeAlias<'a>);
+struct AliasDecl<'a> {
+    file: &'a str,
+    origin: Option<&'a str>,
+    /// What the mod holds it under: its name, or its mod's of it where another has the
+    /// name too (`beltworks.Ids`) [X1].
+    held: String,
+    item: ast::TypeAlias<'a>,
+}
+
+/// A struct or an enum never declared: its file, its name, and the types it holds.
+type Stuck<'a> = (&'a str, String, Vec<ast::TypeRef<'a>>);
+
+/// The types a written type is made of: itself, or a list's items' and a map's keys'
+/// and values'.
+fn leaf_types<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<ast::TypeRef<'a>>) {
+    let Some(t) = t else { return };
+    if t.item().is_some() {
+        leaf_types(t.item(), out);
+        leaf_types(t.map_value(), out);
+    } else {
+        out.push(t);
+    }
+}
 
 /// Each type alias kept, by name: its file, whose names it uses (a dependency's
 /// surface names its own types bare [X1]), and the type it names as written.
@@ -3211,13 +3544,14 @@ pub(crate) type AliasTypes<'a> = std::collections::BTreeMap<String, (&'a str, as
 pub(crate) fn alias_named<'a>(
     p: &HostPrelude,
     aliases: &AliasTypes<'a>,
+    file: &str,
     t: ast::TypeRef<'_>,
 ) -> Option<(&'a str, ast::TypeRef<'a>)> {
-    let n = t.name().filter(|_| t.qualifier().is_none())?;
-    if p.ty(&n.text).is_some() {
+    let named = p.type_written(file, t)?;
+    if p.ty(named).is_some() {
         return None;
     }
-    aliases.get(&n.text).copied()
+    aliases.get(named).copied()
 }
 
 /// Whether what alias type `t` names, other aliases spelled out, is wrong where the
@@ -3229,16 +3563,20 @@ fn alias_broken(
     (file, t): (&str, ast::TypeRef<'_>),
     depth: usize,
 ) -> bool {
-    let mut names = Vec::new();
-    type_names(Some(t), &mut names);
-    names.into_iter().any(|n| {
-        if p.ty(p.type_name_in(file, &n.text)).is_some()
-            || p.conserved_names.contains(&n.text)
-            || p.is_script_type(&n.text)
+    let mut leaves = Vec::new();
+    leaf_types(Some(t), &mut leaves);
+    leaves.into_iter().any(|t| {
+        let Some(named) = p.type_written(file, t) else {
+            return false;
+        };
+        if p.engine_qualified(t)
+            || p.ty(named).is_some()
+            || p.conserved_kind(named).is_some()
+            || p.is_script_type(named)
         {
             return false;
         }
-        match aliases.get(&n.text) {
+        match aliases.get(named) {
             Some(at) => depth >= aliases.len() || alias_broken(p, aliases, *at, depth + 1),
             None => true,
         }
@@ -3256,7 +3594,7 @@ fn kept_aliases<'a>(
     types: &[(&str, &str, TextRange)],
     diags: &mut Vec<(String, Diagnostic)>,
 ) -> Vec<AliasDecl<'a>> {
-    let mut decls: Vec<AliasDecl<'a>> = Vec::new();
+    let mut decls: Vec<(&'a str, Option<&'a str>, ast::TypeAlias<'a>)> = Vec::new();
     for f in all {
         let Some(sf) = ast::SourceFile::cast(f.tree) else {
             continue;
@@ -3272,13 +3610,20 @@ fn kept_aliases<'a>(
     let mut keep: Vec<AliasDecl<'a>> = Vec::new();
     for (file, origin, a) in decls {
         let Some(n) = a.name() else { continue };
-        let earlier = keep
-            .iter()
-            .find(|(_, _, k)| k.name().is_some_and(|x| x.text == n.text));
-        let taken = prelude.ty(&n.text).is_some() || types.iter().any(|(t, _, _)| *t == n.text);
+        let held = match origin {
+            Some(o) => prelude.type_of_mod(o, &n.text).to_string(),
+            None => n.text.clone(),
+        };
+        let earlier = keep.iter().find(|k| k.held == held);
+        let taken = prelude.ty(&held).is_some() || types.iter().any(|(t, _, _)| *t == held);
         if origin.is_some() {
             if !taken && earlier.is_none() {
-                keep.push((file, origin, a));
+                keep.push(AliasDecl {
+                    file,
+                    origin,
+                    held,
+                    item: a,
+                });
             }
             continue;
         }
@@ -3295,7 +3640,12 @@ fn kept_aliases<'a>(
                 )
                 .help("give the alias another name"),
             ));
-        } else if let Some((first_file, _, first)) = earlier {
+        } else if let Some(AliasDecl {
+            file: first_file,
+            item: first,
+            ..
+        }) = earlier
+        {
             let d = Diagnostic::error("P0404", n.range, format!("`{}` is declared twice", n.text));
             let at = first.name().map_or(first.syntax().range, |x| x.range);
             diags.push((
@@ -3311,7 +3661,12 @@ fn kept_aliases<'a>(
             if a.is_pub() {
                 prelude.publics.insert(n.text.clone());
             }
-            keep.push((file, origin, a));
+            keep.push(AliasDecl {
+                file,
+                origin,
+                held,
+                item: a,
+            });
         }
     }
     keep
@@ -3326,7 +3681,7 @@ fn kept_aliases<'a>(
 fn declare_aliases(
     prelude: &mut HostPrelude,
     decls: &[AliasDecl<'_>],
-    stuck: &[(String, Vec<ast::TypeRef<'_>>)],
+    stuck: &[Stuck<'_>],
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
     let mut done: Vec<Option<bool>> = vec![None; decls.len()];
@@ -3339,31 +3694,33 @@ fn declare_aliases(
 /// The aliases of `decls` that alias type `t` names, directly or through what a
 /// struct or enum never declared holds, each once.
 fn aliases_named(
+    prelude: &HostPrelude,
     decls: &[AliasDecl<'_>],
-    stuck: &[(String, Vec<ast::TypeRef<'_>>)],
+    stuck: &[Stuck<'_>],
+    file: &str,
     t: ast::TypeRef<'_>,
 ) -> Vec<usize> {
-    let mut names = Vec::new();
-    type_names(Some(t), &mut names);
-    let mut todo: Vec<String> = names.into_iter().map(|n| n.text.clone()).collect();
+    let named = |file: &str, t: ast::TypeRef<'_>| -> Vec<String> {
+        let mut leaves = Vec::new();
+        leaf_types(Some(t), &mut leaves);
+        (leaves.into_iter())
+            .filter_map(|t| prelude.type_written(file, t).map(str::to_string))
+            .collect()
+    };
+    let mut todo = named(file, t);
     let mut through: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     while let Some(n) = todo.pop() {
-        if let Some(k) = decls
-            .iter()
-            .position(|(_, _, a)| a.name().is_some_and(|x| x.text == n))
-        {
+        if let Some(k) = decls.iter().position(|d| d.held == n) {
             if !out.contains(&k) {
                 out.push(k);
             }
-        } else if let Some((s, holds)) = stuck.iter().find(|(s, _)| *s == n)
+        } else if let Some((at, s, holds)) = stuck.iter().find(|(_, s, _)| *s == n)
             && !through.contains(&s.as_str())
         {
             through.push(s);
             for h in holds {
-                let mut names = Vec::new();
-                type_names(Some(*h), &mut names);
-                todo.extend(names.into_iter().map(|n| n.text.clone()));
+                todo.extend(named(at, *h));
             }
         }
     }
@@ -3374,7 +3731,7 @@ fn aliases_named(
 fn resolve_alias(
     prelude: &mut HostPrelude,
     decls: &[AliasDecl<'_>],
-    stuck: &[(String, Vec<ast::TypeRef<'_>>)],
+    stuck: &[Stuck<'_>],
     i: usize,
     done: &mut Vec<Option<bool>>,
     visiting: &mut Vec<usize>,
@@ -3383,14 +3740,21 @@ fn resolve_alias(
     if let Some(ok) = done[i] {
         return ok;
     }
-    let (file, origin, a) = &decls[i];
+    let AliasDecl {
+        file,
+        origin,
+        held,
+        item: a,
+    } = &decls[i];
     let (Some(name), Some(t)) = (a.name(), a.ty()) else {
         // Its syntax error is said.
         done[i] = Some(false);
         return false;
     };
+    // A dependency's own build said its mistakes, unless another toolchain's made it.
+    let told = origin.is_none_or(|m| prelude.other_toolchain.contains(m));
     if visiting.contains(&i) {
-        if origin.is_none() {
+        if told {
             diags.push((
                 file.to_string(),
                 Diagnostic::error(
@@ -3405,7 +3769,7 @@ fn resolve_alias(
         return false;
     }
     // The aliases it names, declared first.
-    for k in aliases_named(decls, stuck, t) {
+    for k in aliases_named(prelude, decls, stuck, file, t) {
         visiting.push(i);
         let ok = resolve_alias(prelude, decls, stuck, k, done, visiting, diags);
         visiting.pop();
@@ -3424,15 +3788,15 @@ fn resolve_alias(
         t,
         &mut found,
     );
-    if origin.is_none() {
+    if told {
         diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
     }
     let Some(ty) = ty.filter(|ty| !ty.is_error()) else {
         done[i] = Some(false);
         return false;
     };
-    let own_with: Vec<(String, TextRange)> = prelude.with_held(t);
-    let (base, mut with) = match t.name().and_then(|n| prelude.alias(&n.text)) {
+    let own_with: Vec<(String, TextRange)> = prelude.with_held(file, t);
+    let (base, mut with) = match prelude.alias_written(file, t) {
         Some(inner) => (inner.base.clone(), inner.with.clone()),
         None => (
             prelude
@@ -3463,7 +3827,7 @@ fn resolve_alias(
             out
         });
     prelude.aliases.push(AliasSig {
-        name: name.text.clone(),
+        name: held.clone(),
         ty,
         base,
         with,
@@ -3477,7 +3841,7 @@ fn resolve_alias(
     if let Some(o) = origin {
         prelude
             .origins
-            .entry(name.text.clone())
+            .entry(held.clone())
             .or_insert_with(|| o.to_string());
     }
     done[i] = Some(true);
@@ -3716,6 +4080,17 @@ fn names_of<'a>(
     names
 }
 
+/// The words that name a mod or the host before a type, in a written type at any depth
+/// (`base` of `[base.Pos]`).
+fn qualifiers(n: &patina_syntax::SyntaxNode) -> Vec<&patina_syntax::SyntaxToken> {
+    use patina_syntax::SyntaxKind as K;
+    let own = (n.kind == K::ModQualifier).then(|| n.token_kind(K::Ident));
+    own.flatten()
+        .into_iter()
+        .chain(n.nodes().flat_map(qualifiers))
+        .collect()
+}
+
 /// The type a starting value names when it is written by its type: `Mood` of
 /// `Mood.glad`, `Secret(n: 1)` and `Shape.circle(r: 1m)`.
 fn init_type_name(init: Option<ast::Expr<'_>>) -> Option<&patina_syntax::SyntaxToken> {
@@ -3752,14 +4127,41 @@ fn type_withs<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::
     }
 }
 
+/// The names of the structs and enums code in file `file` may write: every file's, the
+/// host's, and what the file imports.
+fn value_types<'a>(
+    prelude: &'a HostPrelude,
+    file: &str,
+    files: &[(&str, &'a patina_syntax::SyntaxNode)],
+) -> std::collections::BTreeSet<&'a str> {
+    let declared = files
+        .iter()
+        .filter_map(|(_, tree)| ast::SourceFile::cast(tree))
+        .flat_map(|sf| {
+            (sf.enums().filter_map(|e| e.name()))
+                .chain(sf.structs().filter_map(|s| s.name()))
+                .chain(sf.type_aliases().filter_map(|a| a.name()))
+                .map(|n| n.text.as_str())
+                .collect::<Vec<_>>()
+        });
+    declared
+        .chain(prelude.enums.iter().map(|e| e.name.as_str()))
+        .chain(prelude.structs.iter().map(|s| s.name.as_str()))
+        .chain((prelude.imports.iter().filter(|i| i.file == file)).map(|i| i.called.as_str()))
+        .collect()
+}
+
 /// A default uses only what its trait itself promises [X3]: the function's own
-/// parameters, what its code declares, and the trait's other functions. Anything
-/// else belongs to one offerer or another, and the default is every offerer's.
+/// parameters, what its code declares, values written out (`.glad`, `Point(x: 1)`) and
+/// worked out from them (`max(a, b)`), and the trait's other functions. Anything else
+/// belongs to one offerer or another, and the default is every offerer's. `types` are the
+/// structs' and enums' names its file may write.
 fn default_uses(
     t: ast::TraitItem<'_>,
     f: ast::FnMember<'_>,
     trait_name: &str,
     file: &str,
+    types: &std::collections::BTreeSet<&str>,
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
     use patina_syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode};
@@ -3789,13 +4191,20 @@ fn default_uses(
         called: bool,
         own: &[String],
         promised: &[String],
+        types: &std::collections::BTreeSet<&str>,
         found: &mut Vec<(patina_syntax::TextRange, String)>,
     ) {
+        // A case (`.glad`), which its place says the enum of.
+        if node.kind == K::DotCase {
+            return;
+        }
         if node.kind == K::NameRef {
             if let Some(n) = node.token_kind(K::Ident) {
                 let fine = matches!(n.text.as_str(), "true" | "false" | "none")
                     || own.contains(&n.text)
-                    || (called && promised.contains(&n.text));
+                    || (called && promised.contains(&n.text))
+                    || (called && crate::items::COMPUTES.contains(&n.text.as_str()))
+                    || types.contains(n.text.as_str());
                 if !fine {
                     found.push((n.range, n.text.clone()));
                 }
@@ -3812,7 +4221,8 @@ fn default_uses(
                     break;
                 }
                 // The function a call names is its first part.
-                walk(n, node.kind == K::CallExpr && first, own, promised, found);
+                let called = node.kind == K::CallExpr && first;
+                walk(n, called, own, promised, types, found);
                 first = false;
             }
         }
@@ -3841,7 +4251,7 @@ fn default_uses(
         ));
     }
     let mut found = Vec::new();
-    walk(code, false, &own, &promised, &mut found);
+    walk(code, false, &own, &promised, types, &mut found);
     for (range, name) in found {
         diags.push((
             file.to_string(),
@@ -3906,6 +4316,7 @@ fn field_default(
     field: &str,
     ty: Ty,
     p: &HostPrelude,
+    file: &str,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<crate::items::Const> {
     use crate::items::{Written, a_type, fit, written};
@@ -3913,11 +4324,11 @@ fn field_default(
     if let (Ty::List(inner), ast::ExprKind::List(items)) = (ty, e.kind()) {
         let mut out = Vec::with_capacity(items.len());
         for item in items {
-            out.push(field_default(item, field, *inner, p, diags)?);
+            out.push(field_default(item, field, *inner, p, file, diags)?);
         }
         return Some(crate::items::Const::List(out));
     }
-    match written(e, Some(ty), p, diags) {
+    match written(e, Some(ty), p, file, diags) {
         Written::Value(c, vty, range) => match fit(c, vty, ty) {
             Some((c, _)) => Some(c),
             None => {

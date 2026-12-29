@@ -1,0 +1,25 @@
+// Two actors whose names hash to one number keep their tasks apart: the fence's cancel
+// stops the fence's own task only.
+// run: ticks 12
+actor FastFarChestAlarm {
+    fn ring() {
+        defer { print("alarm over") }
+        wait 800ms
+        print("alarm rings")
+    }
+    on start { start ring() }
+}
+actor DarkBlueFence {
+    var t: Task? = none
+    var n = 0
+    fn hum() {
+        defer { print("fence over") }
+        wait 900ms
+        print("fence hums")
+    }
+    on start { t = start hum() }
+    on tick {
+        n += 1
+        if n == 3 { t?.cancel() }
+    }
+}

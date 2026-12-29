@@ -1,0 +1,52 @@
+// run: ticks 2
+// decides: D4
+// A handler that faults undoes its own run alone: what raised the event is kept, and
+// the event's other handlers, and the events after it, are still heard.
+
+actor Counter {
+    saved var ticks = 0
+    event ticked(n: int)
+    event done
+
+    on tick {
+        ticks += 1
+        print("tick {ticks}")
+        emit ticked(n: ticks)
+        emit done
+    }
+
+    on ticked(n: int) {
+        print("the counter hears {n}")
+    }
+}
+
+actor Divider {
+    needs counter: Counter
+    saved var heard = 0
+
+    on counter.ticked(n: int) {
+        heard += 1
+        print("the divider hears {n}")
+        print("{10 div (2 - n)}")
+    }
+}
+
+actor Log {
+    needs counter: Counter
+    saved var last = 0
+    event logged
+
+    on counter.ticked(n: int) {
+        last = n
+        print("the log hears {n}")
+        emit logged
+    }
+
+    on counter.done {
+        print("done at {last}")
+    }
+
+    on logged {
+        print("logged {last}")
+    }
+}

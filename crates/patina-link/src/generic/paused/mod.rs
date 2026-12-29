@@ -24,13 +24,14 @@
 //! | 8 | the tick it is due (`i64`), -1 for none |
 //! | 16 | the unit that started it (`i32`), by index |
 //! | 20 | it waits every resume (`wait until`) |
-//! | 24 | it is cancelled |
+//! | 24 | it is cancelled: while calls that can fail are open, how deep they were nested when it was, so that one that fails takes it back |
 //! | 28 | it has not run since it was started |
 //! | 32 | its frames, outermost first, as the task runtime reads them |
 //! | 36 | how many |
 //! | 40 | it is still kept (0 once it ended) |
 //! | 44 | it is due in this pass |
 //! | 48 | what it waits for of events, and the event that woke it ([`waits`]) |
+//! | 80 | its place in the order the handle's tasks were started (`i64`), which the table is in |
 //!
 //! A task may wait for an answer another run sends, as it waits for an event
 //! ([`signals`]): a call of another mod's function that waits.
@@ -39,13 +40,15 @@ mod section;
 mod signals;
 mod waits;
 
+use std::collections::BTreeMap;
+
 use patina_host::BindingId;
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
 use patina_ir::lower::{HANDLER_PREFIX, START_TASK, ctx_offset, task_rt};
 use patina_ir::{
-    BinOp, Callee, DataId, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, ValTy,
-    runtime, suspend,
+    BinOp, Callee, DataId, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp,
+    ValTy, runtime, suspend,
 };
 use patina_sema::UnitSig;
 use patina_wasm::abi::CoreSig;
@@ -92,6 +95,9 @@ pub struct SignalCalls {
 /// `patina.generic.task.cancel(task)`: the task is resumed once more, cancelled, at
 /// the next resume, so its `defer`s run.
 pub(super) const CANCEL: &str = "patina.generic.task.cancel";
+/// `patina.generic.tasks.settle(unit, frame)`: once unit `unit`'s vars and paused
+/// calls are read, its waiting timers whose tasks were not kept are let go.
+pub(super) const SETTLE: &str = "patina.generic.tasks.settle";
 /// `patina.generic.tasks.clear()`: an empty table, at a run's start.
 pub(super) const CLEAR: &str = "patina.generic.tasks.clear";
 /// `patina.generic.tasks.earliest() -> at`: the earliest a kept task is due: -1
@@ -101,6 +107,9 @@ pub(super) const EARLIEST: &str = "patina.generic.tasks.earliest";
 pub(super) const PASS: &str = "patina.generic.tasks.pass";
 /// `patina.generic.tasks.push() -> record`: a new record at the table's end.
 const PUSH: &str = "patina.generic.tasks.push";
+/// `patina.generic.tasks.place(seq) -> record`: a new record where the `seq`th task
+/// started belongs in the table.
+const PLACE: &str = "patina.generic.tasks.place";
 /// `patina.generic.tasks.call(function, ctx, handle) -> status`: the function a
 /// task's outermost frame names, resumed; 3 when the mod has no such function.
 const CALL: &str = "patina.generic.tasks.call";
@@ -126,8 +135,10 @@ const FRAMES: u32 = 32;
 const COUNT: u32 = 36;
 const KEPT: u32 = 40;
 const DUE: u32 = 44;
-/// A task record's size: the fields above, then [`waits`]'.
-const REC: i32 = 80;
+/// Where its order of starting is: past [`waits`]' fields.
+const SEQ: u32 = 80;
+/// A task record's size: the fields above, [`waits`]' among them.
+const REC: i32 = 88;
 
 /// What a run is told when its calls that wait are nested past the most.
 const TOO_DEEP: &[u8] = b"calls that wait are nested too deep (at most 32)";
@@ -165,6 +176,8 @@ pub(super) struct Paused<'a> {
     /// The table's length at each open nested run's begin: a task started inside a
     /// call that can fail joins its transaction ([`super::marks`]).
     nested: Marks,
+    /// Whether a call that can fail, not ended yet, cancelled a task.
+    undoable: GlobalId,
     /// Whether reading the run's state dropped a paused call (its code moved, or its
     /// bytes were wrong): the host's wake is then stale, and is told again.
     dropped: GlobalId,
@@ -203,6 +216,24 @@ pub(super) struct Before {
 pub fn prefix(name: &str) -> i64 {
     let h = patina_host::fnv1a(name.as_bytes(), patina_host::FNV_OFFSET) as u32 & 0x7fff_ffff;
     i64::from(h) << 32
+}
+
+/// Each of `names`' [`prefix`], no two alike: of names that hash alike, the first in
+/// the order of the alphabet has its hash and each later one the next number free.
+pub fn prefixes(names: &[&str]) -> Vec<i64> {
+    let mut sorted: Vec<&str> = names.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut taken: BTreeMap<i64, &str> = BTreeMap::new();
+    for name in sorted {
+        let mut p = prefix(name);
+        while taken.contains_key(&p) {
+            p = (p + (1 << 32)) & i64::MAX;
+        }
+        taken.insert(p, name);
+    }
+    let of: BTreeMap<&str, i64> = taken.into_iter().map(|(p, n)| (n, p)).collect();
+    names.iter().map(|n| of[n]).collect()
 }
 
 impl<'a> Paused<'a> {
@@ -272,10 +303,11 @@ impl<'a> Paused<'a> {
                 );
             }
         };
+        let names: Vec<&str> = units.iter().map(|u| u.name.as_str()).collect();
         let prefixes = m.data(
-            units
-                .iter()
-                .flat_map(|u| prefix(&u.name).to_le_bytes())
+            prefixes(&names)
+                .into_iter()
+                .flat_map(i64::to_le_bytes)
                 .collect::<Vec<u8>>(),
         );
         Ok(Some(Paused {
@@ -291,6 +323,7 @@ impl<'a> Paused<'a> {
             room: m.global(0),
             counts: m.global(0),
             nested: Marks::new(m),
+            undoable: m.global(0),
             dropped: m.global(0),
             state: m.global(0),
             events,
@@ -334,6 +367,7 @@ impl<'a> Paused<'a> {
         out.extend([
             self.clear(),
             self.push(),
+            self.place(),
             self.nested.begin_fn(RUN_BEGIN, self.len),
             self.run_end(),
             self.start_task(),
@@ -346,6 +380,7 @@ impl<'a> Paused<'a> {
             self.wake(),
             section::decode(self),
             section::encode(self),
+            self.settle(),
         ]);
         out
     }
@@ -423,7 +458,7 @@ impl<'a> Paused<'a> {
     /// read.
     fn clear(&self) -> Function {
         let mut b = FnBuilder::new(CLEAR, vec![], vec![]);
-        for g in [self.table, self.len, self.room, self.dropped] {
+        for g in [self.table, self.len, self.room, self.dropped, self.undoable] {
             b.emit(Inst::SetGlobal(g, i32c(0)));
         }
         let size = (self.units.max(1) * 8) as i32;
@@ -454,9 +489,29 @@ impl<'a> Paused<'a> {
 
     /// [`RUN_END`]: when the nested run failed, each task it started dropped (the
     /// records past its begin's mark) and its unit's count of starts taken back, so
-    /// the next start is given the id it would have had.
+    /// the next start is given the id it would have had; and each task it cancelled
+    /// cancelled no more. One that kept what it did hands its cancels to the run around
+    /// it.
     fn run_end(&self) -> Function {
-        self.nested.end_fn(RUN_END, self.len, |b, mark| {
+        let ended = |b: &mut FnBuilder, ok: Local| {
+            b.if_(Operand::Global(self.undoable), |b| {
+                let around = b.bin32(BinOp::Add, self.nested.depth(), i32c(1));
+                self.each_kept(b, |b, rec, _| {
+                    let at = b.load(MemTy::I32, l(rec), CANCELLED);
+                    let its = b.bin32(BinOp::GtS, l(at), l(around));
+                    b.if_(l(its), |b| {
+                        let now = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                        b.if_(l(ok), |b| b.assign(now, Expr::Op(l(around))));
+                        b.store(MemTy::I32, l(rec), CANCELLED, l(now));
+                    });
+                });
+                let outermost = b.un(UnOp::Eqz, ValTy::I32, self.nested.depth());
+                b.if_(l(outermost), |b| {
+                    b.emit(Inst::SetGlobal(self.undoable, i32c(0)));
+                });
+            });
+        };
+        self.nested.end_fn(RUN_END, self.len, ended, |b, mark| {
             let i = b.set(ValTy::I32, Expr::Op(l(mark)));
             b.loop_(|b| {
                 let done = b.bin32(BinOp::GeS, l(i), Operand::Global(self.len));
@@ -502,7 +557,38 @@ impl<'a> Paused<'a> {
         b.finish()
     }
 
-    /// Fill a new record (from [`PUSH`]) with a kept task's fields.
+    /// [`PLACE`]: the record at the table's end, read from its unit's state with its
+    /// order of starting `seq`, moved up to its place in that order. Each unit keeps
+    /// its own tasks, so the table is put together unit by unit.
+    fn place(&self) -> Function {
+        let mut b = FnBuilder::new(PLACE, vec![ValTy::I64], vec![ValTy::I32]);
+        let seq = b.param(0);
+        b.call_fn(PUSH, vec![], &[ValTy::I32]);
+        let i = b.bin32(BinOp::Sub, Operand::Global(self.len), i32c(1));
+        b.loop_(|b| {
+            let first = b.bin32(BinOp::LeS, l(i), i32c(0));
+            b.emit(Inst::BrIf(l(first), 1));
+            let above = b.bin32(BinOp::Sub, l(i), i32c(1));
+            let above = self.rec(b, l(above));
+            let its = b.load(MemTy::I64, l(above), SEQ);
+            let placed = b.bin64(BinOp::LeS, l(its), l(seq));
+            b.emit(Inst::BrIf(l(placed), 1));
+            let here = self.rec(b, l(i));
+            b.emit(Inst::Copy {
+                dst: l(here),
+                src: l(above),
+                len: i32c(REC),
+            });
+            b.assign(i, Expr::Bin(BinOp::Sub, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        let rec = self.rec(&mut b, l(i));
+        b.store(MemTy::I64, l(rec), SEQ, l(seq));
+        b.ret(vec![l(rec)]);
+        b.finish()
+    }
+
+    /// Fill a new record (from [`PUSH`] or [`PLACE`]) with a kept task's fields.
     #[allow(clippy::too_many_arguments)]
     fn fill(
         b: &mut FnBuilder,
@@ -560,7 +646,17 @@ impl<'a> Paused<'a> {
         b.store(MemTy::I64, l(frame), 8, l(b.param(4)));
         b.store(MemTy::I32, l(frame), 16, l(b.param(5)));
         b.store(MemTy::I32, l(frame), 20, l(b.param(6)));
+        // Started after every task of the table, which is in the order of starting.
+        let seq = b.set(ValTy::I64, Expr::Op(i64c(1)));
+        let some = b.bin32(BinOp::GtS, Operand::Global(self.len), i32c(0));
+        b.if_(l(some), |b| {
+            let last = b.bin32(BinOp::Sub, Operand::Global(self.len), i32c(1));
+            let last = self.rec(b, l(last));
+            let its = b.load(MemTy::I64, l(last), SEQ);
+            b.assign(seq, Expr::Bin(BinOp::Add, ValTy::I64, l(its), i64c(1)));
+        });
         let rec = b.call_fn(PUSH, vec![], &[ValTy::I32])[0];
+        b.store(MemTy::I64, l(rec), SEQ, l(seq));
         Self::fill(
             &mut b,
             rec,
@@ -575,15 +671,49 @@ impl<'a> Paused<'a> {
         b.finish()
     }
 
-    /// [`CANCEL`]: the kept task of that id marked cancelled; none, nothing.
+    /// [`CANCEL`]: the kept task of that id marked cancelled, by the depth it is
+    /// cancelled at ([`Paused::run_end`]); none, or one cancelled already, nothing.
     fn cancel(&self) -> Function {
         let mut b = FnBuilder::new(CANCEL, vec![ValTy::I64], vec![]);
         let id = b.param(0);
         self.each_kept(&mut b, |b, rec, _| {
             let its = b.load(MemTy::I64, l(rec), ID);
             let is = b.bin64(BinOp::Eq, l(its), l(id));
-            b.if_(l(is), |b| b.store(MemTy::I32, l(rec), CANCELLED, i32c(1)));
+            let cancelled = b.load(MemTy::I32, l(rec), CANCELLED);
+            let not_yet = b.un(UnOp::Eqz, ValTy::I32, l(cancelled));
+            let marks = b.bin32(BinOp::And, l(is), l(not_yet));
+            b.if_(l(marks), |b| {
+                let depth = b.bin32(BinOp::Add, self.nested.depth(), i32c(1));
+                b.store(MemTy::I32, l(rec), CANCELLED, l(depth));
+                b.if_(self.nested.depth(), |b| {
+                    b.emit(Inst::SetGlobal(self.undoable, i32c(1)));
+                });
+            });
         });
+        b.ret(vec![]);
+        b.finish()
+    }
+
+    /// [`SETTLE`]: each waiting timer of the unit whose task is not kept let go: the
+    /// build reading the unit's state dropped it, so nothing will end it, and the timer
+    /// runs again (T5).
+    fn settle(&self) -> Function {
+        let mut b = FnBuilder::new(SETTLE, vec![ValTy::I32, ValTy::I32], vec![]);
+        let (unit, frame) = (b.param(0), b.param(1));
+        for (_, its, offset) in &self.timers {
+            let is = b.bin32(BinOp::Eq, l(unit), i32c(*its as i32));
+            b.if_(l(is), |b| {
+                let task = b.load(MemTy::I64, l(frame), *offset);
+                let found = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                self.each_kept(b, |b, rec, _| {
+                    let id = b.load(MemTy::I64, l(rec), ID);
+                    let same = b.bin64(BinOp::Eq, l(id), l(task));
+                    b.assign(found, Expr::Bin(BinOp::Or, ValTy::I32, l(found), l(same)));
+                });
+                let gone = b.un(UnOp::Eqz, ValTy::I32, l(found));
+                b.if_(l(gone), |b| b.store(MemTy::I64, l(frame), *offset, i64c(0)));
+            });
+        }
         b.ret(vec![]);
         b.finish()
     }

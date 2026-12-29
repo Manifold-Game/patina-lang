@@ -206,7 +206,7 @@ pub fn forward(ci: usize, comp: &UnitSig, fi: usize, prelude: &HostPrelude) -> O
         .iter()
         .map(|l| at(ExprKind::Local(*l), locals[l.0 as usize].ty))
         .collect();
-    let fails = f.fails.filter(|_| matches!(thing.ty, Ty::Thing(_)));
+    let fails = f.fails;
     let call = at(
         ExprKind::TraitCall {
             thing: Box::new(thing),

@@ -1,0 +1,38 @@
+// An upgrade reads an old enum by its case's name, from the copies the host keeps
+// too: a removed case is among the cases of the enum as it was saved.
+// run: node 1 Keeper, node 2 Keeper, beats 3, release 2, call 2 Keeper.report
+enum Weather { calm, gale }
+
+part Keeper {
+    var weather: Weather = .calm
+    var beats = 0
+
+    on beat {
+        weather = .gale
+        beats += 1
+    }
+}
+// next version
+enum Weather { storm, calm }
+
+part Keeper {
+    var weather: Weather = .calm
+    var beats = 0
+    var moved = 0
+
+    upgrade(old) {
+        if let w = old.weather {
+            if w == .gale {
+                weather = .storm
+                moved += 1
+            }
+        }
+    }
+
+    on beat {
+        beats += 1
+        log.line("{weather}, moved {moved}, beats {beats}")
+    }
+
+    fn report() -> int => moved * 100 + beats
+}

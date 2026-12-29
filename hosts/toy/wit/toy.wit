@@ -100,10 +100,10 @@ interface mods {
     /// `(x, y, z)`, nearest first: each one's handle and offering unit. The toy's
     /// carriers all stand on its one spot, at the origin.
     things-near: func(find: u64, x: f64, y: f64, z: f64, within: f64) -> list<tuple<u64, u64>>;
-    /// An event other mods may hear (a `pub` event of a `pub` actor), raised about
-    /// `handle`: its id (`<mod>::<Actor>.<event>`, hashed) and its values' bytes.
-    /// The toy hands it, after the run that raised it ends, to the `hear` export of
-    /// each loaded mod whose call table says it hears it.
+    /// An event a run raised, about `handle`: its id (`<mod>::<Actor>.<event>`,
+    /// hashed) and its values' bytes. After the run ends, the toy runs each handler of
+    /// it, the mod's own first and then the other loaded mods', through `hear`, as the
+    /// mods' call tables say.
     raise: func(event: u64, handle: u64, payload: list<u8>);
 }
 
@@ -171,9 +171,9 @@ world toy-guest {
     /// Another mod's call of this one's function, as `mods.call` routes it: a run
     /// of its own, kept when it returns and undone when it fails.
     export serve: func(unit: u64, function: u64, handle: u64, args: list<u8>) -> result<list<u8>, list<u8>>;
-    /// Another mod's event, as `mods.raise` told it: its handlers here hear it, in
-    /// a run of their own.
-    export hear: func(event: u64, handle: u64, payload: list<u8>);
+    /// Run the handler whose id is `handler` with an event's values, the mod's own
+    /// event or another mod's, as `mods.raise` told it: a run of its own.
+    export hear: func(handler: u64, handle: u64, payload: list<u8>);
     /// An answer sent on `key`, which the mod listens for: the paused call that
     /// waits for it is woken, and resumes at the next `resume`.
     export deliver: func(key: u64, payload: list<u8>);

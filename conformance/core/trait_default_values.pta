@@ -1,0 +1,52 @@
+// A trait's default uses values written out (an enum's case, by its enum or alone; a
+// struct built there), the functions that only work a value out (`max`), and what it is
+// given. A parameter's default is given by a call through the trait too.
+// run: call App.go
+enum C { red, blue }
+struct S {
+    x: int
+
+    fn dbl() -> int => x * 2
+}
+trait T {
+    fn a(by: int = 3) -> int
+    fn c() -> C => .blue
+    fn d() -> C => C.red
+    fn e(c: C) -> int {
+        return match c {
+            .red => 1
+            .blue => 2
+        }
+    }
+    fn g() -> S => S(x: a())
+    fn h(s: S) -> int => s.x + s.dbl()
+    fn i(o: int?) -> int => o ?? 5
+    fn l(xs: [int]) -> int {
+        var n = 0
+        for x in xs { n += max(x, a()) }
+        return n
+    }
+}
+value trait V {
+    fn a(by: int = 2, c: C = .blue) -> string
+    fn d(by: int = 5) -> int => by * 10
+}
+struct S1: V {
+    x: int
+
+    fn a(by: int, c: C) -> string => "{x * by} {c}"
+}
+actor App: T {
+    fn a(by: int) -> int => by
+
+    fn of(v: V) -> string => "{v.a()} {v.a(4)} {v.a(c: .red)} {v.d()}"
+
+    fn go() -> int {
+        for x in world.all(T) {
+            print("{x.a()} {x.c()} {x.d()} {x.e(.blue)} {x.g().x}")
+            print("{x.h(S(x: 2))} {x.i(none)} {x.l([1, 5])}")
+        }
+        print(of(S1(x: 3)))
+        return 0
+    }
+}

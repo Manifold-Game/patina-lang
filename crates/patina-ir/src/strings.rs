@@ -273,11 +273,21 @@ fn float_text() -> Function {
             b.emit(Inst::Br(0));
         });
     });
-    // Millionths, rounded half up: below 10^18, so an int holds them.
-    let millionths = fbin(&mut b, BinOp::Mul, ValTy::F64, l(m), f(1e6));
-    let half = fbin(&mut b, BinOp::Add, ValTy::F64, l(millionths), f(0.5));
-    let down = b.un(UnOp::FFloor, ValTy::F64, l(half));
-    let scaled = b.un(UnOp::F64ToI64, ValTy::F64, l(down));
+    // Millionths, rounded half up: below 10^18, so an int holds them. The whole part
+    // and what is past the point are each exact; a float holds too few digits for
+    // both in millionths from about 4 billion up.
+    let whole = b.un(UnOp::FFloor, ValTy::F64, l(m));
+    let past = fbin(&mut b, BinOp::Sub, ValTy::F64, l(m), l(whole));
+    let millionths = fbin(&mut b, BinOp::Mul, ValTy::F64, l(past), f(1e6));
+    let down = b.un(UnOp::FFloor, ValTy::F64, l(millionths));
+    let rest = fbin(&mut b, BinOp::Sub, ValTy::F64, l(millionths), l(down));
+    let up = fbin(&mut b, BinOp::GeS, ValTy::I32, l(rest), f(0.5));
+    let up = b.un(UnOp::ExtendU, ValTy::I32, l(up));
+    let down = b.un(UnOp::F64ToI64, ValTy::F64, l(down));
+    let whole = b.un(UnOp::F64ToI64, ValTy::F64, l(whole));
+    let scaled = b.bin64(BinOp::Mul, l(whole), i64c(1_000_000));
+    let scaled = b.bin64(BinOp::Add, l(scaled), l(down));
+    let scaled = b.bin64(BinOp::Add, l(scaled), l(up));
     let scaled = b.set(ValTy::I64, Expr::Op(l(scaled)));
     // 9.9999996e12 rounds to ten: one more power of ten.
     let ten = b.bin64(BinOp::GeS, l(scaled), i64c(10_000_000));

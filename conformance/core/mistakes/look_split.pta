@@ -1,0 +1,14 @@
+// A stock read where a map keeps it is only looked at: nothing is taken out of it.
+
+stock Coins
+
+actor Bank {
+    var owed: [int: Coins] = [:]
+
+    fn go() {
+        if let c = owed[1] {
+            let some = c.split(1)
+            some.burn("spent")
+        }
+    }
+}

@@ -21,7 +21,8 @@ holds one.
   the hand-over. A value handed over in only one branch "might be gone" after it (P0722).
 - **Destroyed on purpose.** `key.destroy()` spends a unique struct's value.
 - **Not held across a wait** (P0724): a wait ends the run, so the value must be put
-  somewhere first. A closure can't hand one over (P0725).
+  somewhere first, and a task can't be started with one. A closure can't hand one over
+  (P0725), nor can an arm's `where`.
 - **Kept in a map.** A unique struct is kept in flight in a map
   (`var seats: [int: Ticket] = [:]`, whose keys are ints, P0920), taken out with
   `remove`; not in a plain `var`, since nothing would take it out of one. Putting a

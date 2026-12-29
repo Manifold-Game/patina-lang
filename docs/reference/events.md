@@ -90,6 +90,9 @@ queue. Above, the door's `open` prints first; then the door's handler and the be
 hear `opened`, in that order; then the bell hears `closed`, which the door's handler
 raised. Handlers never run nested inside one another.
 
+A handler that faults undoes its own run alone: what raised the event is kept, and the
+event's other handlers still run.
+
 ## `on start`
 
 `on start { … }` runs once for each copy of a unit: on a host of singletons, when the

@@ -1,0 +1,21 @@
+// An arm that gives a case's `sole` value no name would lose it.
+
+sole struct Key {
+    code: int
+}
+
+enum Drop {
+    key(k: Key)
+    nothing
+}
+
+actor Vault {
+    fn find() -> Drop => .key(Key(code: 1))
+
+    fn go() {
+        match find() {
+            .key(_) => print("a key")
+            .nothing => print("nothing")
+        }
+    }
+}

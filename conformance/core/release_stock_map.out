@@ -1,0 +1,8 @@
+~ released
+vault 5, owed 1, boxes 1
+a red box
+= 10
+store Bank--version = 1
+store Bank.boxes = <29 bytes>
+store Bank.owed = <29 bytes>
+ledger Bank.vault = 10

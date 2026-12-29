@@ -1,2 +1,2 @@
 undone: door starts
-! fault in door::Door.start
+! fault in door::Door.start: a call into `door`, which is running already: a run can't be called back into

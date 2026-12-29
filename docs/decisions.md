@@ -70,7 +70,8 @@ toy host's `decisions` test checks every one.
   may be any word [X1]. A mod whose id has a `-` is named in code with `_` there
   (`import base_logic.Zone`), and an id with `_` and one with `-` that code writes alike
   are an error where named, naming both (P0609) [the owner's decisions, 2026-12-04 and
-  2026-12-05]. <!-- proof: error P0609; error P0608; error P0232 -->
+  2026-12-05]. A conserved amount is named so too: two mods' `Coins` are two amounts,
+  and neither is handed where the other is wanted. <!-- proof: error P0609; error P0608; error P0232; conformance conformance/mods/stocks_same_name.pta; test crates/patina-toy/tests/stock_names.rs::one_mods_stock_is_not_anothers -->
 
 ## Units and their members
 
@@ -93,6 +94,9 @@ toy host's `decisions` test checks every one.
 - `emit` never runs handlers inside the call. They run after the emitting run, each as
   a run of its own, so no handler sees half of another run, and a failed run's events are
   dropped with the rest of it [D4]. <!-- proof: conformance conformance/core/events.pta -->
+- A handler that faults undoes its own run alone. What raised the event is kept, the
+  event's other handlers still run, in every mod that hears it, and the fault names the
+  handler [D4]. <!-- proof: conformance conformance/core/handler_faults_alone.pta; conformance conformance/mods/handler_faults_alone.pta -->
 - A handler whose code waits runs as a task its event starts, owned by its unit, as
   `start` of a function holding its body would: its first lines run in a run of their
   own when the host next resumes paused calls. Paused, it is a paused call like any
@@ -197,6 +201,9 @@ toy host's `decisions` test checks every one.
   enum's -1) is carried as a `T`; any other carries whether it is there first [decided
   under the owner's delegation, 2026-11-11 and 2026-11-13]. A struct's field may be
   optional wherever the struct is kept [the audit's fixes, 2026-12-08]. <!-- proof: conformance conformance/core/optionals.pta; conformance conformance/core/struct_fields.pta; test crates/patina-ir/tests/optional_vars.rs::optional_vars_are_written_and_read -->
+- `a ?? b ?? c` is the first of them there is, read as `a ?? (b ?? c)`: `b` may be missing
+  or fail as `a` may, and each is worked out only when the ones before it gave nothing
+  [the audit's fixes, 2026-12-28]. <!-- proof: conformance conformance/core/or_else_chain.pta -->
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns a run of arms' arrows, `else =>`
   included; an arm much wider than the others starts a new run, as gofmt does: two arms
@@ -229,7 +236,7 @@ toy host's `decisions` test checks every one.
 - A case's values may have defaults (`failed(reason: Fail = .other)`), so `.failed` is
   `.failed(.other)` [decided under the owner's delegation, 2026-11-16]. <!-- proof: conformance conformance/core/case_defaults.pta -->
 - An enum value's `.name` is its case as people read it: `red` is "Red", `in_out` is
-  "In out" [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/enum_names.pta -->
+  "In out", with values in it or not [decided under the owner's delegation, 2026-11-11]. <!-- proof: conformance conformance/core/enum_names.pta -->
 
 ## Failure
 
@@ -396,6 +403,18 @@ toy host's `decisions` test checks every one.
   "would vanish here". `destroy()` spends one; a struct holding a counted unique value
   isn't destroyed (P0727), and a unique struct isn't kept in a plain `var` (P0407),
   since nothing takes it out of one. It is kept in flight and in a map's entry. <!-- proof: conformance conformance/core/sole_kept.pta; error P0721; error P0407 -->
+- An enum with a unique value in a case is unique too. A match takes the value out of
+  its case, so the arm names it and hands it on; no list and no var holds such an enum
+  (P0906, P0407). <!-- proof: conformance conformance/core/sole_flows.pta; conformance conformance/core/mistakes/sole_case_twice.pta; conformance conformance/core/mistakes/sole_case_unnamed.pta; conformance conformance/core/mistakes/sole_case_listed.pta; conformance conformance/core/mistakes/sole_case_kept.pta -->
+- A `defer` is followed on each way out of its block, after what the code there handed
+  over: it may be where a value goes, and can't use one that is gone. <!-- proof: conformance conformance/core/sole_flows.pta; conformance conformance/core/mistakes/sole_defer_twice.pta; conformance conformance/core/mistakes/sole_defer_lost.pta -->
+- The right side of `&&` and `||` may not run, so a value handed over only there might
+  vanish (P0706). An arm's `where` tests and hands nothing over (P0725), and `k?.f()`
+  hands over what `k` holds. <!-- proof: conformance conformance/core/mistakes/sole_after_or.pta; conformance conformance/core/mistakes/sole_in_where.pta; conformance conformance/core/mistakes/sole_chained_twice.pta -->
+- `start` takes no unique value (P0724): the task runs later, or never if it is
+  cancelled first, and nothing holds the value until then. <!-- proof: conformance conformance/core/mistakes/sole_to_task.pta -->
+- No reason a function fails with holds a unique value (P0702): a failed call is undone,
+  so its caller still has what it gave. <!-- proof: conformance conformance/core/mistakes/sole_in_reason.pta -->
 - Putting a unique value into a map's entry that already holds one faults the run at the
   line, which is undone: a unique struct of plain values as an amount or an item stack
   already did (Q8), since the value put in its place would end the old one unseen. The
@@ -418,7 +437,7 @@ toy host's `decisions` test checks every one.
   owner's delegation, 2026-11-14; decided by the owner, 2026-11-20]. <!-- proof: test crates/patina-ir/tests/lists_values.rs::sort_by_is_stable_and_matches_rust; test crates/patina-ir/tests/ranges.rs::a_kept_closure_and_a_named_function_fit_where_a_closure_does; error P0914; conformance conformance/core/top_level.pta -->
 - Closures compute a value and nothing else. They can't `wait` or assign to variables
   outside themselves (they may call functions). There is no `each`: to do something to
-  every item, use `for`. <!-- proof: conformance conformance/core/mistakes/closure_wrong_type.pta; error P0822 -->
+  every item, use `for`. <!-- proof: conformance conformance/core/mistakes/closure_wrong_type.pta; conformance conformance/core/mistakes/closure_changes.pta; error P0822 -->
 - A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters
   only), `starts_with`, `ends_with`, `contains`, `after(prefix)` and `before(suffix)`
   (each `none` when it doesn't apply), `first(n)` and `last(n)` (clamped), and
@@ -530,9 +549,11 @@ toy host's `decisions` test checks every one.
 ## Traits and generic functions
 
 - A `trait` lists functions and events, no state. Defaults may use only the trait's own
-  functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
+  functions and values written out or worked out from what they are given. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
   so. A unit or a struct offers traits with `: Name, Other` and must have every function
-  with exactly its types (P0425, P0426) [X3]. <!-- proof: conformance conformance/core/traits.pta; error P0425; error P0426; error P0435; error P0818; error P0101 -->
+  with exactly its types (P0425, P0426) [X3]. When two of its traits each give a default
+  for a function of the same name, neither answers for both: the offerer writes its own
+  (P0425). <!-- proof: conformance conformance/core/traits.pta; conformance conformance/core/trait_default_values.pta; conformance conformance/core/mistakes/trait_two_defaults.pta; error P0425; error P0426; error P0435; error P0818; error P0101 -->
 - A trait's kind is its declaration's. `value trait Shape` is offered by structs, and
   what holds a `Shape` holds a struct's value; any other trait is a trait of things,
   offered by units, and what holds it holds a thing found in the world. A unit may offer
@@ -619,10 +640,20 @@ toy host's `decisions` test checks every one.
   every handler and a unique value is in one place at a time; a `pub fn`'s call moves
   one. A `text` stays out of an event's values (P0511) [decided under the owner's
   delegation, 2026-12-04]. <!-- proof: error P0443; error P0511 -->
+- A mod hands its own struct to another mod's function that takes a value trait, and that
+  function calls the struct while the first mod's run is still going: the struct's
+  functions read the value and touch no state, so they run in a spare instance of the
+  mod, where any other call of a running mod is refused [2026-12-28]. <!-- proof: conformance conformance/mods/struct_values_kept.pta; conformance conformance/core/trait_value_found.pta -->
+- An import's name stands wherever the type's own name does, and a name two mods share is
+  never taken for the other's: what a file names is settled by its imports, then the
+  mod's own, then its dependencies' [X1; 2026-12-28]. <!-- proof: conformance conformance/mods/names_imported.pta; conformance conformance/mods/names_shared.pta; conformance conformance/net/import_names.pta -->
+- A mod that offers a trait for another's unit may use that unit as any dependent does.
+  Functions added to one with no trait are refused, since nothing could call them
+  [2026-12-28]. <!-- proof: conformance conformance/mods/glue_needs.pta; error P0424 -->
 
 ## Interfaces and the value encoding
 
-- An interface is a Patina file (`patina-interface 2`) with a header naming its producer,
+- An interface is a Patina file (`patina-interface 4`) with a header naming its producer,
   edition and namespace; a bad header or an unknown edition is P0239. Marks are syntax
   (`@waits`, `@computes_only`, `@key(ns:name)`, a host's own in its profile), written
   only in an interface: a mark in a mod's own script is P0234, since the checker works
@@ -650,6 +681,8 @@ toy host's `decisions` test checks every one.
 - A host's value types are encoded from its profile: a flat layout declares its `wire`
   parts, and a code generator in another language reads the same lists. A type's spelling
   in a signature asks the host first, at every depth [interop A1, 2026-12-07]. <!-- proof: test crates/patina-link/tests/wire_agrees.rs::host_types_agree; test crates/patina-wire/tests/golden.rs::host_values; test crates/patina-wire/tests/golden.rs::spellings -->
+- An interface names another mod's types by their mod, and a mod that reads it depends on
+  that mod too (P0608) [2026-12-28]. <!-- proof: conformance conformance/mods/interface_names.pta; test crates/patina-toy/tests/interfaces.rs::a_type_of_a_mod_the_dependent_doesnt_list_is_said_once -->
 
 ## Hosts and their words
 
@@ -695,7 +728,7 @@ toy host's `decisions` test checks every one.
   fixes, 2026-12-08]. What a list or a map holds is carried the same way, item by item;
   an item has no starting value of its own, so one with a part that has nothing to
   carry and no default around it drops out of its list or map, as an entity that is
-  gone does [stage 32, decided under the owner's delegation, 2026-12-08]. <!-- proof: conformance conformance/core/swap_vars.pta; conformance conformance/core/swap_parts.pta; conformance conformance/core/swap_renames.pta; conformance conformance/core/swap_lists.pta; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_host_converts_them; test crates/patina-db/tests/src/reload_test.rs::a_hosts_saved_kinds_convert_by_their_roles; error P0966 -->
+  gone does [stage 32, decided under the owner's delegation, 2026-12-08]. <!-- proof: conformance conformance/core/swap_vars.pta; conformance conformance/core/swap_parts.pta; conformance conformance/core/swap_renames.pta; conformance conformance/core/swap_lists.pta; conformance conformance/core/swap_widen.pta; conformance conformance/core/release_rename.pta; test crates/patina-db/tests/src/reload_test.rs::kinds_convert_as_the_host_converts_them; test crates/patina-db/tests/src/reload_test.rs::a_hosts_saved_kinds_convert_by_their_roles; error P0966 -->
 - Anything else is handled in `upgrade(old) { … }`, which runs once per kept copy from
   an older release, reads old fields as maybe-nothing (`if let` or `??`), only assigns
   this unit's vars and can't reach the world, call, emit, wait, start or fail. Nothing is

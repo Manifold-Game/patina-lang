@@ -172,6 +172,15 @@ pub(super) fn check_fire(
              `func(event: string, {handle}payload: list<u8>)`"
         ));
     }
+    if let (Some(e), None) = (
+        events.keys().next(),
+        guest.mods.as_ref().and_then(|m| m.raise.as_ref()),
+    ) {
+        return Err(format!(
+            "host.json: `surface.events` declares `{e}`, and `guest.mods` names no `raise` and \
+             `hear`: a fired event's handlers each run through them"
+        ));
+    }
     for event in events.keys() {
         let Some(e) = prelude.event(event) else {
             continue;

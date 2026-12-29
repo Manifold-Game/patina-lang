@@ -1,0 +1,36 @@
+// A handler that faults undoes its own node's run alone: what raised the event is
+// kept, and the node's other parts still hear it. On the other node, whose handler
+// didn't run yet, nothing of it shows: a plan ends at a fault.
+// run: node 1 Bell Lamp Log, node 2 Bell Log, beats 1, call 1 Log.report
+part Bell {
+    var rung = 0
+    event rang(times: int)
+
+    on start {
+        rung += 1
+        log.line("bell rings {rung}")
+        emit rang(times: 0)
+        emit rang(times: 1)
+    }
+}
+part Lamp {
+    needs bell: Bell
+    var heard = 0
+
+    on bell.rang(times: int) {
+        heard += 1
+        log.line("lamp hears {times} as {heard}")
+        log.line("{6 div times}")
+    }
+}
+part Log {
+    needs bell: Bell
+    var heard = 0
+
+    on bell.rang(times: int) {
+        heard += 1
+        log.line("log hears {times} as {heard}")
+    }
+
+    fn report() -> int => heard
+}

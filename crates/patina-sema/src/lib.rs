@@ -21,6 +21,7 @@ pub mod items;
 pub mod kinds;
 pub mod limits;
 pub mod made;
+pub(crate) mod patterns;
 pub mod prelude;
 pub mod purity;
 pub mod remote_starts;

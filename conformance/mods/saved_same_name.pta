@@ -1,0 +1,19 @@
+// Two mods may each have a unit of one name with a saved var of one name: the host
+// keeps each mod's apart.
+// run: ticks 1, call b::Bank.read
+// mod a
+actor Bank {
+    saved var total = 0
+    on tick {
+        total += 1
+        print("a's bank: {total}")
+    }
+}
+// mod b
+actor Bank {
+    saved var total = 100
+    on tick {
+        print("b's bank: {total}")
+    }
+    fn read() -> int => total
+}

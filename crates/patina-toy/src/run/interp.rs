@@ -30,12 +30,13 @@ mod swap;
 mod transaction;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use patina_interp::front::Compiled;
+use patina_interp::front::{Compiled, UpgradeReads};
 use patina_interp::world::{Resumed, World};
 use patina_interp::{Memory, Trap, Val};
+use patina_link::generic::calls::Router;
 use patina_sema::{Assets, Diagnostic, Ty, UnitSig};
 
 use super::ledger::Ledger;
@@ -54,16 +55,13 @@ pub enum Refused {
 
 /// Check and lower one script for this tier.
 pub fn compile(src: &str) -> Result<Compiled, Refused> {
-    compile_reading(src, BTreeMap::new())
+    compile_reading(src, UpgradeReads::default())
 }
 
 /// [`compile`], each unit's `upgrade(old)` reading the old fields `reads` gives it:
 /// what a build against the mod's shape ledger found ([`ToyHost::front`] reads no
 /// ledger).
-pub fn compile_reading(
-    src: &str,
-    reads: BTreeMap<String, Vec<(String, Ty)>>,
-) -> Result<Compiled, Refused> {
+pub fn compile_reading(src: &str, reads: UpgradeReads) -> Result<Compiled, Refused> {
     let checked = ToyHost
         .front()
         .with_upgrade_reads(reads)
@@ -181,11 +179,17 @@ struct Host {
     /// Why the last run faulted, and where (`scripts/main.pta:9: …`), as the built
     /// tiers' modules say it through `guest.fault`.
     fault: Option<String>,
+    /// Whether other mods run beside it, so a fault names the mod it is in, as the
+    /// built tiers' router does ([`Router::said_by`]).
+    several: bool,
     store: Store,
     now: i64,
     /// The tasks `Task.cancel` was given since a world last took them, each with
     /// the index of the mod whose world it is ([`mods`]).
     cancels: Vec<(usize, i64)>,
+    /// How many of them there were at each open transaction's begin: one undone takes
+    /// back the tasks it cancelled.
+    cancel_marks: Vec<usize>,
     /// The toy's seeded draw: what `random(…)` gives.
     dice: super::stage::Dice,
     /// The toy's ledger: where stocks are kept.
@@ -202,28 +206,6 @@ struct Host {
     undone: Vec<(usize, transaction::Saved)>,
 }
 
-/// A handler of an event: its body, how many of the event's values it takes, and
-/// its unit. A handler of a trait's event (`on Weighs.tipped(w, by: int)`) that hears
-/// one of the mod's own units raise it is given the raising thing first: `thing` is
-/// that unit's offer ([`patina_link::generic::calls::offer_id`]).
-#[derive(Clone, Debug)]
-struct Hearer {
-    body: String,
-    takes: usize,
-    unit: usize,
-    thing: Option<u64>,
-}
-
-/// How many values a thing is on this tier: its handle, its lasting id and its
-/// offer (narrow, as `CallAbi::functions` is given it).
-const THING_VALUES: usize = 3;
-
-/// The name this tier hears a trait's event by when another mod's offerer raised
-/// it (`trait:Weighs.tipped`): its values are the raising thing's, then the event's.
-fn trait_event_name(name: &str, event: &str) -> String {
-    format!("trait:{name}.{event}")
-}
-
 /// A body a name runs, and what it gives back.
 struct Runs {
     /// The function its code was lowered as.
@@ -238,19 +220,17 @@ pub struct Interp<'c> {
     host: Rc<RefCell<Host>>,
     /// Each body a run may name, by the name.
     entries: BTreeMap<String, Runs>,
-    /// The handlers of each event, by the name a wait knows it by (a raise's
-    /// `core:door.opened`, a fired event's `host:knock`, another mod's raise of a
-    /// trait's event [`trait_event_name`]), in the mod's order.
-    heard: BTreeMap<String, Vec<Hearer>>,
     /// The units this world's carrier carries, on a host of many carriers: only
     /// their handlers hear. None for every unit.
     carried: Option<BTreeSet<usize>>,
-    /// Each event's values, by that name.
+    /// Each event's values, by the name a wait knows it by (a raise's
+    /// `core:door.opened`, a fired event's `host:knock`).
     values: BTreeMap<String, Vec<Ty>>,
     /// The events the mod's code waits for, by that name.
     waited: BTreeSet<String>,
-    /// The persisted vars: each unit's name, the var's, and its key.
-    saved: Vec<(String, String, String)>,
+    /// The persisted vars: each unit's name, the var's, and the keys it is looked for under,
+    /// the first the one it is saved under.
+    saved: Vec<(String, String, Vec<String>)>,
     /// How much of the world's log the runner has read.
     seen: usize,
     /// Each waiting timer's code (`<timer>#body`, by its function id): its unit and
@@ -266,8 +246,15 @@ pub struct Interp<'c> {
     units: &'c [UnitSig],
     /// The mod's index among the mods running together ([`mods`]); 0 alone.
     index: usize,
-    /// The events that cross between it and other mods: none alone.
+    /// What its cells in the ledger and its keys in the store are named by
+    /// ([`Ledger::cell`]); nothing alone.
+    prefix: String,
+    /// The events it tells the host, and the handlers the host runs of them and of
+    /// other mods'.
     crossing: mods::Crossing,
+    /// The router of a mod that runs alone, which hands it its own events; mods
+    /// running together share one ([`mods`]).
+    alone: Option<Router>,
 }
 
 /// The prefix of an upgrade's old field's function, `patina.upgrade.old.<Unit>.<name>`
@@ -328,7 +315,7 @@ fn ledger_op(
     mem: &Memory,
 ) -> Result<Vec<Val>, Trap> {
     use patina_ir::ConservedOp as Op;
-    let spent = |e: super::ledger::Spent| Trap::Wasm(e.to_string());
+    let spent = |e: super::ledger::Refused| Trap::Wasm(e.to_string());
     let var = |unit: &str, var: &str| Ledger::cell(prefix, &format!("{unit}.{var}"));
     let at = |unit: &str| Ledger::cell(prefix, &format!("{unit}.{}", text(mem, args[1], args[2])));
     let taken = |h: Option<u32>| match h {
@@ -391,11 +378,11 @@ fn text(mem: &Memory, p: Val, n: Val) -> String {
 /// the store keeps for it (`bytes`): whether it is there, then its flat values, as
 /// the generic backend's `patina.upgrade.old.<Unit>.<name>` gives them. It is there
 /// when the store keeps a value of that type: a number, a bool or text, its text
-/// put on the heap. Read here from the bytes, apart from the link's own reading.
+/// put on the heap, or an enum, by the name of one of its `cases`. Read here from the bytes, apart from the link's own reading.
 fn old_field(
     bytes: Option<&[u8]>,
     ty: Ty,
-    saved: &str,
+    (saved, cases): (&str, &[String]),
     mem: &mut Memory,
     heap: &mut u32,
 ) -> Result<Vec<Val>, Trap> {
@@ -410,6 +397,15 @@ fn old_field(
     };
     if kept != patina_link::carry::key(saved) || !patina_link::generic::releases::old_readable(ty) {
         return Ok(none());
+    }
+    // An enum is kept by its case's name: its key, then its values, here none.
+    if let Ty::Enum(_) = ty {
+        let key = value.get(..8).and_then(|k| <[u8; 8]>::try_from(k).ok());
+        let case = key.and_then(|k| {
+            let k = u64::from_le_bytes(k);
+            (cases.iter()).position(|c| patina_link::carry::key(c) == k)
+        });
+        return Ok(case.map_or_else(none, |c| vec![Val::I32(1), Val::I32(c as i32)]));
     }
     let Some((u, used)) = varint(value) else {
         return Ok(none());
@@ -459,9 +455,12 @@ impl<'c> Interp<'c> {
     /// keeps a value of a type it doesn't take, keeps its starting value.
     fn load_saved(&mut self) {
         use patina_link::generic::persist;
-        for (unit, var, key) in self.saved.clone() {
-            let kept = store::load(&self.host.borrow().store, &key);
-            let Some(bytes) = kept else { continue };
+        for (unit, var, keys) in self.saved.clone() {
+            let kept = keys.iter().find_map(|key| {
+                let bytes = store::load(&self.host.borrow().store, key)?;
+                Some((key, bytes))
+            });
+            let Some((key, bytes)) = kept else { continue };
             let frame = self.world.m.host.frames[self.world.mod_.unit(&unit)].0;
             let m = &mut self.world.m;
             let at = m.host.alloc_bytes(&mut m.mem, &bytes);
@@ -474,6 +473,11 @@ impl<'c> Interp<'c> {
                 self.host.borrow_mut().fault = Some(format!("`{key}` read from the store: {t:?}"));
             }
         }
+    }
+
+    /// The name the host's store keeps the mod's `key` under.
+    fn kept_as(&self, key: &str) -> String {
+        Ledger::cell(&self.prefix, key)
     }
 
     /// Persisted var `var` of unit `unit`, as its encoder writes it for the store.
@@ -529,7 +533,7 @@ impl<'c> Interp<'c> {
             if u.upgrade.is_none() || now == 0 {
                 continue;
             }
-            let key = patina_link::generic::releases::version_key(u);
+            let key = self.kept_as(&patina_link::generic::releases::version_key(u));
             let kept = store::get(&self.host.borrow().store, &key);
             if kept.is_some_and(|v| v < i64::from(now)) {
                 let body = format!("{}.upgrade", u.name);
@@ -549,6 +553,9 @@ impl<'c> Interp<'c> {
         }));
         let mut me = Interp::on(c, host, 0, "", &Profile::toy());
         me.answer_own_finds(c);
+        let (table, crossing) = mods::events("", c, &c.units, &[]);
+        me.crossing = crossing;
+        me.alone = Router::alone("", table).ok();
         me
     }
 
@@ -680,7 +687,13 @@ impl<'c> Interp<'c> {
         }));
         let (h, prefix) = (host.clone(), prefix.to_string());
         world.m.host.ledger = Some(Box::new(move |op, args, mem| {
-            ledger_op(&mut h.borrow_mut().ledger, &prefix, op, args, mem)
+            let mut h = h.borrow_mut();
+            let r = ledger_op(&mut h.ledger, &prefix, op, args, mem);
+            // What the ledger refuses traps the run, saying why.
+            if let Err(Trap::Wasm(why)) = &r {
+                h.fault = Some(why.clone());
+            }
+            r
         }));
         let h = host.clone();
         world.m.host.on_print = Some(Box::new(move |level, line| {
@@ -702,28 +715,33 @@ impl<'c> Interp<'c> {
         // An upgrade's `old.…`: what the store kept under the var's key, as the
         // generic backend's `patina.upgrade.old.<Unit>.<name>` reads it.
         let h = host.clone();
-        let olds: BTreeMap<String, (Ty, String)> = (c.units.iter())
+        let olds: BTreeMap<String, (Ty, String, Vec<String>)> = (c.units.iter())
             .filter_map(|u| u.upgrade.as_ref().map(|up| (u, up)))
             .flat_map(|(u, up)| {
                 up.old_fields.iter().map(|(name, ty)| {
                     let saved = patina_link::carry::saved_type(*ty, &c.prelude);
-                    (format!("{}.{name}", u.name), (*ty, saved))
+                    let cases = match ty {
+                        Ty::Enum(i) => c.prelude.enums[usize::from(*i)].cases.clone(),
+                        _ => Vec::new(),
+                    };
+                    (format!("{}.{name}", u.name), (*ty, saved, cases))
                 })
             })
             .collect();
+        let prefix = mod_id.clone();
         world.m.host.calls = Some(Box::new(move |name, args, mem, heap| {
             match name.strip_prefix(UPGRADE_OLD) {
                 Some(key) => {
-                    let (ty, saved) = olds.get(key)?;
-                    let bytes = store::load(&h.borrow().store, key);
-                    Some(old_field(bytes.as_deref(), *ty, saved, mem, heap))
+                    let (ty, saved, cases) = olds.get(key)?;
+                    let kept = Ledger::cell(&prefix, key);
+                    let bytes = store::load(&h.borrow().store, &kept);
+                    Some(old_field(bytes.as_deref(), *ty, (saved, cases), mem, heap))
                 }
                 None => find(name, args, mem, heap),
             }
         }));
 
         let mut entries = BTreeMap::new();
-        let mut heard: BTreeMap<String, Vec<Hearer>> = BTreeMap::new();
         let mut values = BTreeMap::new();
         let prelude = &c.prelude;
         for name in prelude.surface.events.keys() {
@@ -768,80 +786,11 @@ impl<'c> Interp<'c> {
                 let tys = e.params.iter().map(|(_, t)| *t).collect();
                 values.insert(patina_sema::raise_name(prelude, &u.name, &e.name), tys);
             }
-            for h in &u.handlers {
-                // A trait's event: heard as each of the mod's own units that offers
-                // the trait raises it, and, from other mods, by its own name.
-                if let Some((owner, ev)) = &h.script
-                    && let Some(name) = patina_sema::items::owner_trait(owner)
-                {
-                    let Some(b) = c.bodies.iter().find(|b| b.qualified == h.qualified) else {
-                        continue;
-                    };
-                    let Some(t) = prelude.trait_named(name) else {
-                        continue;
-                    };
-                    let takes =
-                        b.lowered.function.params.len() - patina_ir::lower::HANDLER_PREFIX.len();
-                    for o in units
-                        .iter()
-                        .filter(|o| o.offers.iter().any(|(x, _)| *x == t))
-                    {
-                        if !o.events.iter().any(|e| e.name == *ev) {
-                            continue;
-                        }
-                        let offer =
-                            patina_link::generic::calls::offer_id(prelude, &mod_id, &o.name);
-                        heard
-                            .entry(patina_sema::raise_name(prelude, &o.name, ev))
-                            .or_default()
-                            .push(Hearer {
-                                body: b.qualified.clone(),
-                                takes: takes.saturating_sub(THING_VALUES),
-                                unit: ci,
-                                thing: (takes > 0).then_some(offer),
-                            });
-                    }
-                    if let Some(e) = prelude.traits[t as usize]
-                        .events
-                        .iter()
-                        .find(|e| e.name == *ev)
-                    {
-                        let mut tys = vec![Ty::Thing(t)];
-                        tys.extend(e.params.iter().map(|(_, ty)| *ty));
-                        let event = trait_event_name(name, ev);
-                        values.insert(event.clone(), tys);
-                        heard.entry(event).or_default().push(Hearer {
-                            body: b.qualified.clone(),
-                            takes,
-                            unit: ci,
-                            thing: None,
-                        });
-                    }
-                    continue;
-                }
-                let event = match &h.script {
-                    Some((unit, event)) => patina_sema::raise_name(prelude, unit, event),
-                    // A handler of an event the host fires.
-                    None if h.every.is_none() && prelude.surface.events.contains_key(&h.event) => {
-                        patina_sema::host_event_name(&h.event)
-                    }
-                    None => continue,
-                };
-                let Some(b) = c.bodies.iter().find(|b| b.qualified == h.qualified) else {
-                    continue;
-                };
-                let takes =
-                    b.lowered.function.params.len() - patina_ir::lower::HANDLER_PREFIX.len();
-                heard.entry(event).or_default().push(Hearer {
-                    body: b.qualified.clone(),
-                    takes,
-                    unit: ci,
-                    thing: None,
-                });
-            }
             for v in u.vars.iter().filter(|v| v.persist) {
-                let key = patina_link::generic::guest::key(u, &v.name);
-                saved.push((u.name.clone(), v.name.clone(), key));
+                let keys = (patina_link::generic::guest::keys(u, v).iter())
+                    .map(|k| Ledger::cell(&mod_id, k))
+                    .collect();
+                saved.push((u.name.clone(), v.name.clone(), keys));
             }
         }
         let waited =
@@ -852,7 +801,6 @@ impl<'c> Interp<'c> {
             world,
             host,
             entries,
-            heard,
             carried: None,
             values,
             waited,
@@ -860,12 +808,23 @@ impl<'c> Interp<'c> {
             seen: 0,
             timers,
             next: Vec::new(),
+            prefix: mod_id,
             kept_at: first_kept(c),
             next_kept: Vec::new(),
             units,
             index,
             crossing: mods::Crossing::default(),
+            alone: None,
         }
+    }
+
+    /// What the mod's code said of its fault, kept for the host to show.
+    fn say_fault(&self, why: String) {
+        let mut h = self.host.borrow_mut();
+        h.fault = Some(match h.several {
+            true => format!("in `{}`, {why}", self.prefix),
+            false => why,
+        });
     }
 
     /// Why body `body` stopped, from the world's trap; a fault the code foresaw is
@@ -879,7 +838,7 @@ impl<'c> Interp<'c> {
                 Some(f) if *line > 0 => format!("{}:{line}: {reason}", f.path),
                 _ => reason.clone(),
             };
-            self.host.borrow_mut().fault = Some(why);
+            self.say_fault(why);
         }
         stop(t, body)
     }
@@ -910,6 +869,18 @@ impl<'c> Interp<'c> {
         };
         for id in mine {
             self.world.cancel(id);
+        }
+    }
+
+    /// `old`'s paused calls taken over ([`World::take_tasks`]). A waiting timer whose
+    /// task was dropped is let go: it runs again (T5).
+    fn take_tasks(&mut self, old: &mut World<'_>) {
+        self.world.take_tasks(old);
+        for (unit, var) in self.timers.values() {
+            let task = self.world.var(unit, var)[0].i64();
+            if !self.world.tasks.iter().any(|t| t.id == task) {
+                self.world.set_var(unit, var, &[Val::I64(0)]);
+            }
         }
     }
 
@@ -961,148 +932,131 @@ impl<'c> Interp<'c> {
         r
     }
 
-    /// After a run or a resume: what it raised heard, its transaction of the ledger
+    /// After a run or a resume: what it raised told to the host, its transaction of the ledger
     /// ended (a run that would lose a stock faults, and keeps nothing), and the
     /// persisted vars saved.
     fn finish(&mut self) -> Result<(), Stop> {
-        self.hear()?;
+        self.tell()?;
         if !transaction::end(&self.host, true) {
             let why = patina_link::generic::transactions::HELD_AT_END;
-            self.host.borrow_mut().fault = Some(why.into());
+            self.say_fault(why.into());
             return Err(Stop::Fault);
         }
-        for (unit, var, key) in self.saved.clone() {
+        for (unit, var, keys) in self.saved.clone() {
+            let key = &keys[0];
             let bytes = self
                 .saved_bytes(&unit, &var)
                 .map_err(|t| Stop::Broken(format!("`{key}` written for the store: {t:?}")))?;
-            store::save(&mut self.host.borrow_mut().store, &key, bytes);
+            store::save(&mut self.host.borrow_mut().store, key, bytes);
         }
         // Beside them, the version they are kept at.
         for (ci, u) in self.units.iter().enumerate() {
             if let Some(&v) = self.kept_at.get(ci).filter(|v| **v > 0) {
-                let key = patina_link::generic::releases::version_key(u);
+                let key = self.kept_as(&patina_link::generic::releases::version_key(u));
                 store::set(&mut self.host.borrow_mut().store, &key, i64::from(v));
             }
         }
         Ok(())
     }
 
-    /// Hear every event raised since the log was last read: each one's handlers,
-    /// in turn, and what they raise after; then the paused calls that wait for it
-    /// are woken by it. What a nested run raised is dropped when the run failed:
-    /// its begin marks the queue's length, its end cuts back to it.
-    fn hear(&mut self) -> Result<(), Stop> {
-        self.hear_from(VecDeque::new())
-    }
-
-    /// [`Interp::hear`], the queue starting with `queue`: each event's name (as
-    /// [`Interp::heard`] keys it), its flat values, and where the log stood when it
-    /// was raised.
-    fn hear_from(&mut self, mut queue: VecDeque<(String, Vec<Val>, usize)>) -> Result<(), Stop> {
+    /// Every event raised since the log was last read told to the host, in order. What
+    /// a nested run raised is dropped when the run failed: its begin marks the queue's
+    /// length, its end cuts back to it.
+    fn tell(&mut self) -> Result<(), Stop> {
+        let mut queue: Vec<(String, Vec<Val>, usize)> = Vec::new();
         let mut marks = Vec::new();
-        loop {
-            let log = &self.world.m.host.log;
-            while self.seen < log.len() {
-                let e = &log[self.seen];
-                let at = self.seen;
-                self.seen += 1;
-                match e.name.as_str() {
-                    "run_begin" => marks.push(queue.len()),
-                    "run_end" => {
-                        let mark = marks.pop().unwrap_or(0);
-                        if e.args.first().is_some_and(|ok| ok.i32() == 0) {
-                            queue.truncate(mark);
-                        }
-                    }
-                    name => {
-                        if let Some((unit, event)) =
-                            name.strip_prefix("emit:").and_then(|n| n.split_once('.'))
-                        {
-                            // The subject first, then the values the event carries.
-                            let args = e.args[1..].to_vec();
-                            let name =
-                                patina_sema::raise_name(&self.world.mod_.prelude, unit, event);
-                            queue.push_back((name, args, at));
-                        }
+        let log = &self.world.m.host.log;
+        while self.seen < log.len() {
+            let e = &log[self.seen];
+            let at = self.seen;
+            self.seen += 1;
+            match e.name.as_str() {
+                "run_begin" => marks.push(queue.len()),
+                "run_end" => {
+                    let mark = marks.pop().unwrap_or(0);
+                    if e.args.first().is_some_and(|ok| ok.i32() == 0) {
+                        queue.truncate(mark);
                     }
                 }
-            }
-            let Some((event, args, at)) = queue.pop_front() else {
-                return Ok(());
-            };
-            let hearers = self.heard.get(&event).cloned().unwrap_or_default();
-            // The world's carrier, which a trait's handlers are given the raising
-            // thing on (the toy's one spot is 0).
-            let handle = self.world.m.host.carrier.unwrap_or(0);
-            let thing = |offer: u64| [Val::I64(handle), Val::I64(handle), Val::I64(offer as i64)];
-            for h in hearers {
-                if self.carried.as_ref().is_none_or(|c| c.contains(&h.unit)) {
-                    let mut given = match h.thing {
-                        Some(offer) => thing(offer).to_vec(),
-                        None => Vec::new(),
-                    };
-                    given.extend_from_slice(&args[..h.takes.min(args.len())]);
-                    self.call(&h.body, &given)?;
-                }
-            }
-            // Told to the host for other mods as a trait's event, as `mods.raise`
-            // tells it: the raising thing's bytes, then the values'.
-            if let Some((offer, ids)) = self.crossing.as_traits.get(&event) {
-                let mut tys = vec![Ty::Thing(0)];
-                tys.extend(self.values.get(&event).cloned().unwrap_or_default());
-                let mut vals = thing(*offer).to_vec();
-                vals.extend(args.iter().cloned());
-                let bytes =
-                    super::values::encode(&tys, &vals, &self.world.m.mem).map_err(Stop::Broken)?;
-                for id in ids {
-                    self.host
-                        .borrow_mut()
-                        .outbox
-                        .send(super::outbox::Sent::Raised {
-                            from: self.index,
-                            event: *id,
-                            handle: handle as u64,
-                            payload: bytes.clone(),
-                        });
-                }
-            }
-            let told = self.crossing.told.get(&event).copied();
-            if self.waited.contains(&event) || told.is_some() {
-                let tys = self.values.get(&event).cloned().unwrap_or_default();
-                let bytes =
-                    super::values::encode(&tys, &args, &self.world.m.mem).map_err(Stop::Broken)?;
-                if self.waited.contains(&event) {
-                    let key = patina_host::fnv1a(event.as_bytes(), patina_host::FNV_OFFSET) as i64;
-                    self.world.deliver(key, at, &bytes);
-                    // Sent for the waits on other carriers, as the generic backend's
-                    // run sends it ([`patina_ir::carrier_event_key`]).
-                    if let Some(h) = self.world.m.host.carrier {
-                        let key = patina_ir::carrier_event_key(h, key) as u64;
-                        let payload = bytes.clone();
-                        let sent = super::outbox::Sent::Answer { key, payload };
-                        self.host.borrow_mut().outbox.send(sent);
+                name => {
+                    if let Some((unit, event)) =
+                        name.strip_prefix("emit:").and_then(|n| n.split_once('.'))
+                    {
+                        // The subject first, then the values the event carries.
+                        let args = e.args[1..].to_vec();
+                        let name = patina_sema::raise_name(&self.world.mod_.prelude, unit, event);
+                        queue.push((name, args, at));
                     }
-                }
-                // Told to the host for other mods, as `mods.raise` tells it: about the
-                // world's carrier, on a host of many (the toy's one spot is 0).
-                if let Some(id) = told {
-                    let handle = self.world.m.host.carrier.map_or(0, |h| h as u64);
-                    // And on its carrier's key, for other mods' waits, as the generic
-                    // backend's run sends it: the id is the hash of their name for it.
-                    let key = patina_ir::carrier_event_key(handle as i64, id as i64) as u64;
-                    let mut host = self.host.borrow_mut();
-                    host.outbox.send(super::outbox::Sent::Raised {
-                        from: self.index,
-                        event: id,
-                        handle,
-                        payload: bytes.clone(),
-                    });
-                    let payload = bytes;
-                    host.outbox
-                        .send(super::outbox::Sent::Answer { key, payload });
                 }
             }
         }
+        for (event, args, at) in queue {
+            self.tell_one(&event, args, at)?;
+        }
+        Ok(())
+    }
+
+    /// One event told to the host, as the built modules' `mods.raise` tells it: about
+    /// the world's carrier, on a host of many (the toy's one spot is 0), its values'
+    /// bytes, for the handlers that hear it. Then the paused calls that wait for it
+    /// are woken by it. `at` is where the log stood when it was raised.
+    fn tell_one(&mut self, event: &str, args: Vec<Val>, at: usize) -> Result<(), Stop> {
+        let handle = self.world.m.host.carrier.unwrap_or(0);
+        let tys = self.values.get(event).cloned().unwrap_or_default();
+        let raised = self.crossing.raised.get(event).copied();
+        let waited = self.waited.contains(event);
+        let mut bytes = Vec::new();
+        if waited || raised.is_some() {
+            bytes = super::values::encode(&tys, &args, &self.world.m.mem).map_err(Stop::Broken)?;
+        }
+        let send = |sent| self.host.borrow_mut().outbox.send(sent);
+        if let Some((id, _)) = raised {
+            send(super::outbox::Sent::Raised {
+                from: self.index,
+                event: id,
+                handle: handle as u64,
+                payload: bytes.clone(),
+            });
+        }
+        if waited {
+            let key = patina_host::fnv1a(event.as_bytes(), patina_host::FNV_OFFSET) as i64;
+            self.world.deliver(key, at, &bytes);
+            // Sent for the waits on other carriers, as the generic backend's run sends
+            // it ([`patina_ir::carrier_event_key`]).
+            if let Some(h) = self.world.m.host.carrier {
+                send(super::outbox::Sent::Answer {
+                    key: patina_ir::carrier_event_key(h, key) as u64,
+                    payload: bytes.clone(),
+                });
+            }
+        }
+        // As a trait's event, for other mods: the raising thing's bytes, then the
+        // values'.
+        if let Some((offer, ids)) = self.crossing.as_traits.get(event) {
+            let mut thing_tys = vec![Ty::Thing(0)];
+            thing_tys.extend(tys);
+            let mut vals = thing(handle, *offer).to_vec();
+            vals.extend(args);
+            let payload = super::values::encode(&thing_tys, &vals, &self.world.m.mem)
+                .map_err(Stop::Broken)?;
+            for id in ids {
+                send(super::outbox::Sent::Raised {
+                    from: self.index,
+                    event: *id,
+                    handle: handle as u64,
+                    payload: payload.clone(),
+                });
+            }
+        }
+        // And on its carrier's key, for other mods' waits: the id is the hash of their
+        // name for it.
+        if let Some((id, true)) = raised {
+            send(super::outbox::Sent::Answer {
+                key: patina_ir::carrier_event_key(handle, id as i64) as u64,
+                payload: bytes,
+            });
+        }
+        Ok(())
     }
 
     /// What the world's mod shares with others ([`mods::Crossing`]): its waits for
@@ -1112,32 +1066,127 @@ impl<'c> Interp<'c> {
         self.world.m.host.mod_waits.clone_from(&crossing.waits);
     }
 
-    /// Another mod's event of id `event`, its values `payload`'s wire bytes, as the
-    /// built modules' `hear` takes it (about the toy's one spot, `_handle` 0): its
-    /// handlers here hear it, in a run of its own. An event the mod doesn't hear
-    /// does nothing.
-    fn hear_foreign(&mut self, event: u64, _handle: u64, payload: &[u8]) -> Result<(), Stop> {
-        let Some((name, tys)) = self.crossing.heard.get(&event).cloned() else {
+    /// The handler of id `handler` run with its event's values, `payload`'s wire bytes,
+    /// as the built modules' `hear` runs it, a run of its own. An id of no handler of
+    /// the mod's, or of a unit the world's carrier doesn't carry, does nothing.
+    fn hear(&mut self, handler: u64, payload: &[u8]) -> Result<(), Stop> {
+        let Some(h) = self.crossing.handlers.get(&handler).cloned() else {
             return Ok(());
         };
+        let carried = (self.carried.as_ref()).is_none_or(|c| c.contains(&h.unit));
         self.transaction(|me| {
-            let vals = super::values::decode(&tys, payload, &mut me.world).map_err(Stop::Broken)?;
-            let at = me.world.log_len();
-            me.hear_from(VecDeque::from([(name, vals, at)]))
+            if !carried {
+                return Ok(());
+            }
+            let vals =
+                super::values::decode(&h.values, payload, &mut me.world).map_err(Stop::Broken)?;
+            let mut given = match h.thing {
+                Some(offer) => thing(me.world.m.host.carrier.unwrap_or(0), offer).to_vec(),
+                None => Vec::new(),
+            };
+            given.extend_from_slice(&vals[..h.takes.min(vals.len())]);
+            me.call(&h.body, &given).map(|_| ())
         })
     }
 
-    /// The host's event `event`, fired with the values `payload` holds: its
-    /// handlers hear it, and the paused calls that wait for it are woken.
-    fn fire_event(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
-        let name = patina_sema::host_event_name(event);
-        let Some(tys) = self.values.get(&name).cloned() else {
-            return Ok(());
+    /// The body named `entry` run, and what it raised told: [`Tier::run`] before
+    /// anything is handed on.
+    fn run_one(&mut self, entry: &str) -> Result<i64, Stop> {
+        let Some(runs) = self.entries.get(entry) else {
+            return Err(Stop::Broken(format!("the mod has no body `{entry}`")));
         };
-        let vals = super::values::decode(&tys, payload, &mut self.world).map_err(Stop::Broken)?;
-        let at = self.world.log_len();
-        self.hear_from(VecDeque::from([(name, vals, at)]))
+        let (body, gives_int) = (runs.body.clone(), runs.gives_int);
+        let out = self.transaction(|me| me.call(&body, &[]))?;
+        Ok(if gives_int { out[0].i64() } else { 0 })
     }
+
+    /// The paused calls due at `now` resumed: [`Tier::resume`] before anything is
+    /// handed on.
+    fn resume_one(&mut self, now: i64) -> Result<(), Stop> {
+        self.transaction(|me| me.pass(now))
+    }
+
+    /// The host's event `event`, fired with the values `payload` holds, told to the
+    /// host for its handlers, and the paused calls that wait for it woken:
+    /// [`Tier::fire`] before anything is handed on.
+    fn fire_one(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
+        let name = patina_sema::host_event_name(event);
+        self.transaction(|me| {
+            let Some(tys) = me.values.get(&name).cloned() else {
+                return Ok(());
+            };
+            let vals = super::values::decode(&tys, payload, &mut me.world).map_err(Stop::Broken)?;
+            let at = me.world.log_len();
+            me.tell_one(&name, vals, at)
+        })
+    }
+
+    /// `f`, a run the toy started of a mod that runs alone, then what it sent handed
+    /// on, each delivery a run of its own, as the mods' runner hands it on
+    /// ([`mods::InterpMods`]).
+    fn alone<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, Stop>) -> Result<T, Stop> {
+        let v = self.marked(f)?;
+        loop {
+            let next = self.host.borrow_mut().outbox.take_next();
+            match next {
+                None => return Ok(v),
+                Some(super::outbox::Sent::Raised { event, payload, .. }) => {
+                    let hearers = (self.alone.as_ref()).map(|r| r.hearers(0, event));
+                    for h in hearers.into_iter().flatten() {
+                        self.deliver(&h.by, |me| me.hear(h.handler, &payload))?;
+                    }
+                }
+                Some(super::outbox::Sent::Answer { key, payload }) => {
+                    if self.world.waits_for_answer(key as i64) {
+                        self.deliver(mods::ANSWER, |me| {
+                            me.world.deliver_answer(key as i64, &payload);
+                            Ok(())
+                        })?;
+                    }
+                }
+            }
+        }
+    }
+
+    /// `f`, a run: what one that faults sent dropped, and its lines marked.
+    fn marked<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, Stop>) -> Result<T, Stop> {
+        let (printed, sent) = {
+            let h = self.host.borrow();
+            (h.lines.len(), h.outbox.len())
+        };
+        let r = f(self);
+        if r.is_err() {
+            let h = &mut *self.host.borrow_mut();
+            h.outbox.truncate(sent);
+            super::mark_undone(&mut h.lines[printed..]);
+        }
+        r
+    }
+
+    /// `f`, the run of `by` something is handed on to. One that faults undoes itself
+    /// alone, the world as it was before, and is kept beside the others.
+    fn deliver(
+        &mut self,
+        by: &str,
+        f: impl FnOnce(&mut Self) -> Result<(), Stop>,
+    ) -> Result<(), Stop> {
+        let before = self.save();
+        let r = self.marked(f);
+        if r != Err(Stop::Fault) {
+            return r;
+        }
+        self.put_back(before);
+        let h = &mut *self.host.borrow_mut();
+        let why = h.fault.take();
+        h.outbox.faulted(by, why);
+        Ok(())
+    }
+}
+
+/// The thing a unit whose offer is `offer` is, on `handle`: its handle, its lasting id
+/// and its offer.
+fn thing(handle: i64, offer: u64) -> [Val; 3] {
+    [Val::I64(handle), Val::I64(handle), Val::I64(offer as i64)]
 }
 
 impl Tier for Interp<'_> {
@@ -1147,20 +1196,15 @@ impl Tier for Interp<'_> {
     }
 
     fn run(&mut self, entry: &str) -> Result<i64, Stop> {
-        let Some(runs) = self.entries.get(entry) else {
-            return Err(Stop::Broken(format!("the mod has no body `{entry}`")));
-        };
-        let (body, gives_int) = (runs.body.clone(), runs.gives_int);
-        let out = self.transaction(|me| me.call(&body, &[]))?;
-        Ok(if gives_int { out[0].i64() } else { 0 })
+        self.alone(|me| me.run_one(entry))
     }
 
     fn resume(&mut self, now: i64) -> Result<(), Stop> {
-        self.transaction(|me| me.pass(now))
+        self.alone(|me| me.resume_one(now))
     }
 
     fn fire(&mut self, event: &str, payload: &[u8]) -> Result<(), Stop> {
-        self.transaction(|me| me.fire_event(event, payload))
+        self.alone(|me| me.fire_one(event, payload))
     }
 
     fn wake(&self) -> i64 {
@@ -1202,7 +1246,7 @@ impl Tier for Interp<'_> {
         }
         fresh.world.m.host.now = self.world.m.host.now;
         swap::carry_vars((self.units, &self.world), (fresh.units, &mut fresh.world))?;
-        fresh.world.take_tasks(&mut self.world);
+        fresh.take_tasks(&mut self.world);
         fresh.next = std::mem::take(&mut self.next);
         fresh.next_kept = std::mem::take(&mut self.next_kept);
         if !fresh.next_kept.is_empty() {
@@ -1255,6 +1299,10 @@ impl Tier for Interp<'_> {
 
     fn take_fault(&mut self) -> Option<String> {
         self.host.borrow_mut().fault.take()
+    }
+
+    fn take_faulted(&mut self) -> Vec<String> {
+        self.host.borrow_mut().outbox.take_faults()
     }
 
     fn store(&self) -> Store {

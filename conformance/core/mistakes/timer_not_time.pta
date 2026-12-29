@@ -1,0 +1,7 @@
+// Timers: `on every` takes a time, or a count of the host's ticks.
+
+actor Lamp {
+    on every "2s" {
+        print("tick")
+    }
+}

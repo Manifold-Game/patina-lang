@@ -1,0 +1,15 @@
+// `k?.destroy()` hands over what `k` holds, as `k.destroy()` does.
+
+sole struct Key {
+    code: int
+}
+
+actor Vault {
+    fn go() {
+        let k: Key? = Key(code: 1)
+        k?.destroy()
+        if let again = k {
+            again.destroy()
+        }
+    }
+}

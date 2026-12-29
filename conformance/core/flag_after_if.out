@@ -1,0 +1,3 @@
+undone: idle walk attack
+undone: stay walk stay
+! fault in Mind.go: scripts/t.pta:32: `+` overflowed: the result doesn't fit in an int

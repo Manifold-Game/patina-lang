@@ -54,6 +54,7 @@ pub mod kind {
     pub const CONSTANT: u8 = 21;
     pub const STRUCT: u8 = 22;
     pub const EVENT: u8 = 23;
+    pub const KEYWORD: u8 = 14;
 }
 
 /// One completion.
@@ -666,6 +667,40 @@ pub fn events(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
                 );
             }
         }
+        // Its own events, which it may hear itself, and each trait's, heard of whatever
+        // offers it. A kind that hears one event alone hears none of them.
+        if own.is_none() && prefix.is_none() {
+            for e in &c.events {
+                out.push(
+                    Item::new(e.name.clone(), kind::EVENT, nav::event_sig(e, &cx))
+                        .doc(nav::member_doc(a, &c.file, e.name_range)),
+                );
+            }
+            for t in &a.prelude.traits {
+                for e in &t.events {
+                    let label = format!("{}.{}", t.name, e.name);
+                    let detail = format!("event of whatever offers `{}`", t.name);
+                    out.push(Item::new(label, kind::EVENT, detail));
+                }
+            }
+        }
+    }
+    // What a handler hears that is no event: its own start, a timer, and the host's own
+    // forms (`tick`).
+    if own.is_none() {
+        let forms = surface.handler_forms.keys().map(String::as_str);
+        let heard = forms.filter(|w| {
+            kind_hears.is_none_or(|h| h.forms.is_empty() || h.forms.iter().any(|f| f == w))
+        });
+        for word in heard {
+            out.push(Item::new(word, kind::KEYWORD, "each tick of the host"));
+        }
+        out.push(Item::new("start", kind::KEYWORD, "once, when it starts"));
+        out.push(Item::new(
+            "every",
+            kind::KEYWORD,
+            "again after each stretch of time: `on every 2s`",
+        ));
     }
     dedupe(out)
 }

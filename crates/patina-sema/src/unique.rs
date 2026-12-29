@@ -40,8 +40,8 @@ use crate::check::CheckCx;
 use crate::diag::Diagnostic;
 use crate::items::UnitSig;
 use crate::thir::{
-    BodyKind, ConservedUse, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId, MapAll,
-    MapOp, Node, Pat, Place, Stmt, Trigger, WaitKind, walk,
+    BinOp, BodyKind, ConservedUse, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId,
+    MapAll, MapOp, Node, Pat, Place, Stmt, Trigger, WaitKind, walk,
 };
 use crate::ty::Ty;
 
@@ -89,7 +89,7 @@ fn walked<'a>(cx: CheckCx<'a>, b: &'a BodyIn<'a>) -> Option<Pass<'a>> {
         cx,
         b,
         flow: Some(Flow::new()),
-        scopes: vec![Vec::new()],
+        scopes: vec![Scope::default()],
         loops: Vec::new(),
         quiet: 0,
         told: BTreeSet::new(),
@@ -98,6 +98,7 @@ fn walked<'a>(cx: CheckCx<'a>, b: &'a BodyIn<'a>) -> Option<Pass<'a>> {
         took: Vec::new(),
         returning: false,
         closure: 0,
+        guard: false,
         closure_took: Vec::new(),
         rolls: Vec::new(),
         spent: Vec::new(),
@@ -117,7 +118,7 @@ fn walked<'a>(cx: CheckCx<'a>, b: &'a BodyIn<'a>) -> Option<Pass<'a>> {
                 value: String::new(),
                 name: None,
                 index: None,
-                of_fn: Some(b.qualified.to_string()),
+                of_fn: Some(reader(b)),
                 list: None,
             }))
         } else {
@@ -173,6 +174,24 @@ fn parts(ty: Ty) -> Vec<Vec<usize>> {
         }
         t if t.is_unique() => vec![Vec::new()],
         _ => Vec::new(),
+    }
+}
+
+/// Whether case `case` of enum type `ty` holds a unique value.
+fn holds_part(ty: Ty, case: u16) -> bool {
+    matches!(ty, Ty::Payload(p) if p.cases.get(usize::from(case))
+        .is_some_and(|(_, fields)| fields.iter().any(|(_, t)| t.is_unique())))
+}
+
+/// A function that only reads what it is given, as an error names it: a struct's, or one
+/// at the top of a file, by its own name.
+fn reader(b: &BodyIn<'_>) -> String {
+    match b.unit.holder {
+        crate::items::Holder::Free => {
+            let name = b.qualified.rsplit('.').next().unwrap_or(b.qualified);
+            format!("`{name}` is a function at the top of a file")
+        }
+        _ => format!("`{}` is a struct's function", b.qualified),
     }
 }
 
@@ -239,6 +258,15 @@ enum Val {
     Look(Rc<Source>),
 }
 
+/// A block's scope.
+#[derive(Default)]
+struct Scope {
+    /// Its locals that have unique parts.
+    locals: Vec<LocalId>,
+    /// The `defer`s reached in it so far, each as written: they run at each way out.
+    defers: Vec<(Rc<[Stmt]>, TextRange)>,
+}
+
 struct Loop {
     range: TextRange,
     /// How many scopes were open outside it.
@@ -252,8 +280,8 @@ struct Pass<'a> {
     b: &'a BodyIn<'a>,
     /// What is held where, here; `None` where no code runs (after a way out).
     flow: Option<Flow>,
-    /// The locals of each open scope that have unique parts.
-    scopes: Vec<Vec<LocalId>>,
+    /// The open scopes, outermost first.
+    scopes: Vec<Scope>,
     loops: Vec<Loop>,
     /// Above 0 while a loop's state is being found: nothing is said.
     quiet: u32,
@@ -268,8 +296,10 @@ struct Pass<'a> {
     took: Vec<((LocalId, Vec<usize>), State)>,
     /// Inside a `return`'s value.
     returning: bool,
-    /// Inside a closure, which computes only.
+    /// Inside a closure, or an arm's `where`, which computes only.
     closure: u32,
+    /// The innermost of those is an arm's `where`.
+    guard: bool,
     /// What a closure handed over (P0725), and where: counted as handed over once
     /// the closure is read, so its mistake is the one said, not that the value is
     /// lost after it.
@@ -493,10 +523,11 @@ impl Pass<'_> {
         if ps.is_empty() {
             return;
         }
-        if let Some(s) = self.scopes.last_mut()
-            && !s.contains(&id)
+        // A `var` given a new value stays in the scope it was declared in.
+        if !self.scopes.iter().any(|s| s.locals.contains(&id))
+            && let Some(s) = self.scopes.last_mut()
         {
-            s.push(id);
+            s.locals.push(id);
         }
         let st = match v {
             Val::Place(src, path, range) => self.moved(src, &path, range, id, at),
@@ -564,7 +595,7 @@ impl Pass<'_> {
     /// reads the roll's count, and the stacks are never given to anyone. What reads
     /// it is named when it is a property (`outer`).
     fn only_read(&mut self, at: TextRange, outer: Option<&Expr>) {
-        if self.closure > 0 {
+        if self.closure > 0 && !self.guard {
             return;
         }
         let what = match self.written(at) {
@@ -616,13 +647,17 @@ impl Pass<'_> {
         };
         if self.closure > 0 {
             let place = self.place_text(id, &path);
+            let what = match self.guard {
+                true => "a `where` only tests",
+                false => "a closure only computes",
+            };
             self.say(
                 5,
                 range,
                 Diagnostic::error(
                     "P0725",
                     range,
-                    format!("a closure only computes: `{place}` can't be handed over in it"),
+                    format!("{what}: `{place}` can't be handed over in it"),
                 ),
             );
             self.closure_took.push((id, path, at));
@@ -649,6 +684,62 @@ impl Pass<'_> {
         }
     }
 
+    /// `v` is changed where it is, `how` (`split`), at `at`: a look can't be. Whether
+    /// it was one.
+    fn changed_look(&mut self, v: &Val, how: &str, at: TextRange) -> bool {
+        let s = match v {
+            Val::Look(s) => s.clone(),
+            Val::Place(id, path, _) => {
+                let mut under = self.under(*id, path).into_iter();
+                match under.find_map(|k| self.get(&k)) {
+                    Some(State::Look(s)) => s,
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+        let what = self.written(at).unwrap_or_else(|| "it".into());
+        let d = if let Some(f) = &s.of_fn {
+            Diagnostic::error(
+                "P0720",
+                at,
+                format!("`{what}` is {how} here, but {f}, which reads what it is given and changes nothing."),
+            )
+            .help("Change it where the value is held, outside that function.")
+        } else {
+            let (m, k, value) = (&s.map, &s.key, &s.value);
+            let (read, out) = match &s.list {
+                Some(read) => (read.clone(), format!("{m}.remove(at: {k})")),
+                None => (format!("{m}[{k}]"), format!("{m}.remove({k})")),
+            };
+            Diagnostic::error(
+                "P0720",
+                at,
+                format!("`{read}` only gives a look at the {value}, but `{what}` is {how} here."),
+            )
+            .help(format!(
+                "A look can be read, not changed. Take the {value} out with `{out}`, change it, and put it back."
+            ))
+        };
+        self.say(0, at, d);
+        true
+    }
+
+    /// P0720: the amount a unit's var keeps, read whole as a value (`eat(v)`,
+    /// `v.merge(w)`): it stays in its var, and `split` takes some of it out.
+    fn whole_conserved(&mut self, var: usize, at: TextRange) {
+        let name = &self.b.unit.vars[var].name;
+        let d = Diagnostic::error(
+            "P0720",
+            at,
+            format!("`{name}` stays in its var: only what `split` takes out of it is handed on."),
+        )
+        .help(format!(
+            "`{name}.split(n)` takes `n` out, and `{name}.split({name}.value)` all of it; `{name}.value` says how much it holds."
+        ));
+        self.say(0, at, d);
+    }
+
     /// a1: a look, or a part of one, handed over.
     fn handed_look(&mut self, s: &Source, place: &str, to: Option<String>, at: TextRange) {
         let point = s.name.unwrap_or(at);
@@ -660,14 +751,14 @@ impl Pass<'_> {
         if let Some(f) = &s.of_fn {
             let message = match &to {
                 Some(w) => format!(
-                    "`{place}` is given to {w} here, but `{f}` is a struct's function, which reads what it is given and changes nothing."
+                    "`{place}` is given to {w} here, but {f}, which reads what it is given and changes nothing."
                 ),
                 None => format!(
-                    "`{place}` is handed over here, but `{f}` is a struct's function, which reads what it is given and changes nothing."
+                    "`{place}` is handed over here, but {f}, which reads what it is given and changes nothing."
                 ),
             };
             let d = Diagnostic::error("P0720", at, message).help(
-                "Hand it on where the value is held, outside the struct's function: a function of what holds it can take it.",
+                "Hand it on where the value is held, outside that function: a function of what holds it can take it.",
             );
             return self.say(0, at, d);
         }
@@ -722,9 +813,12 @@ impl Pass<'_> {
         }
         let place = self.place_text(id, path);
         let at = last_name(range, &self.place_last(id, path));
-        let given = match &g.to {
-            Some(w) => format!("was given to {w} above"),
-            None => "was handed over above".into(),
+        // A `defer` runs last, whatever is written after it.
+        let given = match (&g.to, g.at.start > range.start) {
+            (Some(w), false) => format!("was given to {w} above"),
+            (None, false) => "was handed over above".into(),
+            (Some(w), true) => format!("is given to {w} before this `defer` runs"),
+            (None, true) => "is handed over before this `defer` runs".into(),
         };
         let read = outer.map_or(place.clone(), |e| self.render(e));
         let earlier = self
@@ -818,9 +912,10 @@ impl Pass<'_> {
         if self.flow.is_none() {
             return;
         }
+        self.run_defers(depth);
         let locals: Vec<LocalId> = self.scopes[depth.min(self.scopes.len())..]
             .iter()
-            .flatten()
+            .flat_map(|s| s.locals.iter())
             .copied()
             .collect();
         for id in locals {
@@ -875,11 +970,24 @@ impl Pass<'_> {
         }
     }
 
+    /// What the `defer`s of the scopes from `depth` in do on the way out: the last
+    /// reached first, the innermost scope's before those around it.
+    fn run_defers(&mut self, depth: usize) {
+        let defers: Vec<_> = self.scopes[depth.min(self.scopes.len())..]
+            .iter()
+            .rev()
+            .flat_map(|s| s.defers.iter().rev().cloned())
+            .collect();
+        for (body, range) in defers {
+            self.statements(&body, range);
+        }
+    }
+
     /// The flow without the locals of the scopes from `depth` in.
     fn without_scopes(&self, depth: usize) -> Option<Flow> {
         let mut f = self.flow.clone()?;
-        for id in self.scopes[depth.min(self.scopes.len())..].iter().flatten() {
-            f.retain(|(l, _), _| l != id);
+        for s in &self.scopes[depth.min(self.scopes.len())..] {
+            f.retain(|(l, _), _| !s.locals.contains(l));
         }
         Some(f)
     }
@@ -981,7 +1089,7 @@ impl Pass<'_> {
     /// The statements of a block of code, in a scope of their own, closed at the last
     /// of them (at `at` when there is none).
     fn statements(&mut self, stmts: &[Stmt], at: TextRange) {
-        self.scopes.push(Vec::new());
+        self.scopes.push(Scope::default());
         for s in stmts {
             self.stmt(s);
         }
@@ -1118,18 +1226,21 @@ impl Pass<'_> {
                     {
                         // What it held is gone with the new value.
                         for k in self.under(*id, &[]) {
-                            if let Some(State::Held) = self.get(&k) {
-                                let place = self.place_text(*id, &k.1);
-                                self.say(
-                                    1,
-                                    self.local(*id).range,
-                                    Diagnostic::error(
-                                        "P0706",
-                                        *range,
-                                        format!("`{place}` would vanish here: it's never given to anyone."),
-                                    ),
-                                );
-                            }
+                            let place = self.place_text(*id, &k.1);
+                            let message = match self.get(&k) {
+                                Some(State::Held) => format!(
+                                    "`{place}` would vanish here: it's never given to anyone."
+                                ),
+                                Some(State::Maybe(_)) => format!(
+                                    "`{place}` might vanish here: it's given away on one branch above but not on the other."
+                                ),
+                                _ => continue,
+                            };
+                            self.say(
+                                1,
+                                self.local(*id).range,
+                                Diagnostic::error("P0706", *range, message),
+                            );
                         }
                         self.bind(*id, v, *range);
                     }
@@ -1343,14 +1454,14 @@ impl Pass<'_> {
                     &[],
                 );
             }
-            // What a `defer` runs runs at the block's end: checked here for what it
-            // reads, with nothing it does kept.
+            // What a `defer` runs runs on each way out of its block: followed there
+            // ([`Self::run_defers`]).
             Stmt::Defer { body, range } => {
-                let saved = self.flow.clone();
-                self.quiet += 1;
-                self.statements(body, *range);
-                self.quiet -= 1;
-                self.flow = saved;
+                if self.flow.is_some()
+                    && let Some(s) = self.scopes.last_mut()
+                {
+                    s.defers.push((body.as_slice().into(), *range));
+                }
             }
             Stmt::IfLet {
                 local,
@@ -1362,7 +1473,7 @@ impl Pass<'_> {
             } => {
                 let v = self.value(value);
                 let before = self.flow.clone();
-                self.scopes.push(Vec::new());
+                self.scopes.push(Scope::default());
                 self.bind(*local, v.clone(), value.range);
                 for s in then {
                     self.stmt(s);
@@ -1432,7 +1543,7 @@ impl Pass<'_> {
             breaks: Vec::new(),
             conts: Vec::new(),
         });
-        self.scopes.push(Vec::new());
+        self.scopes.push(Scope::default());
         for (id, v) in names {
             self.bind(*id, v.clone(), range);
         }
@@ -1491,10 +1602,15 @@ impl Pass<'_> {
                     self.read(&made, Some(e));
                     Val::Plain
                 }
+                // One unique part of a value made here: what else it holds is lost.
+                Val::Made(at) if parts(base.ty).iter().any(|p| p.first() != Some(index)) => {
+                    self.only_read(at, Some(e));
+                    Val::Fresh
+                }
                 _ => fresh(e.ty),
             },
             ExprKind::None => Val::Empty,
-            ExprKind::Some(x) => self.value(x),
+            ExprKind::Some(x) | ExprKind::There(x) => self.value(x),
             ExprKind::HostCall {
                 binding,
                 receiver,
@@ -1593,7 +1709,27 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
+            // A task runs later, in runs of its own, or never when it is cancelled
+            // first: nothing holds a unique value until then.
             ExprKind::Start { args, .. } => {
+                for a in args {
+                    if !a.ty.is_unique() {
+                        continue;
+                    }
+                    let what = self
+                        .written(a.range)
+                        .map_or("this value".to_string(), |t| format!("`{t}`"));
+                    self.say(
+                        2,
+                        a.range,
+                        Diagnostic::error(
+                            "P0724",
+                            a.range,
+                            format!("{what} can't be handed to a task: the task runs later, or never if it is cancelled first, and nothing holds it until then."),
+                        )
+                        .help("put it in a map or a var, and let the task take it out"),
+                    );
+                }
                 self.args(args, None);
                 Val::Plain
             }
@@ -1636,6 +1772,7 @@ impl Pass<'_> {
                 match op {
                     // `into.merge(other)` keeps `into`.
                     ConservedUse::Merge => {
+                        self.changed_look(&t, "merged into", target.range);
                         self.read(&t, None);
                         for (v, a) in vals.into_iter().zip(args) {
                             self.take(v, None, a.range);
@@ -1649,9 +1786,11 @@ impl Pass<'_> {
                     }
                     // A split keeps the rest where it was.
                     ConservedUse::Split => {
+                        let look = self.changed_look(&t, "split", target.range);
                         self.read(&t, None);
                         vals.iter().for_each(|v| self.read(v, None));
-                        Val::Fresh
+                        // What a look would have given isn't there to lose.
+                        if look { Val::Plain } else { Val::Fresh }
                     }
                     ConservedUse::Value => {
                         self.read(&t, Some(e));
@@ -1710,7 +1849,18 @@ impl Pass<'_> {
                 let sv = self.value(scrutinee);
                 let taken: Vec<_> = self.took.drain(mark..).collect();
                 let ok = self.flow.clone();
-                let failed = self.given_back(&taken);
+                // A call that can fail gives back what it took; any other value's cases
+                // are what it is, after all it did.
+                let fails = arms.iter().any(|a| matches!(a.pat, Pat::Ok(_)))
+                    || self.failure_cases(scrutinee).is_some();
+                let failed = match fails {
+                    true => self.given_back(&taken),
+                    false => ok.clone(),
+                };
+                let apart = !fails && scrutinee.ty.is_unique();
+                if apart && let Val::Made(at) = sv {
+                    self.unnamed(at, scrutinee.ty, arms);
+                }
                 // `else` is what the arms before it leave: the failures not named
                 // when the success has an arm, the success alone when every failure
                 // is named, and either when neither.
@@ -1736,16 +1886,28 @@ impl Pass<'_> {
                         Pat::Else => otherwise.clone(),
                         Pat::Ok(_) | Pat::Narrowed(_) | Pat::Bind(_) | Pat::None => ok.clone(),
                     };
-                    self.scopes.push(Vec::new());
+                    self.scopes.push(Scope::default());
                     match &arm.pat {
                         Pat::Ok(Some(id)) => self.bind(*id, sv.clone(), scrutinee.range),
                         Pat::Narrowed(Some(id)) | Pat::Bind(Some(id)) => {
                             self.bind(*id, Val::Plain, scrutinee.range)
                         }
-                        Pat::CaseOf { binds, .. } => {
-                            for id in binds.iter().flatten() {
-                                self.bind(*id, Val::Plain, scrutinee.range);
+                        Pat::CaseOf { binds, case } => {
+                            let part = match &sv {
+                                Val::Look(s) => Val::Look(s.clone()),
+                                _ => Val::Fresh,
+                            };
+                            if apart && holds_part(scrutinee.ty, *case) {
+                                self.apart(&sv, scrutinee.ty, *case, binds, scrutinee.range);
+                            } else if apart {
+                                self.emptied(&sv);
                             }
+                            for id in binds.iter().flatten() {
+                                self.bind(*id, part.clone(), scrutinee.range);
+                            }
+                        }
+                        Pat::Case(case) if apart && !holds_part(scrutinee.ty, *case) => {
+                            self.emptied(&sv);
                         }
                         _ => {}
                     }
@@ -1753,6 +1915,9 @@ impl Pass<'_> {
                     // unique is refused where it is written).
                     for s in &arm.binds {
                         self.stmt(s);
+                    }
+                    if let Some(test) = &arm.guard {
+                        self.guard(test);
                     }
                     for s in &arm.stmts {
                         self.stmt(s);
@@ -1783,7 +1948,7 @@ impl Pass<'_> {
                 let c = self.value(cond);
                 self.read(&c, None);
                 let before = self.flow.clone();
-                self.scopes.push(Vec::new());
+                self.scopes.push(Scope::default());
                 for s in then {
                     self.stmt(s);
                 }
@@ -1792,7 +1957,7 @@ impl Pass<'_> {
                 self.close_scope(then_value.range);
                 let a = self.flow.take();
                 self.flow = before;
-                self.scopes.push(Vec::new());
+                self.scopes.push(Scope::default());
                 for s in otherwise {
                     self.stmt(s);
                 }
@@ -1846,7 +2011,7 @@ impl Pass<'_> {
                         let mut out = None;
                         for arm in arms {
                             self.flow = before.clone();
-                            self.scopes.push(Vec::new());
+                            self.scopes.push(Scope::default());
                             for s in &arm.stmts {
                                 self.stmt(s);
                             }
@@ -1941,7 +2106,8 @@ impl Pass<'_> {
                         // A closure computes only: it reads, and hands nothing over.
                         let saved = self.flow.clone();
                         self.closure += 1;
-                        self.scopes.push(Vec::new());
+                        let guard = std::mem::take(&mut self.guard);
+                        self.scopes.push(Scope::default());
                         let item = match (&lv, &look) {
                             (Val::Look(s), _) => Val::Look(s.clone()),
                             (_, Some(l)) => l.clone(),
@@ -1952,14 +2118,9 @@ impl Pass<'_> {
                         self.read(&v, None);
                         self.scopes.pop();
                         self.closure -= 1;
+                        self.guard = guard;
                         self.flow = saved;
-                        for (id, path, at) in std::mem::take(&mut self.closure_took) {
-                            for k in self.under(id, &path) {
-                                if let Some(State::Held) = self.get(&k) {
-                                    self.set(k, State::Given(Gift { at, to: None }));
-                                }
-                            }
-                        }
+                        self.closure_gave();
                     }
                     (None, Some(a)) => {
                         let v = self.value(a);
@@ -1977,20 +2138,62 @@ impl Pass<'_> {
                     _ => Val::Plain,
                 }
             }
+            // `k?.destroy()`: what the chain does with the value there it does with
+            // `k`.
             ExprKind::OptChain { value, local, then } => {
                 let v = self.value(value);
-                self.read(&v, None);
-                self.scopes.push(Vec::new());
-                self.bind(*local, Val::Plain, value.range);
-                let t = self.value(then);
-                self.read(&t, None);
+                self.scopes.push(Scope::default());
+                let whole = match &v {
+                    Val::Look(s) => Val::Look(s.clone()),
+                    _ => Val::Fresh,
+                };
+                let before = self.flow.clone();
+                self.bind(*local, whole, value.range);
+                let mut t = self.value(then);
+                // A unique part of it, given by the chain: the value is taken apart.
+                if let Val::Place(id, path, at) = &t
+                    && id == local
+                    && e.ty.is_unique()
+                {
+                    let (path, at) = (path.clone(), *at);
+                    self.take(Val::Place(*local, path, at), None, e.range);
+                    t = Val::Fresh;
+                } else {
+                    self.read(&t, None);
+                }
+                let leaves = self.under(*local, &[]);
+                let gave = leaves
+                    .iter()
+                    .any(|k| matches!(self.get(k), Some(State::Given(_) | State::Maybe(_))));
+                let left = leaves.iter().any(|k| self.get(k) == Some(State::Held));
                 self.scopes.pop();
-                Val::Plain
+                if let Some(f) = &mut self.flow {
+                    f.retain(|(l, _), _| l != local);
+                }
+                self.flow = merge(before, self.flow.take());
+                if gave {
+                    self.take(v, None, e.range);
+                    if left {
+                        self.only_read(value.range, Some(then));
+                    }
+                } else {
+                    self.read(&v, Some(then));
+                }
+                match t {
+                    Val::Look(_) => t,
+                    _ => fresh(e.ty),
+                }
             }
-            ExprKind::Binary(_, a, b) => {
-                for x in [a, b] {
-                    let v = self.value(x);
-                    self.read(&v, None);
+            ExprKind::Binary(op, a, b) => {
+                let v = self.value(a);
+                self.read(&v, None);
+                // The right side of `&&` and `||` runs only when the left doesn't
+                // settle it.
+                let settled = matches!(op, BinOp::And | BinOp::Or).then(|| self.flow.clone());
+                let v = self.value(b);
+                self.read(&v, None);
+                if let Some(settled) = settled {
+                    self.flow = merge(settled, self.flow.take());
                 }
                 Val::Plain
             }
@@ -2176,7 +2379,7 @@ impl Pass<'_> {
                     let v = self.value(a);
                     self.consume(v, a.ty, a.range);
                 }
-                Val::Plain
+                fresh(e.ty)
             }
             ExprKind::Interp(parts) => {
                 for p in parts {
@@ -2210,6 +2413,10 @@ impl Pass<'_> {
                         self.read(&v, None);
                     }
                 }
+                Val::Plain
+            }
+            ExprKind::Var(i) if matches!(e.ty, Ty::Conserved(_)) => {
+                self.whole_conserved(*i, e.range);
                 Val::Plain
             }
             ExprKind::Int(_)
@@ -2254,6 +2461,83 @@ impl Pass<'_> {
             of_fn: None,
             list: Some(read),
         }))
+    }
+
+    /// A match takes value `v`, of enum type `ty`, apart as its case `case`: `v` is
+    /// given, and each unique value in the case is the arm's to hand on, by the name
+    /// `binds` gives it. One with no name would vanish.
+    fn apart(&mut self, v: &Val, ty: Ty, case: u16, binds: &[Option<LocalId>], at: TextRange) {
+        if matches!(v, Val::Look(_)) {
+            return;
+        }
+        let Ty::Payload(p) = ty else { return };
+        let (name, fields) = &p.cases[usize::from(case)];
+        for (i, (field, t)) in fields.iter().enumerate() {
+            if t.is_unique() && binds.get(i).copied().flatten().is_none() {
+                self.say(
+                    2,
+                    at,
+                    Diagnostic::error(
+                        "P0706",
+                        at,
+                        format!("the `{field}` of `.{name}` would vanish here: its arm gives it no name."),
+                    )
+                    .help("name it in the arm, and hand it on"),
+                );
+            }
+        }
+        self.take(v.clone(), Some("the match's arm".into()), at);
+    }
+
+    /// A value of enum type `ty` made at `at` and matched at once: P0706 when an arm
+    /// takes a case that holds something unique without taking it apart.
+    fn unnamed(&mut self, at: TextRange, ty: Ty, arms: &[crate::thir::Arm]) {
+        let Ty::Payload(p) = ty else { return };
+        let holds = |c: &u16| holds_part(ty, *c);
+        let mut named = BTreeSet::new();
+        let mut lost = false;
+        for a in arms {
+            match a.pat {
+                Pat::CaseOf { case, .. } if a.guard.is_none() => {
+                    named.insert(case);
+                }
+                Pat::Case(case) => {
+                    lost |= holds(&case);
+                    named.insert(case);
+                }
+                Pat::Else | Pat::Bind(_) => {
+                    lost |= (0..p.cases.len() as u16).any(|c| holds(&c) && !named.contains(&c));
+                }
+                _ => {}
+            }
+        }
+        if lost {
+            self.only_read(at, None);
+        }
+    }
+
+    /// What a closure or a `where` handed over, which it may not (P0725), counted as
+    /// handed over.
+    fn closure_gave(&mut self) {
+        for (id, path, at) in std::mem::take(&mut self.closure_took) {
+            for k in self.under(id, &path) {
+                if let Some(State::Held) = self.get(&k) {
+                    self.set(k, State::Given(Gift { at, to: None }));
+                }
+            }
+        }
+    }
+
+    /// An arm's `where`: it reads what it tests, and hands nothing over, since the
+    /// arms after it are tried with everything still there.
+    fn guard(&mut self, test: &Expr) {
+        self.closure += 1;
+        let before = std::mem::replace(&mut self.guard, true);
+        let v = self.value(test);
+        self.read(&v, None);
+        self.guard = before;
+        self.closure -= 1;
+        self.closure_gave();
     }
 
     /// A call's arguments: a unique one is taken (a mod's function takes what it is

@@ -280,7 +280,12 @@ A `match` on an enum names every case, or has `else` ([Statements](statements.md
 A trait lists functions, each a signature or with a default body, and no state. Structs
 and units offer it with `: Trait`, and must have each function it promises with exactly
 its parameters and result, unless the trait gives a default (P0425, P0426). A default
-uses only the trait's own functions (P0435). Trait functions can't wait (P0818).
+uses only the trait's own functions, what it is given, and values written out or worked
+out from those: an enum's case, a struct built there, `max(a, b)` (P0435). Trait functions
+can't wait (P0818).
+
+A trait function's parameter may have a default (`fn grow(by: int = 1)`), which a call
+through the trait that leaves it out gives, whatever the offerer's own function says.
 
 A trait function that may change what its offerer holds is marked `acts`, in the trait
 and in each type that offers it (`fn freeze(duration: time) acts`); every other one

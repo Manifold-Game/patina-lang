@@ -5,6 +5,21 @@ use std::collections::BTreeMap;
 
 use super::CallTable;
 
+/// How many spare instances of one mod a host may be asked for
+/// ([`Router::enter_routed`]): how deep structs' functions may call each other through
+/// other mods.
+pub const SPARES: usize = 8;
+
+/// A handler an event is handed to ([`Router::hearers`]): its mod's index, the id the
+/// mod's `hear` is given to run it, and its name, for a message (`Bell.door.opened`,
+/// after its mod's id when several run: `bells::Bell.door.opened`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hearer {
+    pub module: usize,
+    pub handler: u64,
+    pub by: String,
+}
+
 /// What a host keeps to route calls between the mods it runs: each mod's
 /// [`CallTable`], in the order they were loaded, and the runs in progress, outermost
 /// first, each a mod and the handle it is about. A host:
@@ -20,8 +35,10 @@ use super::CallTable;
 ///    [`Router::leave`]; `guest.mods.loaded` by [`Router::loaded`]; and
 ///    `guest.mods.things` by [`Router::offers`];
 /// 4. keeps what a run tells through `guest.mods.raise` until the run that started
-///    it all returns, then hands each event to the `hear` export of every mod
-///    [`Router::hearers`] names, each a run of its own, in turn.
+///    it all returns, then hands each event to the `hear` export of every handler
+///    [`Router::hearers`] names, the raising mod's own among them, each a run of its
+///    own, in turn. One that faults undoes its own run alone, and the rest still
+///    hear.
 ///
 /// **Handles.** A host of singletons runs one copy of each mod, so a mod is running
 /// or not, whatever handle a call names ([`Router::new`]). A host that keeps a copy
@@ -29,6 +46,11 @@ use super::CallTable;
 /// once: a call onto another carrier's unit of the mod that is running is a run of
 /// its own on that handle, and only a call back into a mod and handle already
 /// running is refused ([`Router::by_handle`]).
+///
+/// **Spare instances.** A mod that is running can't be called back into, but a struct's
+/// function holds nothing of its mod's: [`Router::enter_routed`] says which spare
+/// instance of the mod runs it. A host that makes none [`Router::enter`]s every call, and
+/// a mod's own struct it handed to another mod can't be asked anything there.
 #[derive(Clone, Debug, Default)]
 pub struct Router {
     mods: Vec<(String, CallTable)>,
@@ -188,14 +210,30 @@ impl Router {
         Ok(())
     }
 
-    /// Every mod that hears event `event` ([`super::event_id`]), in the order the
-    /// mods were loaded: where the host hands an event a run told it
-    /// (`guest.mods.raise`).
-    pub fn hearers(&self, event: u64) -> Vec<usize> {
-        (self.mods.iter().enumerate())
-            .filter(|(_, (_, t))| t.hears.iter().any(|h| h.event == event))
-            .map(|(i, _)| i)
-            .collect()
+    /// Every handler that hears event `event`, told by a run of mod `from`
+    /// (`guest.mods.raise`): where the host hands it. The raising mod's own come first,
+    /// then the other mods' in the order they were loaded, each mod's in the order it
+    /// declares them.
+    pub fn hearers(&self, from: usize, event: u64) -> Vec<Hearer> {
+        let several = self.mods.len() > 1;
+        let hearer = |module: usize, handler: u64, by: &str| Hearer {
+            module,
+            handler,
+            by: match several {
+                true => format!("{}::{by}", self.mods[module].0),
+                false => by.to_string(),
+            },
+        };
+        let own = (self.mods.get(from).into_iter())
+            .flat_map(|(_, t)| &t.hears_own)
+            .filter(|h| h.event == event)
+            .map(|h| hearer(from, h.handler, &h.by));
+        let others = (self.mods.iter().enumerate())
+            .filter(|(m, _)| *m != from)
+            .flat_map(|(m, (_, t))| t.hears.iter().map(move |h| (m, h)))
+            .filter(|(_, h)| h.event == event)
+            .map(|(m, h)| hearer(m, h.handler, &h.by));
+        own.chain(others).collect()
     }
 
     /// Mod `id`'s index, when it is loaded.
@@ -222,6 +260,7 @@ impl Router {
             receiver: Vec::new(),
             skip: 0,
             not_served: false,
+            of_value: false,
         };
         if let Some(m) = self.mods.iter().position(|(_, t)| t.serves.iter().any(is)) {
             return Ok(to(m));
@@ -262,6 +301,7 @@ impl Router {
             receiver: thing.into_bytes(),
             skip: 0,
             not_served: self.running.last().is_some_and(|&(m, _)| m == module),
+            of_value: false,
         })
     }
 
@@ -283,6 +323,7 @@ impl Router {
                 receiver: Vec::new(),
                 skip: 0,
                 not_served: false,
+                of_value: true,
             });
         }
         // The traits the struct offers, and the mod that serves one's default of the
@@ -324,6 +365,7 @@ impl Router {
             receiver: value.into_bytes(),
             skip,
             not_served: self.running.last().is_some_and(|&(m, _)| m == module),
+            of_value: true,
         })
     }
 
@@ -362,6 +404,30 @@ impl Router {
         Ok(())
     }
 
+    /// The run a routed call starts, about `handle`: which instance of its mod runs it, 0
+    /// for the mod's own, whose state it is, and `n` for the `n`th spare one. Only a call
+    /// of a value's function ([`Routed::of_value`]) runs on a spare, when its mod is
+    /// running already (it handed its own struct to the mod that calls it); any other is
+    /// refused then, as [`Router::enter`] refuses it. A spare has no state to keep: the
+    /// host keeps nothing its run saved, and [`Router::leave`]s it as any.
+    pub fn enter_routed(&mut self, to: &Routed, handle: u64) -> Result<usize, String> {
+        let n = (self.running.iter())
+            .filter(|(m, _)| *m == to.module)
+            .count();
+        if !to.of_value || n == 0 {
+            self.enter(to.module, handle)?;
+            return Ok(0);
+        }
+        if n > SPARES {
+            return Err(format!(
+                "structs' functions of `{}` call each other more than {SPARES} deep through other mods",
+                self.mods[to.module].0
+            ));
+        }
+        self.running.push((to.module, handle));
+        Ok(n)
+    }
+
     /// How many runs are in progress: the depth a call the host answers now runs at,
     /// which picks the instance of a pool it runs on.
     pub fn depth(&self) -> usize {
@@ -382,6 +448,15 @@ impl Router {
     /// Every run ends: after a trap, which ends the runs it unwound.
     pub fn clear(&mut self) {
         self.running.clear();
+    }
+
+    /// What mod `m` said of a fault of its code (its file and line, then why), with the
+    /// mod named when there are others: each has a `scripts/main.pta`.
+    pub fn said_by(&self, m: usize, said: String) -> String {
+        match self.mods.get(m) {
+            Some((id, _)) if self.mods.len() > 1 => format!("in `{id}`, {said}"),
+            _ => said,
+        }
     }
 
     /// The mods, by index: each one's id.
@@ -411,6 +486,10 @@ pub struct Routed {
     /// back into: the host answers [`super::NOT_SERVED`] (a failure of no bytes),
     /// enters nothing, and the caller runs its default itself.
     pub not_served: bool,
+    /// The function is a struct's, or a trait's default for a value: it reads its value
+    /// and nothing of its mod's, so a spare instance of the mod can run it while the mod
+    /// is running ([`Router::enter_routed`]).
+    pub of_value: bool,
 }
 
 impl Routed {
