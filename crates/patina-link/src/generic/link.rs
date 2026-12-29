@@ -159,7 +159,9 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
     m.functions.push(made);
     m.functions.push(frames::new_fn());
     m.functions.extend(undo::frame_saves(&layouts));
-    m.functions.push(patina_ir::maps::share_frames(&layouts));
+    if scan::module_calls(&m, patina_ir::SHARE_FRAMES) {
+        m.functions.push(patina_ir::maps::share_frames(&layouts));
+    }
     // What code calls of other mods and of traits, and what serves other mods'
     // calls: before the entries of other carriers' units, which a call through a
     // trait onto the mod's own unit calls on a host of instances. On one that also

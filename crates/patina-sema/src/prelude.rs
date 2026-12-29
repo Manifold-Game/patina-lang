@@ -2698,8 +2698,15 @@ pub fn declare_types_from(
             let named = named.collect();
             (name.map(|n| n.text.clone()).unwrap_or_default(), named)
         };
-        let left: std::collections::BTreeMap<String, Vec<String>> =
+        let mut left: std::collections::BTreeMap<String, Vec<String>> =
             pending.iter().map(names_of).collect();
+        // An alias holds what it names: a struct may hold itself through one.
+        for (alias, (_, t)) in &alias_types {
+            let mut leaves = Vec::new();
+            leaf_types(Some(*t), &mut leaves);
+            let named = leaves.iter().filter_map(|t| Some(t.name()?.text.clone()));
+            left.entry(alias.clone()).or_insert_with(|| named.collect());
+        }
         // Whether `from`, which is left too, holds `to` by what it holds.
         let holds = |from: &str, to: &str| {
             let mut seen: Vec<&str> = vec![from];
@@ -2744,6 +2751,9 @@ pub fn declare_types_from(
             };
             for t in types.iter().copied() {
                 let whole = t;
+                if held(whole) {
+                    continue;
+                }
                 // What a list holds is what is looked for: `[Quest]` waits on `Quest`.
                 let mut t = t;
                 let mut lists = 0;
@@ -2752,7 +2762,7 @@ pub fn declare_types_from(
                     lists += 1;
                 }
                 // A map a struct's field holds, where it is what can't be held.
-                if let Some(m) = t.filter(|t| t.is_map() && is_struct && !held(whole)) {
+                if let Some(m) = t.filter(|t| t.is_map() && is_struct) {
                     diags.push((
                     file.to_string(),
                     Diagnostic::error(
@@ -2791,6 +2801,20 @@ pub fn declare_types_from(
                 // A type alias: where what it names is wrong, that is said at the alias;
                 // where it isn't, this can't hold what the alias spells out.
                 if let Some(at) = t.and_then(|t| alias_named(prelude, &alias_types, file, t)) {
+                    if holds(&n.text, &owner) {
+                        diags.push((
+                            file.to_string(),
+                            Diagnostic::error(
+                                "P0201",
+                                n.range,
+                                format!(
+                                    "`{owner}` can't hold itself, and the `{}` in it holds one",
+                                    n.text
+                                ),
+                            ),
+                        ));
+                        break;
+                    }
                     if alias_broken(prelude, &alias_types, at, 0) {
                         continue;
                     }
@@ -3389,10 +3413,21 @@ fn private_on_surfaces<'a>(
         let mut named: Vec<Named<'_>> = Vec::new();
         let text = |n: Option<&patina_syntax::SyntaxToken>| n.map(|n| n.text.clone());
         for s in sf.structs().filter(|s| s.is_pub()) {
-            named.push((
-                text(s.name()).unwrap_or_default(),
-                s.fields().map(|f| f.ty()).collect(),
-            ));
+            // The host's data script type is a type of a struct's field alone, so no
+            // signature's reading knows it; what else the field names is read as ever.
+            let mut held = Vec::new();
+            for t in s.fields().map(|f| f.ty()) {
+                let mut leaves = Vec::new();
+                leaf_types(t, &mut leaves);
+                let scripts = leaves.len();
+                leaves.retain(|t| !t.name().is_some_and(|n| prelude.is_script_type(&n.text)));
+                if leaves.len() == scripts {
+                    held.push(t);
+                } else {
+                    held.extend(leaves.into_iter().map(Some));
+                }
+            }
+            named.push((text(s.name()).unwrap_or_default(), held));
         }
         for e in sf.enums().filter(|e| e.is_pub()) {
             let carried = e

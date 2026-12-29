@@ -856,3 +856,60 @@ fn an_interface_that_doesnt_read_is_said_in_its_file() {
     assert_eq!(first.code, "P0101", "{first:?}");
     assert_eq!(first.file, "deps/chimes.pta");
 }
+
+/// A `pub` struct's field of the host's data script type is a function its data names:
+/// a dependent reads the surface that holds one, a list of them too.
+#[test]
+fn a_surfaces_struct_holds_the_hosts_data_script_type() {
+    let host = || -> Arc<dyn HostBackend> {
+        let json = patina_toy::HOST_JSON.replace(
+            "\"handles\": { \"Spot\": \"carrier\" },",
+            "\"handles\": { \"Spot\": \"carrier\" }, \"script\": { \"name\": \"Rule\", \"takes\": \"Spot\" },",
+        );
+        assert_ne!(json, patina_toy::HOST_JSON);
+        let wit = patina_host::WitSources {
+            packages: vec![(
+                "toy".into(),
+                vec![("toy/toy.wit".into(), patina_toy::WIT.into())],
+            )],
+        };
+        let bundle = patina_host::HostBundle::from_texts(&json, None, None, wit).unwrap();
+        let prelude = ToyHost.prelude_source();
+        let made = patina_link::generic::GenericBackend::new("toy", bundle, prelude);
+        Arc::new(made.unwrap())
+    };
+    let pack = "pub struct Check {
+    ready: Rule
+    n: int
+}
+
+pub actor Belt {
+    pub fn n(c: Check) -> int => c.n
+}
+";
+    let mut db = Db::new(host());
+    db.set_file("scripts/belts.pta", pack.to_string());
+    let built = db.check("belts", &ShapeLedger::default());
+    assert!(!built.diagnostics.iter().any(|d| d.is_error()));
+    let belts = db.interface("belts");
+    let door = "actor Door {
+    var n = 0
+}
+";
+    let mut db = Db::new(host());
+    db.set_interfaces(vec![belts]);
+    db.set_file("scripts/door.pta", door.to_string());
+    let built = db.check("door", &ShapeLedger::default());
+    let said: Vec<_> = built.diagnostics.iter().map(|d| &d.message).collect();
+    assert!(said.is_empty(), "{said:?}");
+    // What else such a struct names is still read, and is what is wrong with it.
+    let odd = "pub struct Check {
+    ready: Rule
+    n: Missing
+}
+";
+    assert_eq!(
+        dependent_on(host(), odd, door),
+        ["P0201 there is no type `Missing`"]
+    );
+}
