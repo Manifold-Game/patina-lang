@@ -382,4 +382,10 @@ fn a_types_one_mistake_is_one_error() {
             "P0201 `T` can't hold itself, and the `S` in it holds one"
         ]
     );
+    // One that holds itself through an alias says that too.
+    let script = "type Chain = Link\nstruct Link { next: Chain?, n: int }\n";
+    assert_eq!(
+        lines(script),
+        ["P0201 `Link` can't hold itself, and the `Chain` in it holds one"]
+    );
 }
