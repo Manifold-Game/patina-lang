@@ -171,7 +171,8 @@ runtime with the canonical ABI's glue), answer its imports, and call `run`:
    is due;
 3. whenever the host wants a value, `run("<Unit>.<fn>")` for a function.
 
-What a run raises is heard inside the same `run`, after its body. A run that faults
+What a run raises is told to the host, which runs each handler of it after that run,
+in a run of its own ([Events](#events)). A run that faults
 traps: under wasmtime, make a fresh instance before the next run; no state is lost,
 since it is kept where the next sections say.
 
@@ -344,7 +345,7 @@ scripts that need it, and the link says why.
 | `tasks` | `{ "resume", "wake", "rate", "cancel", "signals"? }` | how paused calls are resumed ([Paused calls](#paused-calls)), and how an answer reaches a paused call of another mod's function ([Waiting calls between mods](#waiting-calls-between-mods)) |
 | `snapshot` | `{ "save": export, "load": export }` | the exports a host of singletons saves and loads a mod's whole state through |
 | `fire` | an export | the export the host fires its own events through ([Events the host fires](#events-the-host-fires)) |
-| `mods` | `{ "call", "serve", "loaded"?, "things"?, "near"?, "raise"?, "hear"? }` | how mods loaded together call each other, find what offers a trait, ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)), and hear each other's events ([Events between mods](#events-between-mods)) |
+| `mods` | `{ "call", "serve", "loaded"?, "things"?, "near"?, "raise"?, "hear"? }` | how mods loaded together call each other, find what offers a trait, ask which mods are loaded ([Calls on a data-only host](#calls-on-a-data-only-host)), and how a mod's events reach their handlers, its own and other mods' ([Events](#events)) |
 
 ## The surface profile
 
@@ -602,8 +603,8 @@ interface transactions {
 }
 ```
 
-Every run is a transaction: `begin` comes before its code, and `end(true)` after the
-handlers of what it raised, before its vars are kept. Each call that can fail is one
+Every run is a transaction: `begin` comes before its code, and `end(true)` after it
+has told what it raised, before its vars are kept. Each call that can fail is one
 inside it, ended with whether it failed, and so is a call another mod serves. A
 transaction undone is the host's to put back:
 
@@ -752,10 +753,13 @@ let payload = Payload::new().int(2).string("ada").into_bytes();
 guest.call_fire(&mut store, "knock", &payload)?;
 ```
 
-A fire is a run: the event's handlers run, in the mod's order, then what they raised;
-the paused calls that wait for it wake, and the module tells `wake(0)` when that made
+A fire is a run. It runs no handler itself: it tells the event back through
+`guest.mods.raise`, and the host runs each handler through `hear`, as any event's
+([Events](#events)). The paused calls that wait for it wake, and the module tells
+`wake(0)` when that made
 one due. A name the host declares no event of does nothing. A profile that declares
-events names `guest.fire`, and the host loads only when the export has that shape.
+events names `guest.fire`, `guest.mods.raise` and `guest.mods.hear`, and the host loads
+only when the exports have those shapes.
 
 ## Memory, faults and runaway code
 
@@ -1018,26 +1022,43 @@ table lists each trait its units offer, `pub` or not, and `things` answers a mod
 `world.all(Trait)` from the tables, its own included. A find by a trait without `pub`
 names a key only its own mod has, so it finds that mod's units alone.
 
-### Events between mods
+### Events
 
-A `pub` event of a `pub` unit is heard by the mods that depend on its mod
-(`on vault.paid(amount: int)`) when the host carries it, which `guest.mods` declares:
+A module runs no handler inside the run that raised the event. It tells the host, and
+the host runs each handler after that run, whoever raised it: the mod itself, the host
+(`fire`) or another mod. `guest.mods` declares the two functions:
 
 | Field | WIT | Means |
 |---|---|---|
-| `raise` | an import, `func(event: u64, handle: u64, payload: list<u8>)` | an event this mod's run raised, for other mods: its id, the handle it is about, its values |
-| `hear` | an export of the same shape | another mod's event, handed to this one |
+| `raise` | an import, `func(event: u64, handle: u64, payload: list<u8>)` | an event this mod's run raised: its id, the handle it is about, its values |
+| `hear` | an export, `func(handler: u64, handle: u64, payload: list<u8>)` | run one handler of an event, by the handler's id, with the event's values |
 
-An event's id is the FNV-1a hash of `<mod>::<Unit>.<event>`; its values are
+A `pub` event of a `pub` unit is also heard by the mods that depend on its mod
+(`on vault.paid(amount: int)`). An event's id is the FNV-1a hash of
+`<mod>::<Unit>.<event>`; its values are
 [`patina-wire 1`](reference/value-encoding.md) bytes. A mod's call table lists the
-events it tells and those it hears, each with the hash of its spelled shape, so the
-router refuses a hearer built against another shape of the event
-(`Router::register`) and knows who hears what (`Router::hearers`). The raising mod's
-own handlers hear the event inside its run; the host keeps what a run raised until the
-outermost run ends, then hands each event, in the order raised, to the `hear` of every
-other mod that hears it, each a run of its own; what those runs raise joins the back of
-the queue. What an undone transaction raised is dropped with it. Without `raise` and
-`hear`, a handler of another mod's event is refused at the event (P0984).
+events it tells other mods, the handlers of its own events (`hear-own`) and those of
+others' (`hear`), each with the handler's id and name. The router refuses a hearer built
+against another shape of the event (`Router::register`), and
+`Router::hearers(from, event)` answers who hears what mod `from` raised: the mod, the
+handler's id and its name (`by`), in the order to run them. The raising mod's own
+handlers come first, then the other mods' in the order they were loaded.
+
+The host's part, once the outermost run has ended:
+
+1. Take each event in the order it was raised. For each of its hearers, call that mod's
+   `hear(handler, handle, payload)`. Each call is a run of its own.
+2. What those runs raise joins the back of the queue.
+3. When a handler faults, undo that run alone and drop what it raised. The run that
+   raised the event is kept, and the other handlers still run. Report the fault under
+   the handler's name. A wasmtime component can't be entered again after a trap, so
+   make a fresh instance before going on.
+4. What an undone transaction raised is dropped with it.
+5. Bound the queue. Two handlers that raise each other's events never end, and since
+   each is a run of its own, no run's fuel stops them. The toy stops after 100,000
+   deliveries, which is a fault.
+
+Without `raise` and `hear`, a handler of any event is refused at the event (P0984).
 
 A **trait's event** (`on Weighs.tipped(w, by: int)`) crosses the same way, by the trait
 rather than the unit. A unit that offers a `pub` trait (or a dependency's) and raises
@@ -1048,9 +1069,9 @@ handle and its offer) before the event's values. A mod that hears the event thro
 trait hears it by that id, whichever mod raised it, and depends only on the trait's
 mod. Its table writes these as `raise-trait` and `hear-trait` lines; the router checks
 nothing of who raises one, since a raise of another shape of the trait has another id.
-Within a mod, the raise reaches the mod's own handlers of it through the trait inside
-its run, the thing made from the run's handle and the unit's offer, and the host
-hands it to every *other* mod that hears it, as any event.
+The mod's own handlers of it through the trait hear the unit's own event instead, the
+thing made from the run's handle and the unit's offer, and the host hands the trait's
+id to every *other* mod that hears it, as any event.
 
 A mod may also **wait** for a dependency's event (`wait vault.paid`, or `wait
 d.Vault.paid` on an entity value) when the host carries answers between runs too
@@ -1166,7 +1187,7 @@ script that checks links:
   distance without `guest.mods.near` (P0989);
 - leave a dependency's trait's function to its default in a struct without
   `guest.mods.call-struct` (P0984);
-- hear another mod's event without `guest.mods.raise` and `hear` (P0984), or call a
+- hear any event without `guest.mods.raise` and `hear` (P0984), or call a
   function of another mod that waits without `guest.tasks.signals` (P0980);
 - draw random numbers without `guest.random` (P0982), or keep conserved amounts without
   `guest.ledger` (P0983);

@@ -9,17 +9,24 @@ use patina_link::generic::GenericBackend;
 use patina_sema::limits::ModEventWaits;
 use patina_toy::ToyHost;
 
-/// The toy's `guest.mods` lines that carry events between mods.
+/// The toy's `guest.mods` lines that carry events to their handlers.
 pub const EVENT_LINES: &str =
     ",\n      \"raise\": \"toy:host/mods#raise\",\n      \"hear\": \"hear\"";
+
+/// The toy's `surface.events`: the events it fires, which a host that carries none to
+/// their handlers can't declare.
+pub const FIRED_LINES: &str = "    \"events\": {\n      \"knock\": {\n        \"values\": [\n          { \"name\": \"times\", \"type\": \"int\" },\n          { \"name\": \"who\", \"type\": \"string\" }\n        ]\n      }\n    },\n";
 
 /// The toy's `guest.tasks` line that carries answers to paused calls between runs.
 pub const SIGNAL_LINES: &str = ",\n      \"signals\": { \"send\": \"toy:host/tasks#send\", \"listen\": \"toy:host/tasks#listen\", \"deliver\": \"deliver\" }";
 
-/// The toy's backend, its `host.json` less `lines`, which it must hold.
-pub fn toy_without(lines: &str) -> Arc<dyn HostBackend> {
-    let json = patina_toy::HOST_JSON.replace(lines, "");
-    assert_ne!(json, patina_toy::HOST_JSON, "the toy declares {lines}");
+/// The toy's backend, its `host.json` less each of `without`, which it must hold.
+pub fn toy_without(without: &[&str]) -> Arc<dyn HostBackend> {
+    let mut json = patina_toy::HOST_JSON.to_string();
+    for lines in without {
+        assert!(json.contains(lines), "the toy declares {lines}");
+        json = json.replace(lines, "");
+    }
     let wit = WitSources {
         packages: vec![(
             "toy".into(),

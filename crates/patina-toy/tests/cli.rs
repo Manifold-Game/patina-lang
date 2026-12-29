@@ -412,6 +412,24 @@ fn a_run_past_the_hosts_limits_says_which() {
     }
 }
 
+/// Two handlers that raise each other's events never end, though each run of theirs
+/// does: the toy stops handing them on, and what they did is kept.
+#[test]
+fn events_that_raise_each_other_without_end_are_stopped() {
+    let dir = project(
+        "endless",
+        "actor A {\n    saved var hit = false\n    event ping\n    event pong\n    on start { emit ping }\n    \
+         on ping {\n        hit = true\n        emit pong\n    }\n    on pong { emit ping }\n}\n",
+    );
+    let (code, out, err) = toy(&["run", dir.to_str().unwrap(), "--ticks", "0"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.starts_with("! fault in the events a run raised led to a hundred thousand more")
+            && out.contains("A.hit = true"),
+        "{out}{err}"
+    );
+}
+
 #[test]
 fn a_hidden_folders_scripts_are_passed_over() {
     let dir = project("hidden", "actor A {\n    on start { print(\"one\") }\n}\n");

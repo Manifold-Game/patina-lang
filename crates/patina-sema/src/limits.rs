@@ -28,7 +28,7 @@
 //! | P0984 | a unit on another carrier: a call or var of it, or asking whether a carrier has it (`?`, `with`) | the call's name, or what asks |
 //! | P0984 | a call onto another carrier's unit whose code starts a task or emits, on a host that runs it inside the caller's run | the call's name |
 //! | P0984 | `if mod`, on a host that doesn't say which mods are loaded | the mod's name |
-//! | P0984 | a handler of another mod's event, on a host that tells a mod only its own | the event |
+//! | P0984 | a handler of an event a unit raises, the mod's own or another mod's, on a host that carries none back to a handler | the event |
 //! | P0984 | a struct that leaves a dependency's trait's function to its default, on a host that carries no struct to another mod (the generic backend's without `guest.mods.call-struct`) | the struct's name |
 //! | P0985 | a var whose value the backend can't keep between runs (a unique value, without a ledger) | the var |
 //! | P0986 | an `upgrade(old)`, once nothing else is wrong with it | the `upgrade` |
@@ -136,9 +136,11 @@ pub enum Lack {
     /// Finding what offers a trait (P0989): `world.all(Opens)`, `other.Opens?`. The
     /// host lists no mod's offers (the generic backend's `guest.mods.things`).
     FindingByTrait,
-    /// Hearing another mod's event (P0984): `on vault.paid(…)` where `vault` is a
-    /// dependency's unit. The host tells a mod only the events its own units raise.
-    ModEvents,
+    /// Hearing an event a unit raises (P0984), the mod's own (`on opened`, `on
+    /// door.opened`) or a dependency's (`on vault.paid(…)`), and one the host fires.
+    /// A handler runs in a run of its own after the run that raised its event, which
+    /// the host starts (the generic backend's `guest.mods.raise` and `hear`).
+    Events,
     /// A struct of the mod's that offers a dependency's trait and leaves one of its
     /// functions to the trait's default (P0984): the default runs in the trait's mod
     /// ([`crate::defaults`]), and the host carries no struct's value to another mod
@@ -440,12 +442,12 @@ pub fn refusal(lack: Lack, at: TextRange, what: &str) -> Option<Diagnostic> {
             format!("{what}, whose default runs in the trait's mod, and this host carries no struct's value to another mod"),
         )
         .help("write the function in the struct, or offer the trait from a unit, whose thing the host carries"),
-        Lack::ModEvents => Diagnostic::error(
+        Lack::Events => Diagnostic::error(
             "P0984",
             at,
-            format!("`{what}` is another mod's event, and this host tells a mod only the events its own code raises"),
+            format!("this host runs no handlers of events, so nothing would hear `{what}`"),
         )
-        .help("call a function of your own mod from the other mod's code, or have its function give back what happened"),
+        .help("call the function that should run instead of raising an event"),
         Lack::FindingByTrait => Diagnostic::error(
             "P0989",
             at,

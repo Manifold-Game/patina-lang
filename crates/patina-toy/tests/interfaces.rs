@@ -301,7 +301,7 @@ fn a_call_of_another_toolchains_waiting_function_is_the_hosts_to_allow() {
     );
     let found = dependent(belts, door);
     assert!(found.is_empty(), "{found:?}");
-    let limited = support::toy::toy_without(support::toy::SIGNAL_LINES);
+    let limited = support::toy::toy_without(&[support::toy::SIGNAL_LINES]);
     let found = dependent_on(limited, belts, door);
     assert!(
         found.len() == 1 && found[0].starts_with("P0980"),
@@ -335,7 +335,10 @@ fn a_wait_for_another_mods_event_is_the_hosts_to_allow() {
     );
     let found = dependent(belts, door);
     assert!(found.is_empty(), "{found:?}");
-    for lines in [support::toy::SIGNAL_LINES, support::toy::EVENT_LINES] {
+    for lines in [
+        &[support::toy::SIGNAL_LINES][..],
+        &[support::toy::EVENT_LINES, support::toy::FIRED_LINES],
+    ] {
         let found = dependent_on(support::toy::toy_without(lines), belts, door);
         assert!(
             found.len() == 2 && found.iter().all(|f| f.starts_with("P0981")),

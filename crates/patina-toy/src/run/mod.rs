@@ -249,9 +249,10 @@ pub struct Transcript {
     pub lines: Vec<String>,
     /// The plan's entry's answer.
     pub answer: Option<i64>,
-    /// The run ended at a fault in this body (its qualified name); nothing after
-    /// it ran.
-    pub fault: Option<String>,
+    /// The bodies that faulted (each its qualified name, then where and why), and
+    /// nothing after them ran: the run the toy started, or the handlers of what it
+    /// raised, each of which leaves the rest to run.
+    pub faults: Vec<String>,
     /// The store when the run ended.
     pub store: crate::run::store::Store,
     /// The ledger's cells when the run ended: each that holds a stock.
@@ -262,7 +263,7 @@ pub struct Transcript {
 
 impl Transcript {
     /// The transcript as text, as a conformance case's `.out` file writes it: the
-    /// lines, then `= <answer>`, `! fault in <body>`, `store <key> = <value>` for
+    /// lines, then `= <answer>`, `! fault in <body>` for each that faulted, `store <key> = <value>` for
     /// each key kept and `ledger <cell> = <count>` for each cell that holds a stock;
     /// `! refused: <why>` alone when the mods weren't loaded.
     pub fn render(&self) -> String {
@@ -276,7 +277,7 @@ impl Transcript {
         if let Some(a) = self.answer {
             let _ = writeln!(out, "= {a}");
         }
-        if let Some(f) = &self.fault {
+        for f in &self.faults {
             let _ = writeln!(out, "! fault in {f}");
         }
         for (k, v) in &self.store {
@@ -356,11 +357,11 @@ pub trait Tier {
     /// Set what `clock.now()` gives.
     fn set_now(&mut self, tick: i64);
     /// Run the body named `entry` (a handler's qualified name, or a function's that
-    /// takes nothing), the handlers of what it raised, and save the persisted vars:
-    /// its `int`, or 0.
+    /// takes nothing), and save the persisted vars, then each handler of what it
+    /// raised, a run of its own: its `int`, or 0.
     fn run(&mut self, entry: &str) -> Result<i64, Stop>;
-    /// Resume the mod's paused calls that are due at tick `now`, the handlers of
-    /// what they raised, and save the persisted vars (`resume(now)`).
+    /// Resume the mod's paused calls that are due at tick `now`, and save the
+    /// persisted vars (`resume(now)`), then the handlers of what they raised.
     fn resume(&mut self, now: i64) -> Result<(), Stop>;
     /// Fire the host's event `event` with the values `payload` holds (as
     /// [`Fire::payload`] writes them): its handlers and what they raise, the paused
@@ -394,6 +395,10 @@ pub trait Tier {
     /// said it through `guest.fault` before it trapped; `None` when it said nothing
     /// (one of wasm's own traps).
     fn take_fault(&mut self) -> Option<String>;
+    /// The handlers that faulted, of what the runs since the last call raised, each
+    /// where and why ([`outbox::Outbox::take_faults`]). Each undid its own run alone:
+    /// the run that raised the event is kept, and its other handlers ran.
+    fn take_faulted(&mut self) -> Vec<String>;
     /// The store as it is now.
     fn store(&self) -> crate::run::store::Store;
     /// The ledger's cells as they are now ([`ledger::Ledger::cells`]).
@@ -408,15 +413,34 @@ impl Transcript {
         self
     }
 
-    /// Keep the lines a run printed. A run that faulted is undone, and its lines still
-    /// show, each marked `undone: ` [Debugging].
-    fn keep_lines<T>(&mut self, lines: Vec<String>, run: &Result<T, Stop>) {
-        let undone = matches!(run, Err(Stop::Fault));
-        self.lines.extend(
-            lines
-                .into_iter()
-                .map(|l| if undone { format!("undone: {l}") } else { l }),
-        );
+    /// Keep what a run the toy started, `what`, and the handlers of what it raised
+    /// showed: the lines printed, and each fault. What the run gave, and whether
+    /// the plan goes on: it ends at a fault.
+    fn keep<T>(
+        &mut self,
+        tier: &mut dyn Tier,
+        r: Result<T, Stop>,
+        what: impl FnOnce() -> String,
+    ) -> Result<(Option<T>, bool), String> {
+        self.lines.extend(tier.take_lines());
+        self.faults.extend(tier.take_faulted());
+        let given = match r {
+            Ok(v) => Some(v),
+            Err(Stop::Fault) => {
+                self.faults.push(faulted(what(), tier));
+                None
+            }
+            Err(Stop::Broken(e)) => return Err(e),
+        };
+        Ok((given, self.faults.is_empty()))
+    }
+}
+
+/// A run that faulted is undone, and the lines it printed still show, each marked
+/// `undone: ` [Debugging].
+pub fn mark_undone(lines: &mut [String]) {
+    for l in lines {
+        l.insert_str(0, "undone: ");
     }
 }
 
@@ -469,7 +493,7 @@ pub fn drive_versions(
             due = Vec::new();
         }
         for entry in due {
-            if step(tier, &mut t, entry)?.is_none() {
+            if !step(tier, &mut t, entry)?.1 {
                 return Ok(t.close(tier));
             }
         }
@@ -493,7 +517,7 @@ pub fn drive_versions(
                 t.lines.push("~ released".into());
                 tier.release()?;
                 for entry in &schedule.starts {
-                    if step(tier, &mut t, entry)?.is_none() {
+                    if !step(tier, &mut t, entry)?.1 {
                         return Ok(t.close(tier));
                     }
                 }
@@ -537,7 +561,7 @@ pub fn drive_versions(
         );
     }
     if let Some(call) = &plan.call {
-        t.answer = step(tier, &mut t, call)?;
+        t.answer = step(tier, &mut t, call)?.0;
     }
     Ok(t.close(tier))
 }
@@ -549,33 +573,16 @@ fn resume(tier: &mut dyn Tier, t: &mut Transcript, tick: i64) -> Result<bool, St
         return Ok(true);
     }
     let r = tier.resume(tick);
-    t.keep_lines(tier.take_lines(), &r);
-    match r {
-        Ok(()) => Ok(true),
-        Err(Stop::Fault) => {
-            t.fault = Some(faulted(format!("a call resumed at tick {tick}"), tier));
-            Ok(false)
-        }
-        Err(Stop::Broken(e)) => Err(e),
-    }
+    let what = || format!("a call resumed at tick {tick}");
+    Ok(t.keep(tier, r, what)?.1)
 }
 
 /// Fire one of the host's events, keeping what its hearers printed: false when one
 /// faulted (the transcript says so).
 fn fire(tier: &mut dyn Tier, t: &mut Transcript, f: &Fire) -> Result<bool, String> {
     let r = tier.fire(&f.event, &f.payload()?);
-    t.keep_lines(tier.take_lines(), &r);
-    match r {
-        Ok(()) => Ok(true),
-        Err(Stop::Fault) => {
-            t.fault = Some(faulted(
-                format!("`{}` fired at tick {}", f.event, f.tick),
-                tier,
-            ));
-            Ok(false)
-        }
-        Err(Stop::Broken(e)) => Err(e),
-    }
+    let what = || format!("`{}` fired at tick {}", f.event, f.tick);
+    Ok(t.keep(tier, r, what)?.1)
 }
 
 /// Why a run stopped whose calls nested too deep.
@@ -597,17 +604,13 @@ fn faulted(what: String, tier: &mut dyn Tier) -> String {
     }
 }
 
-/// Run one body, keeping what it printed: its answer, or `None` when it faulted
-/// (the transcript says where).
-fn step(tier: &mut dyn Tier, t: &mut Transcript, entry: &str) -> Result<Option<i64>, String> {
+/// Run one body, keeping what it and the handlers of what it raised printed: its
+/// answer (none when it faulted), and whether the plan goes on.
+fn step(
+    tier: &mut dyn Tier,
+    t: &mut Transcript,
+    entry: &str,
+) -> Result<(Option<i64>, bool), String> {
     let r = tier.run(entry);
-    t.keep_lines(tier.take_lines(), &r);
-    match r {
-        Ok(v) => Ok(Some(v)),
-        Err(Stop::Fault) => {
-            t.fault = Some(faulted(entry.to_string(), tier));
-            Ok(None)
-        }
-        Err(Stop::Broken(e)) => Err(e),
-    }
+    t.keep(tier, r, || entry.to_string())
 }

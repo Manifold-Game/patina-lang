@@ -10,6 +10,16 @@ use super::CallTable;
 /// other mods.
 pub const SPARES: usize = 8;
 
+/// A handler an event is handed to ([`Router::hearers`]): its mod's index, the id the
+/// mod's `hear` is given to run it, and its name, for a message (`Bell.door.opened`,
+/// after its mod's id when several run: `bells::Bell.door.opened`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hearer {
+    pub module: usize,
+    pub handler: u64,
+    pub by: String,
+}
+
 /// What a host keeps to route calls between the mods it runs: each mod's
 /// [`CallTable`], in the order they were loaded, and the runs in progress, outermost
 /// first, each a mod and the handle it is about. A host:
@@ -25,8 +35,10 @@ pub const SPARES: usize = 8;
 ///    [`Router::leave`]; `guest.mods.loaded` by [`Router::loaded`]; and
 ///    `guest.mods.things` by [`Router::offers`];
 /// 4. keeps what a run tells through `guest.mods.raise` until the run that started
-///    it all returns, then hands each event to the `hear` export of every mod
-///    [`Router::hearers`] names, each a run of its own, in turn.
+///    it all returns, then hands each event to the `hear` export of every handler
+///    [`Router::hearers`] names, the raising mod's own among them, each a run of its
+///    own, in turn. One that faults undoes its own run alone, and the rest still
+///    hear.
 ///
 /// **Handles.** A host of singletons runs one copy of each mod, so a mod is running
 /// or not, whatever handle a call names ([`Router::new`]). A host that keeps a copy
@@ -198,14 +210,30 @@ impl Router {
         Ok(())
     }
 
-    /// Every mod that hears event `event` ([`super::event_id`]), in the order the
-    /// mods were loaded: where the host hands an event a run told it
-    /// (`guest.mods.raise`).
-    pub fn hearers(&self, event: u64) -> Vec<usize> {
-        (self.mods.iter().enumerate())
-            .filter(|(_, (_, t))| t.hears.iter().any(|h| h.event == event))
-            .map(|(i, _)| i)
-            .collect()
+    /// Every handler that hears event `event`, told by a run of mod `from`
+    /// (`guest.mods.raise`): where the host hands it. The raising mod's own come first,
+    /// then the other mods' in the order they were loaded, each mod's in the order it
+    /// declares them.
+    pub fn hearers(&self, from: usize, event: u64) -> Vec<Hearer> {
+        let several = self.mods.len() > 1;
+        let hearer = |module: usize, handler: u64, by: &str| Hearer {
+            module,
+            handler,
+            by: match several {
+                true => format!("{}::{by}", self.mods[module].0),
+                false => by.to_string(),
+            },
+        };
+        let own = (self.mods.get(from).into_iter())
+            .flat_map(|(_, t)| &t.hears_own)
+            .filter(|h| h.event == event)
+            .map(|h| hearer(from, h.handler, &h.by));
+        let others = (self.mods.iter().enumerate())
+            .filter(|(m, _)| *m != from)
+            .flat_map(|(m, (_, t))| t.hears.iter().map(move |h| (m, h)))
+            .filter(|(_, h)| h.event == event)
+            .map(|(m, h)| hearer(m, h.handler, &h.by));
+        own.chain(others).collect()
     }
 
     /// Mod `id`'s index, when it is loaded.

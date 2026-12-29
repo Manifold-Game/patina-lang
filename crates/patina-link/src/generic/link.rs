@@ -97,6 +97,12 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         wide: input.wide_things,
     };
     let mut events = Events::of(&mut m, units, &input.bodies, input.prelude, &between);
+    if !events.can_be_heard() {
+        return Err(
+            "a handler of an event, and the host names no `guest.mods.raise` and `hear` to run it"
+                .into(),
+        );
+    }
     m.functions.extend(events.emit_fns());
     m.functions.extend(events.nested_fns());
     m.functions.extend(events.decoders());
@@ -189,7 +195,8 @@ pub(super) fn link(be: &GenericBackend, input: &LinkInput<'_>) -> Result<Linked,
         None => calls::CallTable::default(),
     };
     if be.mods.raise.is_some() {
-        (table.raises, table.hears) = events::event_table_lines(input.prelude, units, &between);
+        let lines = events::event_table_lines(input.prelude, units, &between);
+        (table.raises, table.hears_own, table.hears) = (lines.raises, lines.own, lines.hears);
     }
     // The end of each task that answers another mod's call, and its answer sent.
     let waiting = calls::waiting_fns(
@@ -639,7 +646,7 @@ struct Around<'a> {
 impl Around<'_> {
     /// `body` between a run's start and its end. The run's frames are made and each
     /// unit's state put in ([`Keeping::begin`]), with its paused calls; after
-    /// `body`, the handlers of the events it raised run ([`Events::hear_all`]), the
+    /// `body`, the events it raised are told to the host ([`Events::tell_all`]), the
     /// persisted vars are saved, the host is told the handle's next wake when it
     /// changed, each unit's state is kept ([`Keeping::end`]) and the heap is reset.
     fn around(
@@ -662,16 +669,16 @@ impl Around<'_> {
         always: bool,
         body: impl FnOnce(&mut FnBuilder, &mut Module, Local),
     ) {
-        self.around_kept_if(b, m, handle, always, None, |b, m, ctx| body(b, m, ctx));
+        self.around_kept_if(b, m, handle, always, None, |b, m, ctx, _| body(b, m, ctx));
     }
 
     /// [`Around::around_telling`], what the run did kept only when `kept` (a local
-    /// `body` sets) is true: else what it raised isn't heard, its persisted vars
+    /// `body` sets) is true: else what it raised isn't told, its persisted vars
     /// aren't saved and its units' state isn't kept, so the run changed nothing. A
     /// served call that failed is undone so.
     ///
     /// On a host of transactions the run is one ([`transactions`]): begun first,
-    /// and ended after the handlers of what it raised, before anything is kept, so a
+    /// and ended after what it raised was told, before anything is kept, so a
     /// run the host refuses (its ledger still holds a value) traps and keeps nothing.
     fn around_kept_if(
         &self,
@@ -680,7 +687,7 @@ impl Around<'_> {
         handle: &Operand,
         always: bool,
         kept: Option<Local>,
-        body: impl FnOnce(&mut FnBuilder, &mut Module, Local),
+        body: impl FnOnce(&mut FnBuilder, &mut Module, Local, Option<&BTreeMap<usize, Local>>),
     ) {
         self.events.clear(b);
         if self.paused.is_some() {
@@ -701,10 +708,10 @@ impl Around<'_> {
         };
         let started = self.keeping.begin(b, m, &scope);
         let before = self.paused.map(|p| p.before(b, always));
-        body(b, m, ctx);
         let carried = started.carried();
+        body(b, m, ctx, carried.as_ref());
         let keep = |b: &mut FnBuilder, m: &mut Module| {
-            self.events.hear_all(b, l(ctx), handle, carried.as_ref());
+            self.events.tell_all(b, handle);
             if let Some(tx) = tx {
                 tx.end(b, m, i32c(1));
             }
@@ -815,7 +822,7 @@ fn upgrade_fn(m: &mut Module, run: &Around<'_>, at: releases::CopyAt) -> Functio
 /// list<u8>)`, or `fire(event: string, handle: u64, payload: list<u8>)` on a host of
 /// instances, as the canonical ABI passes them. Between a run's start and end
 /// ([`Around::around`]) the host's event of that name is queued with the values the
-/// payload holds ([`Events::fire`]): its handlers hear it, and the paused calls that
+/// payload holds ([`Events::fire`]) and told to the host for its handlers, and the paused calls that
 /// wait for it wake at the next resume.
 fn fire_fn(m: &mut Module, run: &Around<'_>) -> Function {
     let by_handle = run.keeping.by_handle();
@@ -838,21 +845,21 @@ fn fire_fn(m: &mut Module, run: &Around<'_>) -> Function {
 }
 
 /// The hear export's function (`guest.mods.hear`): `hear(event: u64, handle: u64,
-/// payload: list<u8>)`, another mod's event the host hands this one, as the
+/// payload: list<u8>)`, an event the host hands to one of the mod's handlers, as the
 /// canonical ABI passes it. Between a run's start and end ([`Around::around`]) the
-/// event of that id is queued with the values the payload holds
-/// ([`Events::hear`]): the mod's handlers of it hear it. On a host of singletons
-/// the run is about handle 0, whatever the host passes.
+/// handler of that id ([`calls::handler_id`]) runs with the values the payload holds
+/// ([`Events::hear`]). On a host of singletons the run is about handle 0, whatever
+/// the host passes.
 fn hear_fn(m: &mut Module, run: &Around<'_>) -> Function {
     let params = vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32];
     let mut b = FnBuilder::new(HEAR_EXPORT, params, vec![]);
-    let (event, payload) = (b.param(0), b.param(2));
+    let (handler, payload) = (b.param(0), b.param(2));
     let handle = match run.keeping.by_handle() {
         true => l(b.param(1)),
         false => i64c(0),
     };
-    run.around(&mut b, m, &handle, |b, _, _| {
-        run.events.hear(b, event, payload);
+    run.around_kept_if(&mut b, m, &handle, false, None, |b, _, ctx, carried| {
+        (run.events).hear(b, (l(ctx), &handle), (handler, payload), carried);
     });
     b.ret(vec![]);
     b.finish()
@@ -900,7 +907,7 @@ fn serve_fn(m: &mut Module, run: &Around<'_>) -> Function {
         (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
     let ok = b.local(ValTy::I32);
     let area = b.local(ValTy::I32);
-    run.around_kept_if(&mut b, m, &l(handle), false, Some(ok), |b, _, ctx| {
+    run.around_kept_if(&mut b, m, &l(handle), false, Some(ok), |b, _, ctx, _| {
         let a = b.call_fn(runtime::ALLOC, vec![i32c(12), i32c(4)], &[ValTy::I32])[0];
         b.assign(area, patina_ir::Expr::Op(l(a)));
         let args = vec![l(ctx), l(unit), l(function), l(handle), l(args), l(len)];

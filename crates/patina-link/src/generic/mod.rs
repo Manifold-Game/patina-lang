@@ -46,11 +46,11 @@
 //! - a host of singletons can save and load the module's whole state through its
 //!   `guest.snapshot` exports;
 //! - the host fires the events of its profile's `surface.events` through its
-//!   `guest.fire` export, their values as bytes ([`Payload`]): the handlers of the
-//!   event hear it, as they hear a raise;
+//!   `guest.fire` export, their values as bytes ([`Payload`]), and runs the handlers
+//!   of the event as it runs a raise's;
 //! - a paused call waits for an event of its own carrier's units (`wait opened`,
 //!   `wait door.opened`) or one the host fires (`wait knock`), alone, with
-//!   `at_most:`, or as an arm of `wait first`: the run that hears it wakes the call,
+//!   `at_most:`, or as an arm of `wait first`: the run that raises it wakes the call,
 //!   which takes it at the next resume ([`paused`]);
 //! - state saved by another build of the mod is carried into this one: each var by
 //!   its name or an old name, kept, widened or started again, a struct field by
@@ -100,7 +100,9 @@ mod traits;
 pub mod transactions;
 mod undo;
 
-pub use events::{EventsBetween, event_decoders, event_table_lines};
+pub use events::{
+    EventLines, EventsBetween, HeardOf, Hearing, event_decoders, event_table_lines, hearings,
+};
 pub use identity::UnitNames;
 pub use keep::InstanceCalls;
 pub use paused::TaskCalls;
@@ -324,7 +326,7 @@ pub(super) struct Declared<'a> {
 /// ([`patina_sema::limits::kept_in_store`]), and none without `guest.persist`.
 /// Calls into another mod without `guest.mods.call`, `if mod` without
 /// `guest.mods.loaded`, finding what offers a
-/// trait without `guest.mods.things`, hearing another mod's event without
+/// trait without `guest.mods.things`, hearing an event without
 /// `guest.mods.raise`, and calling another mod's function that waits, or waiting
 /// for another mod's event, without `guest.tasks.signals` (the latter also without
 /// `guest.mods.raise`). A struct that leaves a dependency's trait's function to its
@@ -344,8 +346,8 @@ pub(super) fn limits(d: &Declared<'_>) -> Limits {
         (d.mods.things.is_none(), Lack::FindingByTrait),
         // Offers near a place: `guest.mods.near` knows where they are.
         (d.mods.near.is_none(), Lack::TraitsNear),
-        // A mod hears another's events only through the host.
-        (d.mods.raise.is_none(), Lack::ModEvents),
+        // A handler hears a raise only through the host, its own mod's too.
+        (d.mods.raise.is_none(), Lack::Events),
         (!d.instances, Lack::OtherCarriers),
         (d.find.all.is_none(), Lack::Finding),
         (d.find.near.is_none(), Lack::FindingNear),

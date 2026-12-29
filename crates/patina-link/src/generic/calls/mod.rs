@@ -74,7 +74,7 @@ pub use abi::{CallAbi, OwnOffers};
 pub(super) use glue::glue_fns;
 pub use load::ModCalls;
 pub(super) use load::mod_calls;
-pub use router::{Routed, Router, SPARES};
+pub use router::{Hearer, Routed, Router, SPARES};
 pub use waiting::{ANSWER_KEY, CURRENT_TASK, SIGNAL, waiting_fns};
 
 use patina_sema::{HostPrelude, Ty, UnitSig};
@@ -171,6 +171,21 @@ pub fn function_id(mod_id: &str, qualified: &str) -> u64 {
 /// ([`super::events`]).
 pub fn event_id(mod_id: &str, unit: &str, event: &str) -> u64 {
     fnv(&format!("{mod_id}::{unit}.{event}"))
+}
+
+/// The id of an event the host fires (its profile's `surface.events`), as the mod
+/// tells the host it was fired so its handlers are run: the hash of its name
+/// (`host:knock`).
+pub fn fired_event_id(name: &str) -> u64 {
+    fnv(&patina_sema::host_event_name(name))
+}
+
+/// A handler's id for one event it hears (`event`, the id the event is told by):
+/// what the host gives the mod's `hear` to run it. The hash of the mod, the handler
+/// (its qualified name and its place among its unit's handlers) and the event: a
+/// handler of a trait's event hears several, each with values of its own.
+pub fn handler_id(mod_id: &str, (handler, at): (&str, usize), event: u64) -> u64 {
+    fnv(&format!("{mod_id}::{handler}#handler.{at}.{event:016x}"))
 }
 
 /// A trait's event's id: the hash of the trait's [`find_id`] and the event's name.
@@ -302,7 +317,8 @@ pub struct Raises {
 /// One event of another mod that a mod hears: that mod, the event's id, the
 /// signature it was built against, and the name. One `of_trait` is a trait's event,
 /// heard from whatever offers the trait (a `hear-trait` line): its mod the trait's,
-/// its id the trait's [`trait_event_id`], and its name `<trait key>.<event>`.
+/// its id the trait's [`trait_event_id`], and its name `<trait key>.<event>`. One
+/// for each handler: `handler` is its [`handler_id`], and `by` its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hears {
     pub module: String,
@@ -310,6 +326,19 @@ pub struct Hears {
     pub signature: u64,
     pub name: String,
     pub of_trait: bool,
+    pub handler: u64,
+    pub by: String,
+}
+
+/// One event of the mod's own, or of the host's, that a handler of the mod's hears:
+/// the event's id, the handler's [`handler_id`] and its name (`Bell.door.opened`),
+/// and the event's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HearsOwn {
+    pub event: u64,
+    pub handler: u64,
+    pub by: String,
+    pub name: String,
 }
 
 /// What a linked mod serves, calls and offers, and the events it tells other mods
@@ -325,8 +354,9 @@ pub struct Hears {
 /// struct <unit> <find> <struct key>
 /// raise <event> <signature> <name>
 /// raise-trait <event> <signature> <name>
-/// hear <mod> <event> <signature> <name>
-/// hear-trait <mod> <event> <signature> <name>
+/// hear-own <event> <handler> <handler's name> <name>
+/// hear <mod> <event> <signature> <handler> <handler's name> <name>
+/// hear-trait <mod> <event> <signature> <handler> <handler's name> <name>
 /// ```
 ///
 /// each id sixteen hex digits. An `own` line is a function of the mod's own that
@@ -343,7 +373,9 @@ pub struct Hears {
 /// unit of the mod offers, `pub` or not: a find by a trait no other mod names is the
 /// mod's own, and finds its own units through the host as any find does. The
 /// `-trait` lines are the events units raise as a trait's and those the mod hears
-/// through a trait ([`Raises`], [`Hears`]).
+/// through a trait ([`Raises`], [`Hears`]). There is a `hear` line of its kind for each
+/// handler of each event, in the order the handlers run: a `hear-own` line's event is
+/// one the mod itself tells, its own unit's or one the host fired at it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CallTable {
     pub serves: Vec<Served>,
@@ -355,6 +387,7 @@ pub struct CallTable {
     /// [`struct_offer_id`], the trait's [`find_id`], and its [`struct_key`].
     pub structs: Vec<Offer>,
     pub raises: Vec<Raises>,
+    pub hears_own: Vec<HearsOwn>,
     pub hears: Vec<Hears>,
 }
 
@@ -406,17 +439,23 @@ impl CallTable {
                 r.event, r.signature, r.name
             ));
         }
+        for h in &self.hears_own {
+            out.push_str(&format!(
+                "hear-own {:016x} {:016x} {} {}\n",
+                h.event, h.handler, h.by, h.name
+            ));
+        }
         for h in &self.hears {
             let kind = if h.of_trait { "hear-trait" } else { "hear" };
             out.push_str(&format!(
-                "{kind} {} {:016x} {:016x} {}\n",
-                h.module, h.event, h.signature, h.name
+                "{kind} {} {:016x} {:016x} {:016x} {} {}\n",
+                h.module, h.event, h.signature, h.handler, h.by, h.name
             ));
         }
         out
     }
 
-    /// A table from its text; a line that isn't one of the ten is refused.
+    /// A table from its text; a line that isn't one of the eleven is refused.
     pub fn read(text: &str) -> Result<CallTable, String> {
         let mut t = CallTable::default();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -473,13 +512,24 @@ impl CallTable {
                         of_trait: kind == "raise-trait",
                     });
                 }
-                Some(kind @ ("hear" | "hear-trait")) => {
+                Some("hear-own") => {
                     let w: Vec<&str> = rest.splitn(4, ' ').collect();
+                    t.hears_own.push(HearsOwn {
+                        event: id(w.first().copied())?,
+                        handler: id(w.get(1).copied())?,
+                        by: w.get(2).ok_or_else(bad)?.to_string(),
+                        name: w.get(3).ok_or_else(bad)?.to_string(),
+                    });
+                }
+                Some(kind @ ("hear" | "hear-trait")) => {
+                    let w: Vec<&str> = rest.splitn(6, ' ').collect();
                     t.hears.push(Hears {
                         module: w.first().ok_or_else(bad)?.to_string(),
                         event: id(w.get(1).copied())?,
                         signature: id(w.get(2).copied())?,
-                        name: w.get(3).ok_or_else(bad)?.to_string(),
+                        handler: id(w.get(3).copied())?,
+                        by: w.get(4).ok_or_else(bad)?.to_string(),
+                        name: w.get(5).ok_or_else(bad)?.to_string(),
                         of_trait: kind == "hear-trait",
                     });
                 }

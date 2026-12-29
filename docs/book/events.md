@@ -96,6 +96,10 @@ once, in the middle of your function. Patina waits for two reasons
   never reacts to something that didn't happen. [Failure](failure.md#what-a-failed-run-leaves-behind)
   shows this.
 
+It works the other way too. A handler that faults undoes its own run and nothing else:
+what raised the event stands, and the event's other handlers still hear it. A bug in one
+mod's handler can't break the mod it listens to.
+
 ## Events with values
 
 An event can carry values. Declare them like a function's parameters, and give them in

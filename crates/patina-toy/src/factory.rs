@@ -263,7 +263,7 @@ impl Project {
                 let t = crate::mods::run_together(text, plan, store, &render)?;
                 print!("{}", t.render());
                 self.keep(&t.store)?;
-                Ok(i32::from(t.fault.is_some()))
+                Ok(i32::from(!t.faults.is_empty()))
             }
         }
     }
@@ -462,11 +462,11 @@ impl ToyHost {
                     t.answer = None;
                 }
                 print!("{}", t.render());
-                if let Some(Some(note)) = note.filter(|_| t.fault.is_none()) {
+                if let Some(Some(note)) = note.filter(|_| t.faults.is_empty()) {
                     println!("{note}");
                 }
                 project.keep(&t.store)?;
-                Ok(if t.fault.is_some() { 1 } else { 0 })
+                Ok(if !t.faults.is_empty() { 1 } else { 0 })
             }
         }
     }

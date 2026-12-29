@@ -108,7 +108,7 @@ fn the_backend_says_what_it_cant_carry() {
         Lack::Random,
         Lack::Conserved,
         Lack::ModCalls,
-        Lack::ModEvents,
+        Lack::Events,
         Lack::ModEventWaits,
         Lack::OtherCarriers,
         Lack::Finding,
@@ -354,4 +354,29 @@ fn a_refusing_member_answers_a_result_with_a_reason() {
             "{why}"
         );
     }
+}
+
+/// A handler runs in a run of its own that the host starts, so a host that names no
+/// `guest.mods.raise` and `hear` refuses it where it is written, whoever raises the
+/// event. Raising one that nothing hears is no mistake.
+#[test]
+fn a_handler_of_an_event_is_refused_on_a_host_that_runs_none() {
+    let script = "thing Door {\n    event opened\n\n    fn open() {\n        emit opened\n    }\n";
+    let refused = |more: &str, at: &str| {
+        let errors = errors(HOST_JSON, &format!("{script}{more}"));
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let want =
+            format!("{at} P0984 this host runs no handlers of events, so nothing would hear");
+        assert!(errors[0].starts_with(&want), "{errors:?}");
+    };
+    assert_eq!(errors(HOST_JSON, &format!("{script}}}\n")), [""; 0]);
+    refused("    on opened { }\n}\n", "7:8");
+    refused(
+        "}\nthing Bell {\n    needs door: Door\n    on door.opened { }\n}\n",
+        "10:8",
+    );
+    refused(
+        "}\ntrait Rings { event rang }\nthing Bell {\n    on Rings.rang(r) { }\n}\n",
+        "10:8",
+    );
 }

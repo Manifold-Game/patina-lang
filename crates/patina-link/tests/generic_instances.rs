@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use patina_backend::{PreludeSource, ShapeLedger};
 use patina_host::{HostBundle, WitSources};
-use patina_link::generic::GenericBackend;
+use patina_link::generic::calls::Router;
+use patina_link::generic::{GenericBackend, GenericLinked};
 use wasmi::{Caller, Engine, Extern, Linker, Memory, Module, Store, TypedFunc};
 
 const WIT: &str = r#"
@@ -22,10 +23,16 @@ interface instances {
     save: func(unit: string, handle: u64, state: list<u8>);
 }
 
+interface mods {
+    raise: func(event: u64, handle: u64, payload: list<u8>);
+}
+
 world guest {
     import console;
     import instances;
+    import mods;
     export run: func(entry: string, handle: u64) -> s64;
+    export hear: func(handler: u64, handle: u64, payload: list<u8>);
 }
 "#;
 
@@ -40,7 +47,8 @@ const HOST_JSON: &str = r#"{
     "world": "test:inst/guest",
     "entry": "run",
     "print": "Console.print",
-    "instances": { "load": "test:inst/instances#load", "save": "test:inst/instances#save" }
+    "instances": { "load": "test:inst/instances#load", "save": "test:inst/instances#save" },
+    "mods": { "raise": "test:inst/mods#raise", "hear": "hear" }
   },
   "surface": {
     "version": 1,
@@ -100,6 +108,9 @@ struct Host {
     states: BTreeMap<(String, u64), Vec<u8>>,
     saves: usize,
     lines: Vec<String>,
+    /// What the runs raised, not yet handed to its handlers: the event, the handle it
+    /// is about, its values' bytes.
+    raised: Vec<(u64, i64, Vec<u8>)>,
 }
 
 fn memory(c: &Caller<'_, Host>) -> Memory {
@@ -120,13 +131,15 @@ struct Instance {
     store: Store<Host>,
     memory: Memory,
     run: TypedFunc<(i32, i32, i64), i64>,
+    hear: TypedFunc<(i64, i64, i32, i32), ()>,
     realloc: TypedFunc<(i32, i32, i32, i32), i32>,
+    router: Router,
 }
 
 impl Instance {
-    fn new(core: &[u8]) -> Instance {
+    fn new((core, router): (Vec<u8>, Router)) -> Instance {
         let engine = Engine::default();
-        let module = Module::new(&engine, core).expect("wasmi takes the module");
+        let module = Module::new(&engine, &core).expect("wasmi takes the module");
         let mut store = Store::new(&engine, Host::default());
         let mut linker = <Linker<Host>>::new(&engine);
         linker
@@ -183,12 +196,24 @@ impl Instance {
                 },
             )
             .expect("save");
+        linker
+            .func_wrap(
+                "test:inst/mods@0.1.0",
+                "raise",
+                |mut c: Caller<'_, Host>, event: i64, handle: i64, p: i32, n: i32| {
+                    let payload = read(&c, p, n);
+                    c.data_mut().raised.push((event as u64, handle, payload));
+                },
+            )
+            .expect("raise");
         let instance = linker
             .instantiate_and_start(&mut store, &module)
             .expect("instantiates");
         Instance {
             memory: instance.get_memory(&store, "memory").expect("memory"),
             run: instance.get_typed_func(&store, "run").expect("run"),
+            hear: instance.get_typed_func(&store, "hear").expect("hear"),
+            router,
             realloc: instance
                 .get_typed_func(&store, "cabi_realloc")
                 .expect("cabi_realloc"),
@@ -210,22 +235,39 @@ impl Instance {
             .remove(&(identity(unit), handle));
     }
 
-    fn run(&mut self, entry: &str, handle: u64) -> i64 {
-        let n = entry.len() as i32;
-        let p = self
-            .realloc
-            .call(&mut self.store, (0, 0, 1, n))
-            .expect("room for the name");
+    /// `bytes` in the module's memory.
+    fn put(&mut self, bytes: &[u8]) -> (i32, i32) {
+        let n = bytes.len() as i32;
+        let p = (self.realloc.call(&mut self.store, (0, 0, 1, n))).expect("room");
         self.memory
-            .write(&mut self.store, p as u32 as usize, entry.as_bytes())
-            .expect("the name");
-        self.run
+            .write(&mut self.store, p as u32 as usize, bytes)
+            .expect("the bytes");
+        (p, n)
+    }
+
+    /// The body `entry` run about `handle`, then each handler of what it raised, a run
+    /// of its own.
+    fn run(&mut self, entry: &str, handle: u64) -> i64 {
+        let (p, n) = self.put(entry.as_bytes());
+        let answer = self
+            .run
             .call(&mut self.store, (p, n, handle as i64))
-            .expect("the run")
+            .expect("the run");
+        while !self.store.data().raised.is_empty() {
+            let (event, about, payload) = self.store.data_mut().raised.remove(0);
+            for h in self.router.hearers(0, event) {
+                let (p, n) = self.put(&payload);
+                self.hear
+                    .call(&mut self.store, (h.handler as i64, about, p, n))
+                    .expect("the handler");
+            }
+        }
+        answer
     }
 }
 
-fn built() -> Vec<u8> {
+/// The mod's core module, and the router that says which handler hears what.
+fn built() -> (Vec<u8>, Router) {
     let wit = WitSources {
         packages: vec![("inst".into(), vec![("inst/inst.wit".into(), WIT.into())])],
     };
@@ -250,12 +292,17 @@ fn built() -> Vec<u8> {
     wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
         .validate_all(&linked.component)
         .expect("the component validates");
-    linked.core
+    let calls = GenericLinked::of(&linked)
+        .expect("a generic link")
+        .calls
+        .clone();
+    let router = Router::alone("things", calls).expect("registers");
+    (linked.core, router)
 }
 
 #[test]
 fn each_handle_has_its_own_copy_of_a_unit() {
-    let mut i = Instance::new(&built());
+    let mut i = Instance::new(built());
     i.attach("Counter", 1);
     i.attach("Counter", 2);
     assert_eq!(
@@ -284,7 +331,7 @@ fn each_handle_has_its_own_copy_of_a_unit() {
 
 #[test]
 fn events_are_heard_by_the_units_the_handle_carries() {
-    let mut i = Instance::new(&built());
+    let mut i = Instance::new(built());
     i.attach("Counter", 1);
     i.attach("Counter", 2);
     i.attach("Watcher", 2);
@@ -301,7 +348,7 @@ fn events_are_heard_by_the_units_the_handle_carries() {
 
 #[test]
 fn a_run_that_changes_nothing_saves_nothing() {
-    let mut i = Instance::new(&built());
+    let mut i = Instance::new(built());
     i.attach("Watcher", 3);
     i.run("Watcher.total", 3);
     let saves = i.store.data().saves;
@@ -312,7 +359,7 @@ fn a_run_that_changes_nothing_saves_nothing() {
 
 #[test]
 fn a_hundred_thousand_runs_keep_memory_bounded() {
-    let mut i = Instance::new(&built());
+    let mut i = Instance::new(built());
     i.attach("Counter", 1);
     for _ in 0..1_000 {
         i.run("Counter.bump", 1);

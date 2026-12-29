@@ -394,7 +394,9 @@ store Splitter.good_ticks = 2
 - On tick 3, `3 - clock.now()` is zero. The run is undone: `good_ticks` stays 2, and
   `counted` is never heard.
 - The line it printed before the fault shows, marked `undone: `.
-- The toy's runner stops at the first fault. A game host reports the fault and goes on.
+- Had `counted`'s handler faulted instead, only the handler's run would be undone. The
+  tick that raised the event would stand.
+- The toy's runner stops at the first fault, once the event's other handlers have run. A game host reports the fault and goes on.
   The next run starts from the state the last good run left.
 
 An overflow is a fault rather than a silent wrap, on every host and in every build. A

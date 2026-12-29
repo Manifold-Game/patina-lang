@@ -94,6 +94,9 @@ toy host's `decisions` test checks every one.
 - `emit` never runs handlers inside the call. They run after the emitting run, each as
   a run of its own, so no handler sees half of another run, and a failed run's events are
   dropped with the rest of it [D4]. <!-- proof: conformance conformance/core/events.pta -->
+- A handler that faults undoes its own run alone. What raised the event is kept, the
+  event's other handlers still run, in every mod that hears it, and the fault names the
+  handler [D4]. <!-- proof: conformance conformance/core/handler_faults_alone.pta; conformance conformance/mods/handler_faults_alone.pta -->
 - A handler whose code waits runs as a task its event starts, owned by its unit, as
   `start` of a function holding its body would: its first lines run in a run of their
   own when the host next resumes paused calls. Paused, it is a paused call like any

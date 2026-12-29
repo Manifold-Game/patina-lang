@@ -1,13 +1,12 @@
 //! The model: a program of several mods run in Rust, as the language and the toy say.
 //!
 //! - **A run** is a body the runner starts (`on start`, `on tick`, the plan's call), a
-//!   call into another mod (its `serve`), or a handler hearing another mod's event.
+//!   call into another mod (its `serve`), or a handler hearing an event.
 //!   Each has a queue of what its mod raised. When its body is done, each raised
-//!   record is heard by the mod's own handler, then told to the host; a call's run
-//!   does so before it answers.
+//!   record is told to the host; a call's run does so before it answers.
 //! - **What the host was told** waits until the outermost run ends, then goes, in the
-//!   order told, to every other loaded mod that hears it, in the order the mods were
-//!   loaded, each hearing a run of its own.
+//!   order told, to the raising mod's own handler, then to every other loaded mod that
+//!   hears it, in the order the mods were loaded, each hearing a run of its own.
 //! - **A call that can fail** is a transaction: when it fails, every mod's `n` is put
 //!   back as it was before it, what it told the host is dropped, and, for a call of
 //!   the mod's own, what it raised in the caller's queue too. Lines printed stay.
@@ -208,17 +207,16 @@ impl Model<'_> {
         }
     }
 
-    /// A run's body is done: each record it raised heard by its mod's own handler,
-    /// then told to the host.
+    /// A run's body is done: each record it raised told to the host.
     fn finish(&mut self, r: Run) {
-        let (k, p) = (r.k, self.p);
-        for v in r.queue {
-            if let Some(h) = &p.mods[k].own_hear {
-                let mut hear = Run::new(k, v);
-                self.block(&mut hear, h).ok();
-            }
-            self.told.push((k, v));
-        }
+        self.told.extend(r.queue.into_iter().map(|v| (r.k, v)));
+    }
+
+    /// Mod `k`'s handler `h` hears `v`, a run of its own.
+    fn hear(&mut self, k: usize, v: i64, h: &[St]) {
+        let mut hear = Run::new(k, v);
+        self.block(&mut hear, h).ok();
+        self.finish(hear);
     }
 
     /// A run the runner starts, then what it told the host handed on.
@@ -229,14 +227,15 @@ impl Model<'_> {
         let p = self.p;
         while !self.told.is_empty() {
             let (from, v) = self.told.remove(0);
+            if let Some(h) = &p.mods[from].own_hear {
+                self.hear(from, v, h);
+            }
             for j in 0..p.mods.len() {
                 if j == from || !self.loaded(j) {
                     continue;
                 }
                 for (_, h) in p.mods[j].hears.iter().filter(|(d, _)| *d == from) {
-                    let mut hear = Run::new(j, v);
-                    self.block(&mut hear, h).ok();
-                    self.finish(hear);
+                    self.hear(j, v, h);
                 }
             }
         }

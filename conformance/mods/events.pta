@@ -1,7 +1,7 @@
 // Another mod's event: a `pub` event of a `pub` actor is heard by every loaded mod
 // with a handler of it, after the run that raised it ends, each in a run of its
-// own, in the order the mods were loaded; its own mod's handlers hear it first,
-// inside that run. What a hearer raises is heard after, and a hearer may call into
+// own, in the order the mods were loaded; its own mod's handlers hear it first, after
+// that run too, though the event was raised by a call into its mod. What a hearer raises is heard after, and a hearer may call into
 // the mod that raised the event, which is no longer running.
 // run: call door::Door.report
 // mod belts

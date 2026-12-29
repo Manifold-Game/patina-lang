@@ -62,6 +62,7 @@ impl<'c> InterpMods<'c> {
             .collect();
         let old_router = mods.router.replace(r.router);
         let was_kept = mods.kept.borrow().clone();
+        let sent = mods.host.borrow().outbox.len();
         let mut old = BTreeMap::new();
         for &w in &mine {
             let handle = mods.places[w].1.unwrap_or_default();
@@ -86,6 +87,7 @@ impl<'c> InterpMods<'c> {
             );
             drop(was);
             if let Err(e) = carried {
+                mods.host.borrow_mut().outbox.truncate(sent);
                 self.put_back_release(old, old_router, was_kept);
                 return Err((handle, Stop::Broken(e)));
             }
@@ -94,6 +96,7 @@ impl<'c> InterpMods<'c> {
         for &w in &mine {
             let handle = mods.places[w].1.unwrap_or_default();
             if let Err(stop) = self.upgrade_copies(w, &old[&w], (r.was, r.now)) {
+                mods.host.borrow_mut().outbox.truncate(sent);
                 self.put_back_release(old, old_router, was_kept);
                 return Err((handle, stop));
             }
@@ -102,7 +105,8 @@ impl<'c> InterpMods<'c> {
             let mut now = self.mods.worlds[w].borrow_mut();
             now.take_tasks(&mut was.world);
         }
-        Ok(())
+        // What the upgrades raised.
+        self.in_run_after(Ok(())).map_err(|stop| (0, stop))
     }
 
     /// The worlds `old` put back, the router that routed them, and the copies the

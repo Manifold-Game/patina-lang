@@ -223,12 +223,28 @@ impl ComponentTier {
         sites: Vec<SiteTable>,
         carry: bool,
     ) -> Result<(), String> {
-        let mut states = Vec::new();
-        for m in (0..self.components.len()).filter(|_| carry) {
-            let e = self.store.data().mods[m];
-            let (state,) = e.save_state.call(&mut self.store, ()).map_err(err)?;
-            states.push(state);
-        }
+        let states = match carry {
+            true => self.states()?,
+            false => Vec::new(),
+        };
+        self.start_over(components, sites, states)
+    }
+
+    /// Every mod's state ([`ComponentTier::save_state`]).
+    fn states(&mut self) -> Result<Vec<Vec<u8>>, String> {
+        (0..self.components.len())
+            .map(|m| self.save_state(m))
+            .collect()
+    }
+
+    /// `components` instantiated afresh in a new store, each given its state of
+    /// `states`, if any.
+    fn start_over(
+        &mut self,
+        components: Vec<Component>,
+        sites: Vec<SiteTable>,
+        states: Vec<Vec<u8>>,
+    ) -> Result<(), String> {
         let old = self.store.data();
         let host = Host {
             lines: Vec::new(),
@@ -555,24 +571,50 @@ impl ComponentTier {
                     handle,
                     payload,
                 } => {
-                    for to in self.store.data().router.hearers(event) {
-                        if to != from {
-                            let args = (event, handle, payload.clone());
-                            self.one_run(to, |st, e| e.hear.call(st, args))?;
-                        }
+                    for h in self.store.data().router.hearers(from, event) {
+                        let args = (h.handler, handle, payload.clone());
+                        self.deliver(h.module, &h.by, |st, e| e.hear.call(st, args))?;
                     }
                 }
                 Sent::Answer { key, payload } => {
                     for to in 0..self.components.len() {
                         if self.store.data().listening[to].contains(&key) {
                             let args = (key, payload.clone());
-                            self.one_run(to, |st, e| e.deliver.call(st, args))?;
+                            self.deliver(to, "a waiting call's answer", |st, e| {
+                                e.deliver.call(st, args)
+                            })?;
                         }
                     }
                 }
             }
         }
         Ok(v)
+    }
+
+    /// Something handed on to `by`, of mod `m`, as a run of its own. One that faults
+    /// undoes itself alone: a trap leaves the store's instances unenterable (the
+    /// component model's rule), so they are made afresh, each mod as it was before.
+    fn deliver(
+        &mut self,
+        m: usize,
+        by: &str,
+        f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<()>,
+    ) -> Result<(), Stop> {
+        let states = self.states().map_err(Stop::Broken)?;
+        let r = self.one_run(m, f);
+        if r != Err(Stop::Fault) {
+            return r;
+        }
+        let h = self.store.data_mut();
+        let why = h.fault.take();
+        h.outbox.faulted(by, why);
+        let (lines, outbox) = (std::mem::take(&mut h.lines), std::mem::take(&mut h.outbox));
+        let sites = h.sites.clone();
+        self.start_over(self.components.clone(), sites, states)
+            .map_err(Stop::Broken)?;
+        let h = self.store.data_mut();
+        (h.lines, h.outbox) = (lines, outbox);
+        Ok(())
     }
 
     /// Mod `m`'s export, called as a run of the mod's: the router told it runs. A
@@ -583,6 +625,10 @@ impl ComponentTier {
         f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<T>,
     ) -> Result<T, Stop> {
         let e = self.store.data().mods[m];
+        let (printed, sent) = (
+            self.store.data().lines.len(),
+            self.store.data().outbox.len(),
+        );
         let router = &mut self.store.data_mut().router;
         router.clear();
         router.enter(m, 0).map_err(Stop::Broken)?;
@@ -602,13 +648,16 @@ impl ComponentTier {
             // A run that trapped left its transactions open.
             self.store.data_mut().ledger.abort();
             // An instance a trap went through can't be entered again (the component
-            // model's rule), and a plan ends at a fault, showing the store after it:
-            // the store is put back, the mods' states are left.
+            // model's rule): the store is put back, and the mods' states are left to
+            // whoever makes fresh ones ([`ComponentTier::deliver`]). A plan ends at a
+            // fault of the run the toy started, showing the store after it.
             if let Some(mut undo) = self.store.data_mut().entered.abort() {
                 undo.mods.clear();
                 put_back(self.store.as_context_mut(), undo).map_err(|e| Stop::Broken(err(e)))?;
             }
-            self.store.data_mut().outbox.drop_all();
+            let h = self.store.data_mut();
+            h.outbox.truncate(sent);
+            patina_toy::run::mark_undone(&mut h.lines[printed..]);
         }
         r.map_err(|_| Stop::Fault)
     }
@@ -710,6 +759,10 @@ impl Tier for ComponentTier {
 
     fn take_fault(&mut self) -> Option<String> {
         self.store.data_mut().fault.take()
+    }
+
+    fn take_faulted(&mut self) -> Vec<String> {
+        self.store.data_mut().outbox.take_faults()
     }
 
     fn store(&self) -> toy_store::Store {

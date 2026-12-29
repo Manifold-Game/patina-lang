@@ -4368,6 +4368,15 @@ fn needs_and_events(
                 ));
                 continue;
             }
+            // A trait's event, on a host that carries no raise back to a handler.
+            if owner_trait(owner).is_some()
+                && prelude.limits.lacks(crate::limits::Lack::Events)
+                && let Some(d) =
+                    crate::limits::refusal(crate::limits::Lack::Events, h.event_range, &h.event)
+            {
+                out.push((c.file.clone(), d));
+                continue;
+            }
             // A placed thing that carries none of the mod's units, nor a
             // dependency's [K2d], has no events to hear.
             if let Some(i) = h.source
@@ -4401,11 +4410,10 @@ fn needs_and_events(
                 continue;
             };
             if of.events.iter().any(|e| e.name == *event) {
-                // A host that tells a mod only its own events refuses another's.
-                if of.foreign.is_some()
-                    && prelude.limits.lacks(crate::limits::Lack::ModEvents)
+                // A host that carries no raise back to a handler refuses the handler.
+                if prelude.limits.lacks(crate::limits::Lack::Events)
                     && let Some(d) = crate::limits::refusal(
-                        crate::limits::Lack::ModEvents,
+                        crate::limits::Lack::Events,
                         h.event_range,
                         &format!("{owner}.{event}"),
                     )

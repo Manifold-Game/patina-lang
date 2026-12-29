@@ -16,9 +16,9 @@
 //! `mods.call` is routed by the [`Router`] to the instance that serves it, whose
 //! `serve` runs inside the call; `mods.loaded` and `mods.things` are the router's
 //! answers. A call back into a mod that is running traps, and so does the caller.
-//! What a run sends past its mod waits in the [`Outbox`] until the outermost run
-//! ends: an event (`mods.raise`) then goes to each mod that hears it, through its
-//! `hear`; an answer to a paused call (`tasks.send`) to each mod that listens for
+//! What a run sends waits in the [`Outbox`] until the outermost run
+//! ends: an event (`mods.raise`) then goes to each handler that hears it, through its
+//! mod's `hear`; an answer to a paused call (`tasks.send`) to each mod that listens for
 //! its key (`tasks.listen`), through its `deliver`.
 //!
 //! The module begins and ends each run's transaction itself
@@ -882,6 +882,10 @@ impl Wasm {
         f: impl FnOnce(&mut Store<Host>, &Exports) -> Result<T, wasmi::Error>,
     ) -> Result<T, Stop> {
         let e = self.store.data().mods[m].clone();
+        let (printed, sent) = (
+            self.store.data().lines.len(),
+            self.store.data().outbox.len(),
+        );
         let router = &mut self.store.data_mut().router;
         router.clear();
         router.enter(m, 0).map_err(Stop::Broken)?;
@@ -906,14 +910,17 @@ impl Wasm {
             if let Some(undo) = self.store.data_mut().entered.abort() {
                 states::put_back(&mut self.store, undo).map_err(Stop::Broken)?;
             }
-            self.store.data_mut().outbox.drop_all();
+            let h = self.store.data_mut();
+            h.outbox.truncate(sent);
+            crate::run::mark_undone(&mut h.lines[printed..]);
         }
         r.map_err(|_| Stop::Fault)
     }
 
     /// Everything the runs sent, handed on in order, each delivery a run of its
-    /// own whose sends join the queue: an event to the `hear` of every mod that
+    /// own whose sends join the queue: an event to the `hear` of each handler that
     /// hears it, an answer to the `deliver` of every mod that listens for its key.
+    /// One that faults undoes itself alone, and the rest is still handed on.
     fn hand_on(&mut self) -> Result<(), Stop> {
         while let Some(sent) = self.store.data_mut().outbox.take_next() {
             match sent {
@@ -923,14 +930,12 @@ impl Wasm {
                     handle,
                     payload,
                 } => {
-                    for m in self.store.data().router.hearers(event) {
-                        if m == from {
-                            continue;
-                        }
-                        let (p, n) = self.put(m, &payload).map_err(Stop::Broken)?;
-                        self.one_run(m, |st, e| {
-                            e.hear.call(st, (event as i64, handle as i64, p, n))
-                        })?;
+                    for h in self.store.data().router.hearers(from, event) {
+                        let (p, n) = self.put(h.module, &payload).map_err(Stop::Broken)?;
+                        let r = self.one_run(h.module, |st, e| {
+                            (e.hear).call(st, (h.handler as i64, handle as i64, p, n))
+                        });
+                        self.delivered(&h.by, r)?;
                     }
                 }
                 Sent::Answer { key, payload } => {
@@ -939,12 +944,24 @@ impl Wasm {
                             continue;
                         }
                         let (p, n) = self.put(m, &payload).map_err(Stop::Broken)?;
-                        self.one_run(m, |st, e| e.deliver.call(st, (key as i64, p, n)))?;
+                        let r = self.one_run(m, |st, e| e.deliver.call(st, (key as i64, p, n)));
+                        self.delivered("a waiting call's answer", r)?;
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// A delivery to `by` ended: a fault kept beside the others'.
+    fn delivered(&mut self, by: &str, r: Result<(), Stop>) -> Result<(), Stop> {
+        if r == Err(Stop::Fault) {
+            let h = self.store.data_mut();
+            let why = h.fault.take();
+            h.outbox.faulted(by, why);
+            return Ok(());
+        }
+        r
     }
 
     /// `bytes` in mod `m`'s memory ([`states::put`]).
@@ -1089,6 +1106,10 @@ impl Tier for Wasm {
 
     fn take_fault(&mut self) -> Option<String> {
         self.store.data_mut().fault.take()
+    }
+
+    fn take_faulted(&mut self) -> Vec<String> {
+        self.store.data_mut().outbox.take_faults()
     }
 
     fn store(&self) -> crate::run::store::Store {

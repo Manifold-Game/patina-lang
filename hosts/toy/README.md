@@ -244,7 +244,7 @@ actors away with `// run: …, away 3 12` (ticks 3 to 12; `conformance/core/away
 
 A call may wait for an event: its own actor's (`wait opened`), one of an actor it needs
 (`wait door.opened`), or one the toy fires (`wait knock`, section 7a). The run that
-hears the event wakes it, after the event's handlers, and it goes on at the next
+raises the event wakes it, and it goes on at the next
 resume. A `wait until` polls: while one waits, the module says `wake(0)` and the toy
 resumes each tick (`conformance/core/wait_event.pta`, `wait_first.pta`).
 
@@ -300,8 +300,8 @@ actor Porch {
 
 The host fires it with the values as bytes, in order: `fire("knock",
 Payload::new().int(2).string("ada").into_bytes())`
-(`patina_link::generic::Payload`). A fire is a run: the handlers hear the event, then
-what they raised, and the paused calls that wait for it wake at the next resume. On a
+(`patina_link::generic::Payload`). A fire is a run: after it the toy runs the event's handlers, then
+those of what they raised, and the paused calls that wait for it wake at the next resume. On a
 host of instances `fire` takes the handle after the event's name, and only that
 carrier's units hear it. A conformance case fires one with `// run: …, fire 3 knock 2
 ada`, and `patina run <dir> --fire "3 knock 2 ada"` does the same.
@@ -388,11 +388,12 @@ Several mods run on the toy at once, each its own component, and call each other
   them back (`load-state`) and drops what the mod raised since
   (`conformance/mods/fails_after_call.pta`, `acts_undone.pta`,
   `fault_after_call.pta`). `src/run/entered.rs` keeps them for all three runners.
-- A `pub` event of a `pub` actor is heard by the mods that depend on its mod
-  (`on belt.carried(load: int, by: string)`): the module `raise`s it with its id and
-  values, and after the outermost run ends the toy hands it to the `hear` export of each
-  other mod that hears it, each a run of its own, in the order raised
-  (`conformance/mods/events.pta`).
+- A module `raise`s an event with its id and values, and after the outermost run ends
+  the toy runs each handler of it through its mod's `hear`, each a run of its own, in
+  the order raised: the raising mod's handlers, then, for a `pub` event of a `pub`
+  actor, those of the mods that depend on its mod (`on belt.carried(load: int, by:
+  string)`; `conformance/mods/events.pta`). A handler that faults undoes its own run
+  alone (`conformance/mods/handler_faults_alone.pta`).
 - A trait's event is heard through the trait (`on Weighs.tipped(w, by: int)`) from
   whatever offers it: the offerer's module also `raise`s it under the trait's id, the
   raising thing before its values, and the toy hands it to the `hear` of every other mod
@@ -492,7 +493,7 @@ It can't carry, and the checker refuses where each is written (the backend's lim
 - finding what offers a trait by distance (P0989);
 - a var that would keep a trait value (P0985).
 
-On a host that declares less than the toy, more is refused: another mod's event without
+On a host that declares less than the toy, more is refused: a handler of an event without
 `mods.raise` and `hear` (P0984), and a call of another mod's function that waits
 without `tasks.signals` (P0980).
 

@@ -181,12 +181,11 @@ impl ComponentTier {
                     handle,
                     payload,
                 } => {
-                    let to = self.store.data().router.hearers(event);
-                    for m in to.into_iter().filter(|m| *m != from) {
+                    for to in self.store.data().router.hearers(from, event) {
                         let payload = payload.clone();
-                        self.one_run((m, handle), |st, e| {
+                        self.deliver((to.module, handle), &to.by, |st, e| {
                             let hear = e.hear.ok_or_else(|| wasmtime::Error::msg("no `hear`"))?;
-                            hear.call(st, (event, handle, payload))
+                            hear.call(st, (to.handler, handle, payload))
                         })?;
                     }
                 }
@@ -197,7 +196,7 @@ impl ComponentTier {
                         .collect();
                     for (m, h) in to {
                         let payload = payload.clone();
-                        self.one_run((m, h), |st, e| {
+                        self.deliver((m, h), "a waiting call's answer", |st, e| {
                             let deliver = e
                                 .deliver
                                 .ok_or_else(|| wasmtime::Error::msg("no `deliver`"))?;
@@ -210,6 +209,29 @@ impl ComponentTier {
         Ok(())
     }
 
+    /// Something handed on to `by`, of mod `m` about node `node`, as a run of its own.
+    /// One that faults undoes itself alone, and is kept beside the others.
+    fn deliver(
+        &mut self,
+        at: (usize, u64),
+        by: &str,
+        f: impl FnOnce(&mut Store<Host>, Exports) -> wasmtime::Result<()>,
+    ) -> Result<(), Stop> {
+        let r = self.one_run(at, f);
+        if r != Err(Stop::Fault) {
+            return r;
+        }
+        let h = self.store.data_mut();
+        let why = h.fault.take();
+        h.outbox.faulted(by, why);
+        // A trap leaves the store's instances unenterable (the component model's
+        // rule): the host makes fresh ones over the copies put back.
+        let outbox = std::mem::take(&mut h.outbox);
+        self.reload().map_err(Stop::Broken)?;
+        self.store.data_mut().outbox = outbox;
+        Ok(())
+    }
+
     fn one_run<T>(
         &mut self,
         (m, node): (usize, u64),
@@ -218,7 +240,7 @@ impl ComponentTier {
         let h = self.store.data_mut();
         h.router.clear();
         h.router.enter(m, node).map_err(Stop::Broken)?;
-        let before = h.level();
+        let (before, printed) = (h.level(), h.lines.len());
         h.levels.clear();
         let e = h.pools[m][0];
         let r = f(&mut self.store, e);
@@ -236,6 +258,7 @@ impl ComponentTier {
             // An instance a trap went through can't be entered again (the component
             // model's rule), and a plan ends at a fault.
             h.put_back(before);
+            patina_toy::run::mark_undone(&mut h.lines[printed..]);
         }
         r.map_err(|_| Stop::Fault)
     }
@@ -367,7 +390,8 @@ impl NodeTier for ComponentTier {
             self.reload().map_err(|e| (0, Stop::Broken(e)))?;
             self.store.data_mut().fault = fault;
         }
-        r
+        r?;
+        self.hand_on().map_err(|stop| (0, stop))
     }
 
     fn gone(&mut self, node: u64) -> Result<(), Stop> {
@@ -390,6 +414,10 @@ impl NodeTier for ComponentTier {
 
     fn take_fault(&mut self) -> Option<String> {
         self.store.data_mut().fault.take()
+    }
+
+    fn take_faulted(&mut self) -> Vec<String> {
+        self.store.data_mut().outbox.take_faults()
     }
 }
 
