@@ -1,19 +1,20 @@
-//! A list a `var` local builds with `add` grows in place once the local alone holds
-//! its rows (`patina_ir::lower`, the local's ownership), run by the interpreter and
-//! by the toy's wasm runner alike. A local takes ownership only by copying once:
-//! a list it got from another local, a unit var, a setting, a parameter, a struct's
-//! field, another list's item, a call's result or across a wait may share its rows,
-//! and every other holder keeps the items it had. Building a list costs memory and
-//! steps in proportion to its count.
+//! A list a `var` local builds with `add` grows in place where its rows end the
+//! heap (`patina_ir::lists::PUSH`), run by the interpreter and by the toy's wasm
+//! runner alike, and every other holder of the rows keeps the items it had: a list
+//! the local got from another local, a unit var, a setting, a parameter, a struct's
+//! field, another list's item, a call's result or across a wait. Building a list one
+//! `add` after another, with nothing else allocated between them, costs memory and
+//! steps in proportion to its count; an allocation between two adds (a second list
+//! growing in the same loop, a string built for the item) copies the rows, which
+//! these cases don't measure.
 //!
-//! What fails without the rule: the aliasing cases are written so that each local
-//! that shares rows grows too. Growing in place whenever an `add` is reached (no
-//! ownership, and the push's check that the rows end the heap forced true) writes
-//! the second holder's item over the first's row, and each of those cases fails.
-//! The push's own check that the rows end the heap already keeps every holder's
-//! items for `add` alone: ownership is what a write at a place needs
-//! (`lists_owned_set.rs`). The size cases fail on the old lowering, which copied
-//! the whole list on every `add`: its heap grows with the square of the count.
+//! What fails without the change: the size cases fail on the interpreter while its
+//! heap global doesn't follow the host's allocations (`patina_interp`), as then no
+//! list's rows ever end the heap and every `add` copies the list: its heap grows with
+//! the square of the count. The aliasing cases are written so that each local that
+//! shares rows grows too: growing in place whenever an `add` is reached (the push's
+//! check that the rows end the heap forced true) writes the second holder's item over
+//! the first's row, and each of those cases fails.
 
 mod support;
 

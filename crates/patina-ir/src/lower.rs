@@ -873,7 +873,7 @@ fn lower_body_in(
         lw.defer_bodies.insert(key, body);
     }
     // Each list a local grows owns no rows when the call starts, a resumed call
-    // too: its first `add` copies.
+    // too: its first `xs[i] = v` copies.
     for id in grown_lists(&body.stmts) {
         let flag = lw.temp(ValTy::I32);
         lw.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
@@ -1028,10 +1028,12 @@ struct Lw<'a> {
     bulk: Option<Bulk>,
     /// Each `var` local a list is added to or written at a place in
     /// ([`Lw::expr_list_add`], [`Lw::list_set_owned`]): where the rows it alone
-    /// holds start, or 0 when it may share them. Its own `add` grows such rows in
-    /// place and `xs[i] = v` writes them where they are; any other use of the local,
-    /// a new value in it and every wait set it back to 0, so the next change copies
-    /// once.
+    /// holds start, or 0 when it may share them. `xs[i] = v` writes such rows where
+    /// they are; any other use of the local, a new value in it and every wait set it
+    /// back to 0, so the next write copies once. `add` keeps it: rows [`crate::lists::PUSH`] copied
+    /// are the local's own, and rows it grew in place stay so. (`add` grows rows in
+    /// place whenever they end the heap, owned or not: no other holder sees past its
+    /// own count.)
     owned: BTreeMap<u32, Local>,
     /// The local being read is a list whose rows the read keeps no hold on (a
     /// count, an item): its [`Lw::owned`] stays.
@@ -1298,7 +1300,7 @@ impl Lw<'_> {
         }
     }
 
-    /// `local` may share its rows from here on: its next `add` copies them.
+    /// `local` may share its rows from here on: its next `xs[i] = v` copies them.
     fn disown(&mut self, local: LocalId) {
         if let Some(&flag) = self.owned.get(&local.0) {
             self.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
