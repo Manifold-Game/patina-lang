@@ -198,7 +198,9 @@ pub trait Host {
 
     /// The heap's next free byte, when the host is the module's allocator: what the
     /// module's heap global then reads, as it does where the module bumps the heap
-    /// itself, so a list's push sees whether its rows end the heap.
+    /// itself, so a list's push sees whether its rows end the heap. Not read when the
+    /// module holds the runtime's allocator: that one moves the global itself, and
+    /// reading the host's instead would hand every allocation the same address.
     fn heap_top(&self) -> Option<u32> {
         None
     }
@@ -243,6 +245,9 @@ pub struct Machine<'m, H> {
     /// cost test reads to say where a call's steps go.
     pub profile: Option<std::collections::BTreeMap<&'m str, u64>>,
     by_name: HashMap<&'m str, &'m Function>,
+    /// The module holds the runtime's allocator ([`patina_ir::runtime::ALLOC`]): it
+    /// bumps the heap global itself, so the global is its own and never the host's.
+    own_alloc: bool,
 }
 
 /// Where the first data segment lies: low memory stays unmapped in spirit, so a
@@ -268,7 +273,12 @@ impl<'m, H: Host> Machine<'m, H> {
                 *slot = at as i32;
             }
         }
+        let own_alloc = module
+            .functions
+            .iter()
+            .any(|f| f.name == patina_ir::runtime::ALLOC);
         Machine {
+            own_alloc,
             module,
             mem,
             globals,
@@ -337,7 +347,7 @@ impl<'m, H: Host> Machine<'m, H> {
             Operand::F32(b) => Val::F32(f32::from_bits(*b)),
             Operand::Data(d) => Val::I32(self.data_at[d.0 as usize] as i32),
             Operand::Global(g) => match self.host.heap_top() {
-                Some(top) if *g == HEAP => Val::I32(top as i32),
+                Some(top) if *g == HEAP && !self.own_alloc => Val::I32(top as i32),
                 _ => Val::I32(self.globals[g.0 as usize]),
             },
         }
