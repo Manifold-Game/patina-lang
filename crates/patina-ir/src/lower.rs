@@ -873,7 +873,7 @@ fn lower_body_in(
         lw.defer_bodies.insert(key, body);
     }
     // Each list a local grows owns no rows when the call starts, a resumed call
-    // too: its first `xs[i] = v` copies.
+    // too, until an `add` or an `xs[i] = v` copies them.
     for id in grown_lists(&body.stmts) {
         let flag = lw.temp(ValTy::I32);
         lw.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
@@ -1300,7 +1300,8 @@ impl Lw<'_> {
         }
     }
 
-    /// `local` may share its rows from here on: its next `xs[i] = v` copies them.
+    /// `local` may share its rows from here on: its next `xs[i] = v` copies them,
+    /// unless an `add` copies them first.
     fn disown(&mut self, local: LocalId) {
         if let Some(&flag) = self.owned.get(&local.0) {
             self.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));

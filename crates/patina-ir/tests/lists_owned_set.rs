@@ -282,7 +282,6 @@ fn cases() -> Vec<(&'static str, i64)> {
         ("owned_then_returned", lists(&[&[7, 2], &[7, 8]])),
         ("owned_then_field", lists(&[&[7, 2], &[7, 8]])),
         ("owned_then_item", lists(&[&[7, 8], &[7, 2]])),
-        // Last: it changes the unit var `from_var` reads.
         ("owned_then_var", lists(&[&[7, 2], &[7, 8]])),
     ]
 }
