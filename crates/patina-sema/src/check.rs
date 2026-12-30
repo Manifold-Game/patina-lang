@@ -1119,6 +1119,8 @@ enum Callee<'a> {
     Own(&'a SyntaxToken),
     /// `print(…)` (0), `print.warn(…)` (1), `print.error(…)` (2).
     Print(u8, &'a SyntaxToken),
+    /// `print.memory(…)`: a `print` line with the run's heap use after its words.
+    PrintMemory(&'a SyntaxToken),
     /// Not something this compiler calls.
     Other,
 }
@@ -8258,6 +8260,61 @@ impl Cx<'_> {
             kind: ExprKind::Print {
                 level,
                 text: Box::new(text),
+                memory: false,
+            },
+            ty: Ty::Unit,
+            range,
+        }
+    }
+
+    /// `print.memory(…)`, `print.memory()`: a `print` line, its words (a `string`,
+    /// with values in it) then the bytes the run's heap holds. The count depends on
+    /// the compiler's build (what it allocates, what its optimiser removes), so it is
+    /// never a value: the call gives nothing, and the count goes only to the log,
+    /// where it can't reach a var, an event or a result.
+    #[inline(never)]
+    fn print_memory_call(
+        &mut self,
+        t: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        self.lacks(crate::limits::Lack::Printing, t.range, "print.memory");
+        let words = match args {
+            [] => Expr {
+                kind: ExprKind::Str(String::new()),
+                ty: Ty::Str,
+                range,
+            },
+            [a] if a.label().is_none()
+                && let Some(v) = a.value() =>
+            {
+                let words = self.expr(v, Some(Ty::Str));
+                // Text for each reader is a message's key and arguments: the count
+                // goes after words, so the words are a `string`.
+                if words.ty != Ty::Str && !words.ty.is_error() {
+                    let msg = "`print.memory` takes one string, the words before the count: `print.memory(\"after the build\")`";
+                    self.report(diag(|| Diagnostic::error("P0221", v.range(), msg)));
+                    return error_expr(range);
+                }
+                words
+            }
+            [a] if a.label().is_none() => return error_expr(range),
+            _ => {
+                let msg = format!(
+                    "`print.memory` takes one string, the words before the count: `print.memory(\"{}\")`",
+                    one_string(args)
+                );
+                self.report(diag(|| Diagnostic::error("P0221", range, msg)));
+                self.args_alone(Some(args));
+                return error_expr(range);
+            }
+        };
+        Expr {
+            kind: ExprKind::Print {
+                level: 0,
+                text: Box::new(words),
+                memory: true,
             },
             ty: Ty::Unit,
             range,
@@ -13057,6 +13114,7 @@ impl Cx<'_> {
             Callee::OwnFn(t) => self.unit_call(self.comp_index, t, Some(args), range, how),
             Callee::Own(t) => self.own_call(t, args, range, how),
             Callee::Print(level, t) => self.print_call(level, t, args, range),
+            Callee::PrintMemory(t) => self.print_memory_call(t, args, range),
             Callee::Other => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -13091,6 +13149,15 @@ impl Cx<'_> {
                 && matches!(n.text.as_str(), "warn" | "error") =>
             {
                 Callee::Print(if n.text == "warn" { 1 } else { 2 }, n)
+            }
+            // `print.memory(…)`: the run's heap use, in the log only.
+            AK::Field {
+                base: Some(base),
+                name: Some(n),
+            } if matches!(base.kind(), AK::Name(t) if t.text == "print" && self.lookup("print").is_none())
+                && n.text == "memory" =>
+            {
+                Callee::PrintMemory(n)
             }
             // `ItemStack.mint(…)`: made by the type itself [B7].
             AK::Field {

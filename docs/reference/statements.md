@@ -202,3 +202,29 @@ A host may declare a word that opens a block of code on another of its sides (Ma
 `wait …` and `start f()` are covered in [Waits and tasks](waits-and-tasks.md). Any
 expression may stand as a statement (a call); a value left unused on its own line is
 an error (P0308). `print(…)` writes a line where the host's `guest.print` sends it.
+
+### Printing
+
+`print("…")` writes one line, `print.warn("…")` and `print.error("…")` write it at
+those levels. Each takes one string, with the values in it (P0221).
+
+`print.memory("after the build")` writes a line at `print`'s level: the words, then
+how many bytes the run's heap holds, as `after the build: 18432 bytes in use`;
+`print.memory()` writes the count alone. It is for finding what fills a run's memory:
+put one before and after each step of the run and compare. The heap is scratch that
+starts again after each run, and nothing is freed during one, so the count only grows:
+each line is also the most the run has held so far. The heap holds what the run made;
+the module's own constant data lies below it and isn't counted.
+
+Compare lines of one run: the difference between two is what the run made between
+them. The count itself also holds what the host put there. On a host that keeps a
+thing's state in the module, a run whose heap reaches the kept state goes on past it,
+so from that line on the count includes the kept state and the space below it. The
+reference interpreter's test world never starts its heap again, so its counts run on
+from one run to the next.
+
+The count depends on the compiler's build (what it allocates, what its optimiser
+leaves out), not only on the code, so it is never a value: `print.memory` gives
+nothing, and a `let`, a var or a `return` that takes it is an error. The count goes only to the log, where it can't change what a run does.
+Reading it adds nothing to an allocation; the line costs what a `print` of a number
+costs.

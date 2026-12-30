@@ -300,6 +300,10 @@ fn zeros(results: &[ValTy]) -> Vec<Val> {
 }
 
 impl Host for Stub<'_> {
+    fn heap_top(&self) -> Option<u32> {
+        Some(self.heap)
+    }
+
     fn call(
         &mut self,
         mem: &mut Memory,

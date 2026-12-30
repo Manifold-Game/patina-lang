@@ -842,6 +842,8 @@ fn lower_body_in(
         next_label: 0,
         texts: Vec::new(),
         bulk: None,
+        owned: BTreeMap::new(),
+        peek: false,
     };
     lw.emit(Inst::Set(
         frame,
@@ -869,6 +871,13 @@ fn lower_body_in(
         lw.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
         lw.defer_flags.insert(key, flag);
         lw.defer_bodies.insert(key, body);
+    }
+    // Each list a local grows owns no rows when the call starts, a resumed call
+    // too, until an `add` or an `xs[i] = v` copies them.
+    for id in grown_lists(&body.stmts) {
+        let flag = lw.temp(ValTy::I32);
+        lw.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
+        lw.owned.insert(id, flag);
     }
     let mut wait_sites = Vec::new();
     if let (Some(analysis), Some(mode)) = (analysis, mode) {
@@ -927,6 +936,46 @@ fn lower_body_in(
     }
 }
 
+/// The `var` locals of `stmts` a list is changed in by name: added to
+/// (`xs.add(v)`) or written at a place (`xs[i] = v`).
+fn grown_lists(stmts: &[Stmt]) -> std::collections::BTreeSet<u32> {
+    use patina_sema::thir::Node;
+    let mut out = std::collections::BTreeSet::new();
+    patina_sema::thir::walk(stmts, &mut |n| {
+        match n {
+            Node::Expr(e) => {
+                if let TK::ListAdd { local, .. } = &e.kind {
+                    out.insert(local.0);
+                }
+            }
+            Node::Stmt(s) => {
+                if let Some(id) = list_set_in_place(s) {
+                    out.insert(id.0);
+                }
+            }
+        }
+        true
+    });
+    out
+}
+
+/// The local of `xs[i] = v` (or `xs[i] += v`) on a `var` local `xs`.
+fn list_set_in_place(s: &Stmt) -> Option<LocalId> {
+    let Stmt::Assign {
+        place: Place::Local(id),
+        op: None,
+        value,
+        ..
+    } = s
+    else {
+        return None;
+    };
+    match &value.kind {
+        TK::ListSet { list, .. } if matches!(list.kind, TK::Local(l) if l == *id) => Some(*id),
+        _ => None,
+    }
+}
+
 struct Lw<'a> {
     f: Function,
     layout: &'a FrameLayout,
@@ -977,6 +1026,18 @@ struct Lw<'a> {
     /// A list operation's bulk read, while its closure is lowered
     /// [lists-seams S7].
     bulk: Option<Bulk>,
+    /// Each `var` local a list is added to or written at a place in
+    /// ([`Lw::expr_list_add`], [`Lw::list_set_owned`]): where the rows it alone
+    /// holds start, or 0 when it may share them. `xs[i] = v` writes such rows where
+    /// they are; any other use of the local, a new value in it and every wait set it
+    /// back to 0, so the next write copies once. `add` keeps it: rows [`crate::lists::PUSH`] copied
+    /// are the local's own, and rows it grew in place stay so. (`add` grows rows in
+    /// place whenever they end the heap, owned or not: no other holder sees past its
+    /// own count.)
+    owned: BTreeMap<u32, Local>,
+    /// The local being read is a list whose rows the read keeps no hold on (a
+    /// count, an item): its [`Lw::owned`] stays.
+    peek: bool,
 }
 
 /// The values of one var read from every entity of a list before a list
@@ -1237,6 +1298,34 @@ impl Lw<'_> {
             line: lc.line,
             col: lc.col,
         }
+    }
+
+    /// `local` may share its rows from here on: its next `xs[i] = v` copies them,
+    /// unless an `add` copies them first.
+    fn disown(&mut self, local: LocalId) {
+        if let Some(&flag) = self.owned.get(&local.0) {
+            self.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
+        }
+    }
+
+    /// Every local's list may share its rows from here on.
+    fn disown_all(&mut self) {
+        let flags: Vec<Local> = self.owned.values().copied().collect();
+        for flag in flags {
+            self.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
+        }
+    }
+
+    /// A list read for its count or an item: a local is read where it is kept,
+    /// keeping its rows its own, as the read hands out no hold on them.
+    fn list_operand(&mut self, list: &TE) -> Vec<Operand> {
+        if !matches!(list.kind, TK::Local(_)) {
+            return self.expr(list);
+        }
+        self.peek = true;
+        let v = self.expr(list);
+        self.peek = false;
+        v
     }
 
     fn temp(&mut self, ty: ValTy) -> Local {
@@ -2143,6 +2232,12 @@ impl Lw<'_> {
             ));
             return;
         }
+        if let Some(id) = list_set_in_place(s)
+            && let Some(&flag) = self.owned.get(&id.0)
+        {
+            self.list_set_owned(id, flag, value);
+            return;
+        }
         let rhs = self.expr(value);
         let new = self.assigned(*place, *op, value, rhs);
         self.write_place(*place, new);
@@ -2504,10 +2599,13 @@ impl Lw<'_> {
 
     fn read_place(&mut self, place: Place) -> Vec<Operand> {
         match place {
-            Place::Local(id) => self.slots[id.0 as usize]
-                .iter()
-                .map(|l| Operand::Local(*l))
-                .collect(),
+            Place::Local(id) => {
+                self.disown(id);
+                self.slots[id.0 as usize]
+                    .iter()
+                    .map(|l| Operand::Local(*l))
+                    .collect()
+            }
             Place::Var(i) => self.load_slot(self.layout.var(i)),
             // A place of the host's own: read as its read node, its key the node's
             // fixed value.
@@ -2535,6 +2633,7 @@ impl Lw<'_> {
                 self.host_node(&node, &vals, Ty::Unit);
             }
             Place::Local(id) => {
+                self.disown(id);
                 let ls = self.slots[id.0 as usize].clone();
                 for (l, v) in ls.into_iter().zip(vals) {
                     self.emit(Inst::Set(l, Expr::Op(v)));
@@ -3074,7 +3173,11 @@ impl Lw<'_> {
             TK::ListItem { list, index } => self.expr_list_item(list, index),
             TK::ListSet { .. } => self.expr_list_set(e),
             TK::ListEdit { .. } => self.expr_list_edit(e),
-            TK::Print { level, text } => self.expr_print(*level, text, e.range),
+            TK::Print {
+                level,
+                text,
+                memory,
+            } => self.expr_print(*level, text, *memory, e.range),
             TK::StrOp { op, s, arg } => self.expr_str_op(*op, s, arg.as_deref()),
             TK::AddUnit { entity, unit } => self.expr_add(entity, *unit),
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
@@ -3243,7 +3346,7 @@ impl Lw<'_> {
         let TK::Count(list) = &e.kind else {
             unreachable!("`expr_count` lowers its own kind")
         };
-        let v = self.expr(list);
+        let v = self.list_operand(list);
         vec![self.set(
             ValTy::I64,
             Expr::Un(UnOp::ExtendU, ValTy::I32, v[1].clone()),
@@ -5627,6 +5730,9 @@ impl Lw<'_> {
         let TK::Local(id) = &e.kind else {
             unreachable!("`expr_local` lowers its own kind")
         };
+        if !self.peek {
+            self.disown(*id);
+        }
         let slots = self.slots[id.0 as usize].clone();
         if !self.body.local(*id).mutable {
             // A `let`, a parameter or a loop's name never changes while
@@ -5793,8 +5899,14 @@ impl Lw<'_> {
     /// `print(…)` at `level`: the text, with the print's site (out of line, as
     /// every arm with locals of its own: [`Self::expr`] is on every level's path).
     #[inline(never)]
-    fn expr_print(&mut self, level: u8, text: &TE, at: TextRange) -> Vec<Operand> {
+    fn expr_print(&mut self, level: u8, text: &TE, memory: bool, at: TextRange) -> Vec<Operand> {
+        // `print.memory(…)`: the count is read before the line's words are made.
+        let used = memory.then(|| self.heap_used());
         let mut args = self.expr(text);
+        if let Some(used) = used {
+            let words = !matches!(&text.kind, TK::Str(s) if s.is_empty());
+            args = self.memory_line(if words { args } else { vec![] }, used);
+        }
         // Text for each reader is a message: the log shows its key and arguments,
         // which the host backend writes as the host takes them (screens-text-1 E5).
         let print = if text.ty == Ty::Text && self.names.text.is_some() && args.len() == 2 {
@@ -5811,6 +5923,44 @@ impl Lw<'_> {
             results: vec![],
         });
         vec![]
+    }
+
+    /// The bytes the run's heap holds, as an `int`: the heap pointer less the heap's
+    /// base. The allocator only bumps the pointer, and the heap starts again only
+    /// after the run, so this is also the most the run has held so far. Reading it
+    /// costs two `global.get`s, a subtraction and a widening; the allocator is as it
+    /// was.
+    fn heap_used(&mut self) -> Local {
+        let used = self.temp(ValTy::I32);
+        self.emit(Inst::Set(
+            used,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I32,
+                Operand::Global(crate::HEAP),
+                Operand::Global(crate::HEAP_BASE),
+            ),
+        ));
+        let wide = self.temp(ValTy::I64);
+        self.emit(Inst::Set(
+            wide,
+            Expr::Un(UnOp::ExtendU, ValTy::I32, Operand::Local(used)),
+        ));
+        wide
+    }
+
+    /// `print.memory(…)`'s line: its words (a `string`'s pointer and length; none
+    /// for `print.memory()`), then the count [`Self::heap_used`] read.
+    fn memory_line(&mut self, words: Vec<Operand>, used: Local) -> Vec<Operand> {
+        let count = self.int_text(Operand::Local(used));
+        let mut pieces = Vec::new();
+        if let [ptr, len] = &words[..] {
+            pieces.push((ptr.clone(), len.clone()));
+            pieces.push(self.words(": "));
+        }
+        pieces.push(count);
+        pieces.push(self.words(" bytes in use"));
+        self.text_of(pieces)
     }
 
     /// A data record's trait value in a `string`: its struct's name, the value's
@@ -6117,7 +6267,8 @@ impl Lw<'_> {
 
     /// `out.add(q)`: a list one row longer, `q` written after the old rows, kept in
     /// `out`'s slots. The rows stay where they are when they end the heap
-    /// ([`crate::lists::PUSH`]), and are copied otherwise.
+    /// ([`crate::lists::PUSH`]), and are copied otherwise. Whether `out` alone holds
+    /// its rows afterwards ([`Lw::owned`]) is kept for `xs[i] = v`.
     #[inline(never)]
     fn expr_list_add(&mut self, local: LocalId, item: &TE) -> Vec<Operand> {
         let vals = self.expr(item);
@@ -6134,6 +6285,39 @@ impl Lw<'_> {
             ],
             results: vec![new],
         });
+        if let Some(flag) = self.owned.get(&local.0).copied() {
+            // Its own afterwards: rows PUSH copied are new, and rows it held alone
+            // and grew in place are still its alone.
+            let moved = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Ne,
+                    ValTy::I32,
+                    Operand::Local(new),
+                    Operand::Local(ptr),
+                ),
+            );
+            let held = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Ne, ValTy::I32, Operand::Local(flag), Operand::I32(0)),
+            );
+            let same = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(flag),
+                    Operand::Local(ptr),
+                ),
+            );
+            let kept = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, held, same));
+            let own = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, moved, kept));
+            self.emit_if(
+                own,
+                vec![Inst::Set(flag, Expr::Op(Operand::Local(new)))],
+                vec![Inst::Set(flag, Expr::Op(Operand::I32(0)))],
+            );
+        }
         let at = self.row_at(Operand::Local(new), Operand::Local(n), stride);
         self.store_row(item.ty, at, 0, vals);
         let more = self.set(
@@ -6143,6 +6327,82 @@ impl Lw<'_> {
         self.emit(Inst::Set(ptr, Expr::Op(Operand::Local(new))));
         self.emit(Inst::Set(n, Expr::Op(more)));
         vec![]
+    }
+
+    /// `new`: room for `more` rows of `stride` bytes, the first `n` copied from
+    /// `rows`.
+    fn copied_rows(&mut self, new: Local, rows: Operand, n: Operand, more: Operand, stride: i32) {
+        let bytes = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Mul, ValTy::I32, more, Operand::I32(stride)),
+        );
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![bytes, Operand::I32(8)],
+            results: vec![new],
+        });
+        self.copy_rows(Operand::Local(new), rows, n, stride as u32);
+    }
+
+    /// `xs[i] = v` on a `var` local that may own its rows ([`Lw::owned`]): row `i`
+    /// written where it is when `xs` alone holds the rows, else in a copy that `xs`
+    /// owns from then on. A place outside the list fails the run at the line, as
+    /// [`Lw::expr_list_set`] says.
+    fn list_set_owned(&mut self, local: LocalId, flag: Local, e: &TE) {
+        let TK::ListSet {
+            list,
+            index,
+            op,
+            value,
+        } = &e.kind
+        else {
+            unreachable!("`list_set_owned` lowers a list's write at a place")
+        };
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        let stride = list_stride(item);
+        let v = self.list_operand(list);
+        let i = self.expr(index);
+        let x = self.expr(value);
+        if v.len() < 2 || i.is_empty() {
+            return;
+        }
+        let (rows, n) = (v[0].clone(), v[1].clone());
+        let (inside, at) = self.list_place(i[0].clone(), n.clone());
+        let outside = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, inside));
+        self.fault_if(
+            outside,
+            "the list has no item at that place: its places count from 0 to one less than its count"
+                .into(),
+            index.range,
+        );
+        let new_vals = match op {
+            Some(op) => {
+                let row = self.row_at(rows.clone(), at.clone(), stride);
+                let old = self.load_row(item, row, 0);
+                self.binary_values(*op, item, value.ty, old, x, e.range)
+            }
+            None => x,
+        };
+        let held = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I32, Operand::Local(flag), Operand::I32(0)),
+        );
+        let same = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I32, Operand::Local(flag), rows.clone()),
+        );
+        let own = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, held, same));
+        let new = self.temp(ValTy::I32);
+        self.out.push(Vec::new());
+        self.copied_rows(new, rows.clone(), n.clone(), n.clone(), stride as i32);
+        let copy = self.out.pop().expect("the copy");
+        self.emit_if(own, vec![Inst::Set(new, Expr::Op(rows))], copy);
+        let to = self.row_at(Operand::Local(new), at, stride);
+        self.store_row(item, to, 0, new_vals);
+        let slots = self.slots[local.0 as usize].clone();
+        self.emit(Inst::Set(slots[0], Expr::Op(Operand::Local(new))));
+        self.emit(Inst::Set(slots[1], Expr::Op(n)));
+        self.emit(Inst::Set(flag, Expr::Op(Operand::Local(new))));
     }
 
     /// The values a call gives a parameter that takes any number of them, as a
@@ -6245,7 +6505,7 @@ impl Lw<'_> {
             unreachable!("`expr_list_at` lowers its own kind")
         };
         let item = list.ty.item().unwrap_or(Ty::Error);
-        let v = self.expr(list);
+        let v = self.list_operand(list);
         let i = self.expr(index);
         let out = self.opt_temps(item);
         if v.len() < 2 || i.is_empty() {
@@ -6267,7 +6527,7 @@ impl Lw<'_> {
     /// [lang-core-2].
     fn expr_list_item(&mut self, list: &TE, index: &TE) -> Vec<Operand> {
         let item = list.ty.item().unwrap_or(Ty::Error);
-        let v = self.expr(list);
+        let v = self.list_operand(list);
         let i = self.expr(index);
         if v.len() < 2 || i.is_empty() {
             return flat(item).into_iter().map(zero_of).collect();
@@ -6278,7 +6538,8 @@ impl Lw<'_> {
     }
 
     /// `xs[i] = v`: new rows, the old ones copied and row `i` written; a place
-    /// outside the list fails the run at the line [lang-core-2].
+    /// outside the list fails the run at the line [lang-core-2]. On a `var` local's
+    /// own rows the write is [`Lw::list_set_owned`]'s.
     fn expr_list_set(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ListSet {
             list,
@@ -9151,6 +9412,7 @@ impl Lw<'_> {
 
     /// Put values into a local's slots.
     fn bind(&mut self, local: LocalId, vals: Vec<Operand>) {
+        self.disown(local);
         let ls = self.slots[local.0 as usize].clone();
         for (l, v) in ls.into_iter().zip(vals) {
             self.emit(Inst::Set(l, Expr::Op(v)));
@@ -10645,6 +10907,8 @@ impl Lw<'_> {
     /// An expression at a statement's top that holds sites: a wait, a call that
     /// waits, a `match` whose arms wait.
     fn site_expr(&mut self, e: &TE) -> Vec<Operand> {
+        // A list kept across a wait may be held by the paused call's frame.
+        self.disown_all();
         match &e.kind {
             // A fill's failure handled where it stands [world-fill].
             TK::OrElse { value: x, .. }

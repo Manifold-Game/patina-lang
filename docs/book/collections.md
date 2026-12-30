@@ -122,6 +122,59 @@ table or object, and both would start with `zed`. Patina copies instead, so a li
 handed to a function, kept in a struct or sent with an event can't be changed behind your
 back. The copy is cheap: the two names share the items until one of them changes.
 
+Building a list is cheap too. `add` puts the item after the others, in place when
+nothing has been kept after the list since, so a list of n items built one `add` at a time
+costs memory and fuel in proportion to n. Another name for the same list keeps seeing its
+own items: the new one is past its end. Anything made between two adds is kept after
+the list, though, and then the next `add` copies the whole list: `names.add("item {i}")`
+makes its string first, so a list of n such strings built that way costs in proportion
+to n squared.
+
+`xs[i] = v` on a local `var` (one in a function or a handler) writes the item where it
+is when that `var` alone holds the list. A unit's var copies its list on each such
+write, as `starters[0] = "zed"` above does: write the items in a local `var` and assign
+the list to the unit's var once.
+The first write to a list the `var` got from somewhere else (another name, a unit's var,
+a parameter, a field, another list, a call, or across a `wait`) copies it once, and the
+source keeps its items. The `var` gives the list up again whenever the whole list is
+read: passed to a function, assigned or kept anywhere, walked by `for x in xs`, or held
+across a `wait`. Reading its `count` or one item (`xs[i]`) keeps it.
+
+```patina
+actor Tally {
+    fn sum(xs: [int]) -> int {
+        var total = 0
+        for x in xs {
+            total += x
+        }
+        return total
+    }
+
+    fn fast(n: int) -> int {
+        var xs = [0, 0, 0, 0]
+        for i in 0 until n {
+            xs[i % 4] = i
+        }
+        return sum(xs)
+    }
+
+    fn slow(n: int) -> int {
+        var xs = [0, 0, 0, 0]
+        var last = 0
+        for i in 0 until n {
+            xs[i % 4] = i
+            last = sum(xs)
+        }
+        return last
+    }
+}
+```
+
+`fast` reads only the finished list: its first write copies the list written out once,
+and every write after it lands in place. `slow` passes the
+whole list to `sum` on every turn, so the next write copies it. Read the count or single
+items inside the loop, or keep a running total, and read the whole list once it is done.
+
 Two lists are `==` when they have as many items and each pair at the same place is `==`.
 
 ## Maps look values up by key
