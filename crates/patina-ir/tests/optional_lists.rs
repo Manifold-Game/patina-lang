@@ -19,9 +19,13 @@ const NOTIFY: &str =
 /// One whose default is an empty list ("nobody"), not `none`.
 const QUIET: &str = "host fn Console.quiet(msg: string, to: [int]? = []) = \"Console.quiet\"\n";
 
+/// One whose optional map's default is an empty map, not `none`.
+const TARE: &str =
+    "host fn Console.tare(msg: string, by: [string: float]? = [:]) = \"Console.tare\"\n";
+
 fn text() -> String {
     format!(
-        "{}\n{NOTIFY}{QUIET}",
+        "{}\n{NOTIFY}{QUIET}{TARE}",
         patina_toy::ToyHost.prelude_source().text
     )
 }
@@ -160,6 +164,28 @@ fn a_var_of_an_optional_list_is_refused_until_one_can_be_saved() {
         refusal.help.as_deref(),
         Some("write `var to: [int] = []`: an empty list stands for none")
     );
+}
+
+/// A prelude may give an optional map `[:]` as its default: a call that leaves the
+/// parameter out passes an empty map, not `none`.
+#[test]
+fn an_optional_map_may_default_to_an_empty_map() {
+    let p = prelude();
+    let tare = p
+        .all_members()
+        .find(|m| m.name == "tare")
+        .expect("the prelude's `Console.tare`");
+    assert_eq!(
+        tare.params[1].default,
+        Some(patina_sema::items::Const::Empty)
+    );
+    let c = front()
+        .compile("actor Scale {\n    pub fn go() {\n        console.tare(\"a\")\n    }\n}\n");
+    let mut w = World::new(&c);
+    w.call("Scale.go", &[]).unwrap();
+    let calls = called(&w, "host:Console.tare");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0][2].i32(), 1, "a map, not none");
 }
 
 /// Where a struct's field is why a var can't be kept, P0407 names the field and what
