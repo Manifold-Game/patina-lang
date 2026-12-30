@@ -1667,17 +1667,6 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
                 (ast::ExprKind::Literal(t), Ty::Bool) if t.text == "true" || t.text == "false" => {
                     Some(crate::items::Const::Bool(t.text == "true"))
                 }
-                (ast::ExprKind::DotCase(Some(c)), Ty::Enum(e)) => {
-                    let case = p.enums[e as usize].cases.iter().position(|x| *x == c.text);
-                    if case.is_none() {
-                        diags.push(Diagnostic::error(
-                            "P0409",
-                            c.range,
-                            format!("`{}` has no case `{}`", p.enums[e as usize].name, c.text),
-                        ));
-                    }
-                    case.map(|i| crate::items::Const::Enum(e, i as u16))
-                }
                 (ast::ExprKind::DotCase(Some(c)), Ty::Payload(pl)) => {
                     let case = pl.case(&c.text).filter(|i| pl.cases[*i].1.is_empty());
                     if case.is_none() {
@@ -1695,8 +1684,9 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
                     }
                     case.map(|i| crate::items::Const::Case(i as u16, Vec::new()))
                 }
-                // Any other default (a number, text, `[]`, `[:]`, a list) as a field's is: one
-                // the compiler can't take is an error where the prelude writes it.
+                // Any other default (a number, text, an enum case, `[]`, `[:]`, a list) as a
+                // field's is: one the compiler can't take is an error where the prelude
+                // writes it, an unknown case with the cases there are.
                 _ => field_default(d, &pn.text, ty, &p, "", &mut diags),
             });
             params.push(ParamSig {
@@ -4453,7 +4443,7 @@ fn field_default(
                 Diagnostic::error(
                     "P0409",
                     e.range(),
-                    "a field's default must be a value written out in this compiler",
+                    "a default must be a value written out in this compiler",
                 )
                 .help("write the value itself: a number with its unit, `none` or an enum case"),
             );

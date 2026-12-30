@@ -1142,6 +1142,12 @@ pub(crate) fn const_text(
             _ => return None,
         },
         Const::Empty => "[:]".into(),
+        Const::List(items) => {
+            let item = ty.item()?;
+            let parts: Option<Vec<String>> =
+                items.iter().map(|v| const_text(prelude, v, item)).collect();
+            format!("[{}]", parts?.join(", "))
+        }
         _ => return None,
     })
 }
