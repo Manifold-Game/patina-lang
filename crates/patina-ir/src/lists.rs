@@ -1,7 +1,8 @@
 //! A list's functions that are not written in place where they are used
 //! [T3; lang-core-2]. A list is where its rows are in this run's memory and how many
-//! there are; no row is ever written after its list is made, so copying a list
-//! shares its rows and every change makes new ones. These are in a module only
+//! there are; copying a list shares its rows, and a change makes new ones unless
+//! the one changing them alone holds them (a `var` local's own rows, written in
+//! place by its `add` and `xs[i] = v`). These are in a module only
 //! when its code calls them ([`used`]): a mod with no such list carries none.
 //!
 //! - [`PUSH`] puts one more row after a list's last. When the rows end where the

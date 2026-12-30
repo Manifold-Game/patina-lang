@@ -936,18 +936,44 @@ fn lower_body_in(
     }
 }
 
-/// The `var` locals of `stmts` a list is added to by name (`xs.add(v)`).
+/// The `var` locals of `stmts` a list is changed in by name: added to
+/// (`xs.add(v)`) or written at a place (`xs[i] = v`).
 fn grown_lists(stmts: &[Stmt]) -> std::collections::BTreeSet<u32> {
+    use patina_sema::thir::Node;
     let mut out = std::collections::BTreeSet::new();
     patina_sema::thir::walk(stmts, &mut |n| {
-        if let patina_sema::thir::Node::Expr(e) = n
-            && let TK::ListAdd { local, .. } = &e.kind
-        {
-            out.insert(local.0);
+        match n {
+            Node::Expr(e) => {
+                if let TK::ListAdd { local, .. } = &e.kind {
+                    out.insert(local.0);
+                }
+            }
+            Node::Stmt(s) => {
+                if let Some(id) = list_set_in_place(s) {
+                    out.insert(id.0);
+                }
+            }
         }
         true
     });
     out
+}
+
+/// The local of `xs[i] = v` (or `xs[i] += v`) on a `var` local `xs`.
+fn list_set_in_place(s: &Stmt) -> Option<LocalId> {
+    let Stmt::Assign {
+        place: Place::Local(id),
+        op: None,
+        value,
+        ..
+    } = s
+    else {
+        return None;
+    };
+    match &value.kind {
+        TK::ListSet { list, .. } if matches!(list.kind, TK::Local(l) if l == *id) => Some(*id),
+        _ => None,
+    }
 }
 
 struct Lw<'a> {
@@ -1000,10 +1026,12 @@ struct Lw<'a> {
     /// A list operation's bulk read, while its closure is lowered
     /// [lists-seams S7].
     bulk: Option<Bulk>,
-    /// Each `var` local a list is added to ([`Lw::expr_list_add`]): where the rows
-    /// it alone holds start, or 0 when it may share them. Its own `add` grows such
-    /// rows in place; any other use of the local, a new value in it and every wait
-    /// set it back to 0, so the next `add` copies once.
+    /// Each `var` local a list is added to or written at a place in
+    /// ([`Lw::expr_list_add`], [`Lw::list_set_owned`]): where the rows it alone
+    /// holds start, or 0 when it may share them. Its own `add` grows such rows in
+    /// place and `xs[i] = v` writes them where they are; any other use of the local,
+    /// a new value in it and every wait set it back to 0, so the next change copies
+    /// once.
     owned: BTreeMap<u32, Local>,
     /// The local being read is a list whose rows the read keeps no hold on (a
     /// count, an item): its [`Lw::owned`] stays.
@@ -2199,6 +2227,12 @@ impl Lw<'_> {
                     Operand::I64(1),
                 ),
             ));
+            return;
+        }
+        if let Some(id) = list_set_in_place(s)
+            && let Some(&flag) = self.owned.get(&id.0)
+        {
+            self.list_set_owned(id, flag, value);
             return;
         }
         let rhs = self.expr(value);
@@ -6205,7 +6239,12 @@ impl Lw<'_> {
             // and grew in place are still its alone.
             let moved = self.set(
                 ValTy::I32,
-                Expr::Bin(BinOp::Ne, ValTy::I32, Operand::Local(new), Operand::Local(ptr)),
+                Expr::Bin(
+                    BinOp::Ne,
+                    ValTy::I32,
+                    Operand::Local(new),
+                    Operand::Local(ptr),
+                ),
             );
             let held = self.set(
                 ValTy::I32,
@@ -6213,7 +6252,12 @@ impl Lw<'_> {
             );
             let same = self.set(
                 ValTy::I32,
-                Expr::Bin(BinOp::Eq, ValTy::I32, Operand::Local(flag), Operand::Local(ptr)),
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(flag),
+                    Operand::Local(ptr),
+                ),
             );
             let kept = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, held, same));
             let own = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, moved, kept));
@@ -6236,7 +6280,7 @@ impl Lw<'_> {
 
     /// `new`: room for `more` rows of `stride` bytes, the first `n` copied from
     /// `rows`.
-    fn copied_rows(&mut self, new: Local, rows: Local, n: Local, more: Operand, stride: i32) {
+    fn copied_rows(&mut self, new: Local, rows: Operand, n: Operand, more: Operand, stride: i32) {
         let bytes = self.set(
             ValTy::I32,
             Expr::Bin(BinOp::Mul, ValTy::I32, more, Operand::I32(stride)),
@@ -6246,12 +6290,68 @@ impl Lw<'_> {
             args: vec![bytes, Operand::I32(8)],
             results: vec![new],
         });
-        self.copy_rows(
-            Operand::Local(new),
-            Operand::Local(rows),
-            Operand::Local(n),
-            stride as u32,
+        self.copy_rows(Operand::Local(new), rows, n, stride as u32);
+    }
+
+    /// `xs[i] = v` on a `var` local that may own its rows ([`Lw::owned`]): row `i`
+    /// written where it is when `xs` alone holds the rows, else in a copy that `xs`
+    /// owns from then on. A place outside the list fails the run at the line, as
+    /// [`Lw::expr_list_set`] says.
+    fn list_set_owned(&mut self, local: LocalId, flag: Local, e: &TE) {
+        let TK::ListSet {
+            list,
+            index,
+            op,
+            value,
+        } = &e.kind
+        else {
+            unreachable!("`list_set_owned` lowers a list's write at a place")
+        };
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        let stride = list_stride(item);
+        let v = self.list_operand(list);
+        let i = self.expr(index);
+        let x = self.expr(value);
+        if v.len() < 2 || i.is_empty() {
+            return;
+        }
+        let (rows, n) = (v[0].clone(), v[1].clone());
+        let (inside, at) = self.list_place(i[0].clone(), n.clone());
+        let outside = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, inside));
+        self.fault_if(
+            outside,
+            "the list has no item at that place: its places count from 0 to one less than its count"
+                .into(),
+            index.range,
         );
+        let new_vals = match op {
+            Some(op) => {
+                let row = self.row_at(rows.clone(), at.clone(), stride);
+                let old = self.load_row(item, row, 0);
+                self.binary_values(*op, item, value.ty, old, x, e.range)
+            }
+            None => x,
+        };
+        let held = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I32, Operand::Local(flag), Operand::I32(0)),
+        );
+        let same = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I32, Operand::Local(flag), rows.clone()),
+        );
+        let own = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, held, same));
+        let new = self.temp(ValTy::I32);
+        self.out.push(Vec::new());
+        self.copied_rows(new, rows.clone(), n.clone(), n.clone(), stride as i32);
+        let copy = self.out.pop().expect("the copy");
+        self.emit_if(own, vec![Inst::Set(new, Expr::Op(rows))], copy);
+        let to = self.row_at(Operand::Local(new), at, stride);
+        self.store_row(item, to, 0, new_vals);
+        let slots = self.slots[local.0 as usize].clone();
+        self.emit(Inst::Set(slots[0], Expr::Op(Operand::Local(new))));
+        self.emit(Inst::Set(slots[1], Expr::Op(n)));
+        self.emit(Inst::Set(flag, Expr::Op(Operand::Local(new))));
     }
 
     /// The values a call gives a parameter that takes any number of them, as a
@@ -6387,7 +6487,8 @@ impl Lw<'_> {
     }
 
     /// `xs[i] = v`: new rows, the old ones copied and row `i` written; a place
-    /// outside the list fails the run at the line [lang-core-2].
+    /// outside the list fails the run at the line [lang-core-2]. On a `var` local's
+    /// own rows the write is [`Lw::list_set_owned`]'s.
     fn expr_list_set(&mut self, e: &TE) -> Vec<Operand> {
         let TK::ListSet {
             list,
