@@ -4418,6 +4418,13 @@ fn field_default(
         }
         return Some(crate::items::Const::List(out));
     }
+    // An optional map's may be `[:]`: an empty map, not `none`.
+    if let (Ty::Opt(inner), ast::ExprKind::Map(entries)) = (ty, e.kind())
+        && entries.is_empty()
+        && matches!(*inner, Ty::Map(_))
+    {
+        return Some(crate::items::Const::Empty);
+    }
     match written(e, Some(ty), p, file, diags) {
         Written::Value(c, vty, range) => match fit(c, vty, ty) {
             Some((c, _)) => Some(c),
