@@ -39,7 +39,8 @@ fn count(line: &str) -> i64 {
 
 /// `c` with the wasm backend's own allocator in it. A test world's host otherwise
 /// serves `patina.rt.alloc` from a heap of its own, and the module's `HEAP`, which
-/// `print.memory` reads, never moves; in a game the backend's allocator moves it.
+/// `print.memory` reads, gives that heap's top instead; in a game the backend's
+/// allocator moves it.
 /// With the runtime's `alloc` linked in, the count is the one a game prints.
 ///
 /// The fix is here, not in the interpreter: moving `HEAP` past what the test host

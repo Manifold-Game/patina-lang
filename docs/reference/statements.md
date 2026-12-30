@@ -216,6 +216,13 @@ starts again after each run, and nothing is freed during one, so the count only 
 each line is also the most the run has held so far. The heap holds what the run made;
 the module's own constant data lies below it and isn't counted.
 
+Compare lines of one run: the difference between two is what the run made between
+them. The count itself also holds what the host put there. On a host that keeps a
+thing's state in the module, a run whose heap reaches the kept state goes on past it,
+so from that line on the count includes the kept state and the space below it. The
+reference interpreter's test world never starts its heap again, so its counts run on
+from one run to the next.
+
 The count depends on the compiler's build (what it allocates, what its optimiser
 leaves out), not only on the code, so it is never a value: `print.memory` gives
 nothing, and a `let`, a var or a `return` that takes it is an error. The count goes only to the log, where it can't change what a run does.
