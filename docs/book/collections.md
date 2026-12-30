@@ -146,10 +146,8 @@ actor Tally {
 
     fn fast(n: int) -> int {
         var xs = [0, 0, 0, 0]
-        var i = 0
-        while i < n {
+        for i in 0 until n {
             xs[i % 4] = i
-            i += 1
         }
         return sum(xs)
     }
@@ -157,11 +155,9 @@ actor Tally {
     fn slow(n: int) -> int {
         var xs = [0, 0, 0, 0]
         var last = 0
-        var i = 0
-        while i < n {
+        for i in 0 until n {
             xs[i % 4] = i
             last = sum(xs)
-            i += 1
         }
         return last
     }
