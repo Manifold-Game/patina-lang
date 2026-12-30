@@ -16,8 +16,14 @@ use patina_sema::{HostPrelude, Ty};
 const NOTIFY: &str =
     "host fn Console.notify(msg: string, to: [int]? = none) = \"Console.notify\"\n";
 
+/// One whose default is an empty list ("nobody"), not `none`.
+const QUIET: &str = "host fn Console.quiet(msg: string, to: [int]? = []) = \"Console.quiet\"\n";
+
 fn text() -> String {
-    format!("{}\n{NOTIFY}", patina_toy::ToyHost.prelude_source().text)
+    format!(
+        "{}\n{NOTIFY}{QUIET}",
+        patina_toy::ToyHost.prelude_source().text
+    )
 }
 
 fn front() -> Front {
@@ -38,10 +44,15 @@ fn prelude() -> HostPrelude {
 
 /// Each `Console.notify` the run made, by its arguments.
 fn notified(w: &World<'_>) -> Vec<Vec<Val>> {
+    called(w, "host:Console.notify")
+}
+
+/// Each call of host function `name` the run made, by its arguments.
+fn called(w: &World<'_>, name: &str) -> Vec<Vec<Val>> {
     w.m.host
         .log
         .iter()
-        .filter(|e| e.name == "host:Console.notify")
+        .filter(|e| e.name == name)
         .map(|e| e.args.clone())
         .collect()
 }
@@ -98,6 +109,29 @@ fn an_empty_list_and_none_reach_the_host_apart() {
     assert_eq!(count(&calls[3]), 2);
 }
 
+/// A prelude may give an optional list `[]` as its default: a call that leaves the
+/// parameter out passes an empty list, not `none`.
+#[test]
+fn an_optional_list_may_default_to_an_empty_list() {
+    let p = prelude();
+    let quiet = p
+        .all_members()
+        .find(|m| m.name == "quiet")
+        .expect("the prelude's `Console.quiet`");
+    assert_eq!(
+        quiet.params[1].default,
+        Some(patina_sema::items::Const::List(Vec::new()))
+    );
+    let c = front()
+        .compile("actor Hush {\n    pub fn go() {\n        console.quiet(\"a\")\n    }\n}\n");
+    let mut w = World::new(&c);
+    w.call("Hush.go", &[]).unwrap();
+    let calls = called(&w, "host:Console.quiet");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0][2].i32(), 1, "a list, not none");
+    assert_eq!(calls[0][calls[0].len() - 1].i32(), 0, "an empty one");
+}
+
 const KEPT: &str = "actor Keep {
     var to: [int]? = []
     var out = 0
@@ -121,4 +155,30 @@ fn a_var_of_an_optional_list_is_refused_until_one_can_be_saved() {
     let d = front().diagnostics(KEPT);
     let refused: Vec<_> = d.iter().filter(|d| d.is_error()).map(|d| d.code).collect();
     assert_eq!(refused, ["P0407"], "{d:?}");
+    let refusal = d.iter().find(|d| d.is_error()).expect("P0407");
+    assert_eq!(
+        refusal.help.as_deref(),
+        Some("write `var to: [int] = []`: an empty list stands for none")
+    );
+}
+
+/// Where a struct's field is why a var can't be kept, P0407 names the field and what
+/// to write in its place.
+#[test]
+fn a_var_refused_for_a_struct_field_names_the_field() {
+    let d = front().diagnostics(
+        "struct Mail {\n    to: [int]?\n}\n\nactor Post {\n    var last: Mail? = none\n}\n",
+    );
+    let errors: Vec<_> = d.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{d:?}");
+    assert_eq!(errors[0].code, "P0407");
+    assert!(
+        errors[0].message.contains("`Mail`'s `to` is `[int]?`"),
+        "{}",
+        errors[0].message
+    );
+    assert_eq!(
+        errors[0].help.as_deref(),
+        Some("write `to: [int] = []`: an empty list stands for none")
+    );
 }
