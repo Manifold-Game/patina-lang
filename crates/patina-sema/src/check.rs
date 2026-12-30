@@ -4587,12 +4587,19 @@ impl Cx<'_> {
             AK::DotCase(name) => self.dot_case(name, expected, range),
             AK::Wait(w) => self.wait(w, expected, range, how.statement, how.handled),
             AK::Start(inner) => self.start(inner, range),
-            // `var out: [Quest] = []`: a list a run builds starts empty [rung 13].
-            AK::List(items) if items.is_empty() && matches!(expected, Some(Ty::List(_))) => Expr {
-                kind: ExprKind::EmptyList,
-                ty: expected.unwrap_or(Ty::Error),
-                range,
-            },
+            // `var out: [Quest] = []`: a list a run builds starts empty [rung 13]. Where
+            // an optional list goes (`for: [Player]? = none`), `[]` is an empty list of
+            // its items, made optional where it is kept.
+            AK::List(items)
+                if items.is_empty()
+                    && matches!(expected.map(|t| t.inner().unwrap_or(t)), Some(Ty::List(_))) =>
+            {
+                Expr {
+                    kind: ExprKind::EmptyList,
+                    ty: expected.map_or(Ty::Error, |t| t.inner().unwrap_or(t)),
+                    range,
+                }
+            }
             // `[5, 8, 12]` anywhere a value goes [T3; lang-core-2].
             AK::List(items) => {
                 let items: Vec<ast::Expr<'_>> = items.into_iter().collect();
