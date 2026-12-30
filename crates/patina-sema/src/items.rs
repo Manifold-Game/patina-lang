@@ -5928,7 +5928,8 @@ fn var_init(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<(Const, Ty, TextRange)> {
     // A list kept in a var starts as a list written out of values [T3; lang-core-2].
-    // An optional list's (`var to: [Player]? = []`) is a list of its items.
+    // `[]` for an optional list (`[Player]?`) is a list of its items. A var that holds one
+    // is refused (P0407) until one can be saved; this keeps its `[]` from a second error.
     if let ExprKind::List(items) = e.kind() {
         let mut item = want.map(|t| t.inner().unwrap_or(t)).and_then(Ty::item);
         let mut out = Vec::new();

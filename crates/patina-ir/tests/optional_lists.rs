@@ -1,9 +1,7 @@
 //! An optional list (`[T]?`): `[]` written where one goes is an empty list, not
-//! `none`, and the two reach the host apart; a var of one starts as `[]` and is set
-//! back to `none`; and a host prelude's `[T]? = none` parameter keeps its `?` and its
-//! default, so a call may leave it out. Before, the prelude read such a parameter as a
-//! plain `[T]` with no default (a call leaving it out was P0313), `[]` passed to one
-//! was P0906 and a var of one starting at `[]` was P0412.
+//! `none`, and the two reach the host apart; a host prelude's `[T]? = none` parameter
+//! keeps its `?` and its default, so a call may leave it out. A var can't hold an
+//! optional list yet: the checker refuses it (P0407) and says what to write instead.
 
 use std::sync::Arc;
 
@@ -115,9 +113,9 @@ const KEPT: &str = "actor Keep {
 ";
 
 /// A var can't hold an optional list yet: nothing saves and reloads one, so the
-/// checker refuses it (P0407) rather than keep state a save would lose. This test
-/// came in expecting the var to work, and was red on its own commit; when saving
-/// one is built and proven, it goes back to running `Keep.go` (out `1 + 100 + 1000`).
+/// checker refuses it (P0407) rather than keep state a save would lose, and that is
+/// the one error, however the var is used after. Once saving one is built, this test
+/// runs `Keep.go` instead (out `1 + 100 + 1000`).
 #[test]
 fn a_var_of_an_optional_list_is_refused_until_one_can_be_saved() {
     let d = front().diagnostics(KEPT);
