@@ -2007,3 +2007,7 @@ fn trait_fn_range(a: &Analysis, file: &str, trait_name: &str, fn_name: &str) -> 
         .find(|n| n.text == fn_name)?;
     Some(f.range)
 }
+
+#[cfg(test)]
+#[path = "../tests/src/nav_test.rs"]
+mod tests;

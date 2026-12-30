@@ -210,3 +210,21 @@ fn the_parameters_keep_their_types() {
         "a map, not nothing"
     );
 }
+
+/// An unknown case is one error, P0207 as anywhere else, whether the parameter is
+/// optional or not.
+#[test]
+fn an_unknown_case_is_one_error_optional_or_not() {
+    let codes = |extra: &str| {
+        let (_, diags) = read(extra);
+        diags
+            .iter()
+            .filter(|d| d.is_error())
+            .map(|d| d.code.to_string())
+            .collect::<Vec<_>>()
+    };
+    let plain = codes("host fn Console.style(s: StockError = .nope) = \"Console.style\"\n");
+    let optional = codes("host fn Console.style(s: StockError? = .nope) = \"Console.style\"\n");
+    assert_eq!(plain, ["P0207"]);
+    assert_eq!(plain, optional);
+}
