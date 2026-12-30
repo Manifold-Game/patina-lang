@@ -4409,13 +4409,21 @@ fn field_default(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<crate::items::Const> {
     use crate::items::{Written, a_type, fit, written};
-    // A list field's default is a list written out, each item a value: `[]` [Q6].
-    if let (Ty::List(inner), ast::ExprKind::List(items)) = (ty, e.kind()) {
+    // A list field's default is a list written out, each item a value: `[]` [Q6]. An
+    // optional list's may be one too: `[]` is then an empty list, not `none`.
+    if let (Ty::List(inner), ast::ExprKind::List(items)) = (ty.inner().unwrap_or(ty), e.kind()) {
         let mut out = Vec::with_capacity(items.len());
         for item in items {
             out.push(field_default(item, field, *inner, p, file, diags)?);
         }
         return Some(crate::items::Const::List(out));
+    }
+    // An optional map's may be `[:]`: an empty map, not `none`.
+    if let (Ty::Opt(inner), ast::ExprKind::Map(entries)) = (ty, e.kind())
+        && entries.is_empty()
+        && matches!(*inner, Ty::Map(_))
+    {
+        return Some(crate::items::Const::Empty);
     }
     match written(e, Some(ty), p, file, diags) {
         Written::Value(c, vty, range) => match fit(c, vty, ty) {
