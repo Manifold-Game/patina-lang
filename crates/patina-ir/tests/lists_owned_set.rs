@@ -74,6 +74,42 @@ actor L {
         return mix(mix(0, xs: snap), xs: a)
     }
 
+    fn owned_then_returned() -> int {
+        var a = two()
+        a[0] = 7
+        let b = same(a)
+        a[1] = 8
+        return mix(mix(0, xs: b), xs: a)
+    }
+
+    fn owned_then_field() -> int {
+        var a = two()
+        a[0] = 7
+        let bag = Bag(items: a)
+        a[1] = 8
+        return mix(mix(0, xs: bag.items), xs: a)
+    }
+
+    fn owned_then_item() -> int {
+        var a = two()
+        a[0] = 7
+        let outer = [a, [3]]
+        a[1] = 8
+        var h = mix(0, xs: a)
+        if let first = outer[0] {
+            h = mix(h, xs: first)
+        }
+        return h
+    }
+
+    fn owned_then_var() -> int {
+        var a = two()
+        a[0] = 7
+        roster = a
+        a[1] = 8
+        return mix(mix(0, xs: roster), xs: a)
+    }
+
     fn from_var() -> int {
         var a = roster
         a[0] = 9
@@ -215,6 +251,12 @@ fn cases() -> Vec<(&'static str, i64)> {
         ("walked", lists(&[&[1, 12]])),
         ("branch_taken", lists(&[&[7, 9], &[7, 2]])),
         ("branch_not_taken", lists(&[&[1, 9], &[1, 2]])),
+        // Rows the local owned, then shared: the other holder keeps them.
+        ("owned_then_returned", lists(&[&[7, 2], &[7, 8]])),
+        ("owned_then_field", lists(&[&[7, 2], &[7, 8]])),
+        ("owned_then_item", lists(&[&[7, 8], &[7, 2]])),
+        // Last: it changes the unit var `from_var` reads.
+        ("owned_then_var", lists(&[&[7, 2], &[7, 8]])),
     ]
 }
 
