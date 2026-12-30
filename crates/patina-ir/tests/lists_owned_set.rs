@@ -29,6 +29,8 @@ actor L {
     var roster: [int] = [1, 2]
     let preset = [5, 6]
     var waited = 0
+    var kept: [int] = []
+    var passed = 0
 
     fn mix(s: int, xs: [int]) -> int {
         var h = (s * 31 + xs.count) % 1000000007
@@ -172,6 +174,31 @@ actor L {
 
     fn kick() {
         start across()
+    }
+
+    // A call that may wait keeps the list it is given and, told not to, returns
+    // without suspending: the caller's next write must copy all the same.
+    fn keep_then(xs: [int], pause: bool) {
+        kept = xs
+        if pause {
+            wait 0.1s
+        }
+    }
+
+    fn pass_by() {
+        var a = two()
+        a[0] = 7
+        keep_then(a, pause: false)
+        a[1] = 8
+        passed = mix(mix(0, xs: kept), xs: a)
+    }
+
+    fn kick_pass() {
+        start pass_by()
+    }
+
+    fn passed_code() -> int {
+        return passed
     }
 
     fn waited_code() -> int {
@@ -337,4 +364,26 @@ fn a_write_outside_an_owned_list_fails_the_run() {
         w.call("L.outside", &[]).is_err(),
         "writing place 5 of two items"
     );
+}
+
+/// A call that may wait, given the list and returning without suspending: the list it
+/// kept keeps its items when the caller writes its own after the call.
+#[test]
+fn a_list_given_to_a_call_that_returns_without_waiting_is_copied_before_its_write() {
+    let want = lists(&[&[7, 2], &[7, 8]]);
+    let c = compile(SRC);
+    let mut w = World::new(&c);
+    w.call("L.kick_pass", &[]).unwrap();
+    w.advance(5).unwrap();
+    assert_eq!(w.int("L", "passed"), want, "on the interpreter");
+
+    let mut wasm = wasm_of(SRC);
+    wasm.run("L.kick_pass").expect("starts");
+    for tick in 1..=5 {
+        wasm.set_now(tick);
+        if (0..=tick).contains(&wasm.wake()) {
+            wasm.resume(tick).expect("resumes");
+        }
+    }
+    assert_eq!(wasm.run("L.passed_code").expect("reads"), want, "on wasm");
 }
