@@ -1642,24 +1642,10 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
         let doc = doc_above(src, item.range());
         let target = item.target();
         let ty_of = |t: Option<ast::TypeRef<'_>>, diags: &mut Vec<Diagnostic>| -> Ty {
-            // `[Player]`: a list of what the host names [rung 13].
-            let list = t.is_some_and(|t| t.is_list());
-            let t = if list { t.and_then(|t| t.item()) } else { t };
-            let Some(n) = t.and_then(|t| t.name()) else {
-                return Ty::Unit;
-            };
-            let optional = t.is_some_and(|t| t.optional());
-            p.ty(&n.text)
-                .map(|ty| if optional { Ty::opt(ty) } else { ty })
-                .map(|ty| if list { Ty::list(ty) } else { ty })
-                .unwrap_or_else(|| {
-                    diags.push(Diagnostic::error(
-                        "P0802",
-                        n.range,
-                        format!("the prelude names no type `{}`", n.text),
-                    ));
-                    Ty::Error
-                })
+            match t {
+                Some(t) => prelude_type(&p, t, diags),
+                None => Ty::Unit,
+            }
         };
         let mut params = Vec::new();
         for param in item.params() {
@@ -1667,36 +1653,41 @@ pub fn read(src: &str, surface: &patina_host::SurfaceProfile) -> (HostPrelude, V
             let ty = ty_of(param.ty(), &mut diags);
             // A default is an enum case: `as: Style = .chat`, `until: Until = .itself`.
             // Or nothing, for a value that may be missing: `owner: Player? = none`.
-            // Or a bool: `drops: bool = true`. Or a number: `size: distance = 0.25m`.
+            // Or a bool: `drops: bool = true`. Anything else is written as a field's
+            // default is (a number with its unit, text, `[]`, a list written out, `[:]`),
+            // and one this compiler can't take is an error here, never a parameter
+            // silently without its default.
             let default = param.default().and_then(|d| match (d.kind(), ty) {
+                // The parameter's type is reported already: one error, not a second
+                // about its default.
+                _ if ty.is_error() => None,
                 (ast::ExprKind::Name(n), Ty::Opt(_)) if n.text == "none" => {
                     Some(crate::items::Const::None)
                 }
                 (ast::ExprKind::Literal(t), Ty::Bool) if t.text == "true" || t.text == "false" => {
                     Some(crate::items::Const::Bool(t.text == "true"))
                 }
-                (ast::ExprKind::DotCase(Some(c)), Ty::Enum(e)) => p.enums[e as usize]
-                    .cases
-                    .iter()
-                    .position(|x| *x == c.text)
-                    .map(|i| crate::items::Const::Enum(e, i as u16)),
-                (ast::ExprKind::DotCase(Some(c)), Ty::Payload(pl)) => pl
-                    .case(&c.text)
-                    .filter(|i| pl.cases[*i].1.is_empty())
-                    .map(|i| crate::items::Const::Case(i as u16, Vec::new())),
-                // Or a number, as a field's is: `size: distance = 0.25m` [tier 1].
-                (
-                    _,
-                    Ty::Int
-                    | Ty::Float
-                    | Ty::Angle
-                    | Ty::Time
-                    | Ty::Distance
-                    | Ty::Speed
-                    | Ty::Acceleration
-                    | Ty::Spin,
-                ) => field_default(d, &pn.text, ty, &p, "", &mut diags),
-                _ => None,
+                (ast::ExprKind::DotCase(Some(c)), Ty::Payload(pl)) => {
+                    let case = pl.case(&c.text).filter(|i| pl.cases[*i].1.is_empty());
+                    if case.is_none() {
+                        diags.push(
+                            Diagnostic::error(
+                                "P0409",
+                                c.range,
+                                format!(
+                                    "`.{}` is not a case of this type that carries nothing",
+                                    c.text
+                                ),
+                            )
+                            .help("a parameter's default is a case written without values"),
+                        );
+                    }
+                    case.map(|i| crate::items::Const::Case(i as u16, Vec::new()))
+                }
+                // Any other default (a number, text, an enum case, `[]`, `[:]`, a list) as a
+                // field's is: one the compiler can't take is an error where the prelude
+                // writes it, an unknown case with the cases there are.
+                _ => field_default(d, &pn.text, ty, &p, "", &mut diags),
             });
             params.push(ParamSig {
                 name: pn.text.clone(),
@@ -4346,6 +4337,69 @@ fn case_sum_mistake(
     })
 }
 
+/// A type a host prelude writes: a name it declares (`Player`, `Player?`), a list of
+/// one (`[Player]`, its `?` after the `]` the list's own: `[Player]?`) [rung 13], or a
+/// map (`[string: float]`) [A5]. A type it can't read is an error at the type, never
+/// a parameter that silently takes nothing.
+fn prelude_type(p: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Ty {
+    let wrap = |ty: Ty| {
+        if t.optional() && !ty.is_error() {
+            Ty::opt(ty)
+        } else {
+            ty
+        }
+    };
+    if t.is_map() {
+        let (Some(k), Some(v)) = (t.item(), t.map_value()) else {
+            diags.push(Diagnostic::error(
+                "P0802",
+                t.range(),
+                "a map type names its key and its value: `[string: float]`",
+            ));
+            return Ty::Error;
+        };
+        let (key, value) = (prelude_type(p, k, diags), prelude_type(p, v, diags));
+        if key.is_error() || value.is_error() {
+            return Ty::Error;
+        }
+        return wrap(Ty::map(key, value));
+    }
+    if t.is_list() {
+        let Some(item) = t.item() else {
+            diags.push(Diagnostic::error(
+                "P0802",
+                t.range(),
+                "a list type names what it holds: `[Door]`",
+            ));
+            return Ty::Error;
+        };
+        let item = prelude_type(p, item, diags);
+        if item.is_error() {
+            return Ty::Error;
+        }
+        return wrap(Ty::list(item));
+    }
+    let Some(n) = t.name() else {
+        diags.push(Diagnostic::error(
+            "P0802",
+            t.range(),
+            "the prelude can't read this type",
+        ));
+        return Ty::Error;
+    };
+    match p.ty(&n.text) {
+        Some(ty) => wrap(ty),
+        None => {
+            diags.push(Diagnostic::error(
+                "P0802",
+                n.range,
+                format!("the prelude names no type `{}`", n.text),
+            ));
+            Ty::Error
+        }
+    }
+}
+
 fn field_default(
     e: ast::Expr<'_>,
     field: &str,
@@ -4389,7 +4443,7 @@ fn field_default(
                 Diagnostic::error(
                     "P0409",
                     e.range(),
-                    "a field's default must be a value written out in this compiler",
+                    "a default must be a value written out in this compiler",
                 )
                 .help("write the value itself: a number with its unit, `none` or an enum case"),
             );

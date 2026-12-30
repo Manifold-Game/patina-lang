@@ -1142,6 +1142,12 @@ pub(crate) fn const_text(
             _ => return None,
         },
         Const::Empty => "[:]".into(),
+        Const::List(items) => {
+            let item = ty.item()?;
+            let parts: Option<Vec<String>> =
+                items.iter().map(|v| const_text(prelude, v, item)).collect();
+            format!("[{}]", parts?.join(", "))
+        }
         _ => return None,
     })
 }
@@ -2007,3 +2013,7 @@ fn trait_fn_range(a: &Analysis, file: &str, trait_name: &str, fn_name: &str) -> 
         .find(|n| n.text == fn_name)?;
     Some(f.range)
 }
+
+#[cfg(test)]
+#[path = "../tests/src/nav_test.rs"]
+mod tests;
