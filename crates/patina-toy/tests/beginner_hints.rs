@@ -389,3 +389,43 @@ fn a_types_one_mistake_is_one_error() {
         ["P0201 `Link` can't hold itself, and the `Chain` in it holds one"]
     );
 }
+
+/// A name spelled wrong is one error: what is given to the calls after it (a
+/// closure, one a `let` keeps, a function's name) is no mistake of its own.
+#[test]
+fn a_closure_after_a_mistake_is_no_second_mistake() {
+    let on_start = |body: &str| {
+        format!(
+            "actor A {{\n    fn big(n: int) -> bool => n > 1\n\n    on start {{\n{body}\n    }}\n}}\n"
+        )
+    };
+    let missing = ["P0203 there is nothing called `scors` here"];
+    for body in [
+        "        let shown = scors.filter(s => s.n > 1)\n        let a = shown.map(s => s.n)\n        let b = shown.map(s => s.n)\n        print(\"{a.count} {b.count}\")",
+        "        let shown = scors.filter(big)\n        print(\"{shown.count}\")",
+        "        let huge = s => s > 5\n        let shown = scors.filter(huge)\n        let kept = [7].filter(huge)\n        print(\"{shown.count} {kept.count}\")",
+        "        let shown = scors?.filter(s => s.n > 1)\n        print(\"{shown}\")",
+        "        let shown = scors.map(s => [1].map(n => n + s.n)).filter(l => l.any(n => n > 1))\n        print(\"{shown.count}\")",
+    ] {
+        assert_eq!(lines(&on_start(body)), missing, "{body}");
+    }
+    let script = on_start("        let y = bgi(n => n + 1)\n        print(\"{y}\")");
+    assert_eq!(
+        lines(&script),
+        ["P0208 there is no function `bgi` | help: did you mean `big`? | fix: `bgi` -> `big`"]
+    );
+    // The closure's own mistakes are said.
+    let script =
+        on_start("        let y = scors.filter(s => s.n > least)\n        print(\"{y.count}\")");
+    assert_eq!(
+        lines(&script),
+        [missing[0], "P0203 there is nothing called `least` here"]
+    );
+    // A closure where a known function takes a number is still one.
+    let script = on_start("        let y = big(n => n > 1)\n        print(\"done\")");
+    assert!(
+        lines(&script)[0].starts_with("P0914 "),
+        "{:?}",
+        lines(&script)
+    );
+}
