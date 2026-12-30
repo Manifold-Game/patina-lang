@@ -12541,12 +12541,45 @@ impl Cx<'_> {
     }
 
     /// Check the arguments of a call whose function is unknown (already reported),
-    /// for their own mistakes.
+    /// for their own mistakes. What the function takes is unknown too, so a closure,
+    /// or a function's name where one goes, may well be right: it is not one.
     fn args_alone(&mut self, args: Option<&[ast::Arg<'_>]>) {
-        for a in args.unwrap_or_default() {
-            if let Some(v) = a.value() {
-                self.expr(v, None);
+        for v in args.unwrap_or_default().iter().filter_map(|a| a.value()) {
+            match v.kind() {
+                AK::Closure { params, body } => self.closure_alone(&params, body),
+                AK::Name(t) if self.names_a_closure(t) => {}
+                _ => {
+                    self.expr(v, None);
+                }
             }
+        }
+    }
+
+    /// A closure given to a call that is already wrong: its body is checked for its
+    /// own mistakes, with nothing known of what it is given.
+    #[inline(never)]
+    fn closure_alone(&mut self, params: &[&SyntaxToken], body: Option<ast::Expr<'_>>) {
+        self.scopes.push(Vec::new());
+        for p in params {
+            self.local_name(p);
+            self.declare(&p.text, Ty::Error, false, p.range, None);
+        }
+        let before = self.closure.replace("closure");
+        let waited = self.closure_waits;
+        if let Some(b) = body {
+            self.expr(b, None);
+        }
+        self.closure = before;
+        self.closure_waits = waited;
+        self.scopes.pop();
+    }
+
+    /// Whether `t` names what a list function takes in a closure's place: a closure
+    /// a `let` keeps, or a function of the unit or of the top of a file [T2; D4].
+    fn names_a_closure(&self, t: &SyntaxToken) -> bool {
+        match self.lookup(&t.text) {
+            Some(id) => self.kept.iter().any(|(k, _)| *k == id),
+            None => self.unit.func(&t.text).is_some() || self.top_fn(&t.text).is_some(),
         }
     }
 
